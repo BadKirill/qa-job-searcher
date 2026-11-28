@@ -170,6 +170,22 @@ function SettingsSelect({
   );
 }
 
+function CriteriaNotice({ message, onDismiss }: {
+  message: string;
+  onDismiss: () => void;
+}) {
+  return (
+    <div className={message ? "criteria-notice" : "sr-only"}>
+      <span role="status">{message}</span>
+      {message && (
+        <button type="button" className="text-button" onClick={onDismiss}>
+          Закрыть уведомление
+        </button>
+      )}
+    </div>
+  );
+}
+
 type ProfileVersion = {
   version: number;
   variant_id?: string;
@@ -332,7 +348,7 @@ export function SearchSettings({
   const [rename, setRename] = useState<ProfileVersion | null>(null);
   const [replaceDraft, setReplaceDraft] = useState<(() => void) | null>(null);
   const [removing, setRemoving] = useState<ProfileVersion | null>(null);
-  const [criteriaNotice, setCriteriaNotice] = useState("");
+  const [criteriaNotice, setCriteriaNotice] = useState<{ area: "preset" | "save"; message: string } | null>(null);
   const [legacyChoices, setLegacyChoices] = useState<Record<string, { id: string; label: string }[]> | null>(null);
   const [accountConflict, setAccountConflict] = useState(false);
   const issues = useIssues();
@@ -359,12 +375,16 @@ export function SearchSettings({
     const updatedTerms = Object.fromEntries(fields.map(([field]) => [field, profile[field]?.join(", ") ?? ""]));
     setForm(profile);
     setTerms(updatedTerms);
+    setCriteriaNotice((notice) => notice?.area === "preset" ? null : notice);
     issues.show({});
     placeQueries.current = {};
     setPlaceRevision((value) => value + 1);
     const profileScore = String(profile.min_score);
     setScore(profileScore);
     if (markSaved) setBaseline(JSON.stringify([profile, updatedTerms, profileScore]));
+  }
+  function clearCriteriaNotice() {
+    setCriteriaNotice(null);
   }
   function receive(data: Preferences) {
     setState(data);
@@ -452,7 +472,7 @@ export function SearchSettings({
       min_score: numberIssue(score, 0, 100),
     });
     setError("");
-    setCriteriaNotice("");
+    clearCriteriaNotice();
     if (issues.show(rejected, criteriaForm.current)) return null;
     return { ...form, min_score: Number(score), ...Object.fromEntries(entries) };
   }
@@ -480,7 +500,7 @@ export function SearchSettings({
         setEdited({ id: saved.saved_variant_id, name: saved.saved_name ?? "" });
       }
       setBaseline(draft);
-      setCriteriaNotice(`Сохранено · ${saved.saved_name ?? edited?.name ?? saved.name ?? "Профиль поиска"}`);
+      setCriteriaNotice({ area: "save", message: `Сохранено · ${saved.saved_name ?? edited?.name ?? saved.name ?? "Профиль поиска"}` });
       closeDialog();
       onChange?.();
     });
@@ -513,7 +533,9 @@ export function SearchSettings({
       if (edited?.id === itemId && action === "rename") setEdited({ id: itemId, name: saveName.trim() });
       if (edited?.id === itemId && action === "delete") setEdited(null);
       setState({ ...state, search_profile: saved });
-      setCriteriaNotice(action === "activate" ? `Используется в поиске · ${item.name ?? `Версия ${item.version}`}` : "Список вариантов обновлён.");
+      setCriteriaNotice({ area: "save", message: action === "activate"
+        ? `Используется в поиске · ${item.name ?? `Версия ${item.version}`}`
+        : "Список вариантов обновлён." });
       closeDialog();
       onChange?.();
     });
@@ -544,7 +566,7 @@ export function SearchSettings({
       preferred_place_ids: form.preferred_place_ids?.length ? form.preferred_place_ids : idsFor("allowed_locations", () => true),
       excluded_place_ids: form.excluded_place_ids?.length ? form.excluded_place_ids : idsFor("blocked_locations", () => true),
     });
-    setCriteriaNotice("Проверьте подставленные локации перед сохранением. Место офиса выберите отдельно.");
+    setCriteriaNotice({ area: "save", message: "Проверьте подставленные локации перед сохранением. Место офиса выберите отдельно." });
   }
   return (
     <section className="search-settings">
@@ -595,7 +617,7 @@ export function SearchSettings({
                 void act(async () => {
                   const latest = await request<Preferences>("/search-settings");
                   setState(latest);
-                  setCriteriaNotice("Актуальный вариант загружен в историю. Черновик сохранён в форме.");
+                  setCriteriaNotice({ area: "save", message: "Актуальный вариант загружен в историю. Черновик сохранён в форме." });
                 });
               }
             }}
@@ -694,11 +716,15 @@ export function SearchSettings({
                         skill_keywords: example.skill_keywords.join(", "),
                       }));
                       issues.show({});
-                      setCriteriaNotice(`Шаблон применён к черновику · ${presets.labels?.[preset] ?? preset}`);
+                      setCriteriaNotice({ area: "preset", message: `Шаблон применён к черновику · ${presets.labels?.[preset] ?? preset}` });
                     });
                   }}>
                   Применить шаблон
                 </button>
+                <CriteriaNotice
+                  message={criteriaNotice?.area === "preset" ? criteriaNotice.message : ""}
+                  onDismiss={clearCriteriaNotice}
+                />
               </fieldset>
               <form ref={criteriaForm} noValidate
                 onKeyDown={(event) => {
@@ -877,19 +903,17 @@ export function SearchSettings({
                     onChange={(event) => { setScore(event.target.value); issues.clear("min_score"); }}
                   />
                   <div className="criteria-save-bar">
-                    <div className={criteriaNotice ? "criteria-save-notice" : "sr-only"}>
-                      <span role="status">{criteriaNotice}</span>
-                      {criteriaNotice && (
-                        <button type="button" className="text-button" onClick={() => setCriteriaNotice("")}>
-                          Закрыть уведомление
-                        </button>
-                      )}
+                    <CriteriaNotice
+                      message={criteriaNotice?.area === "save" ? criteriaNotice.message : ""}
+                      onDismiss={clearCriteriaNotice}
+                    />
+                    {dirty && <span className="criteria-dirty" role="status">Есть несохранённые изменения</span>}
+                    <div className="criteria-save-actions">
+                      <button className="button primary" type="submit">Сохранить</button>
+                      <button className="button secondary" type="button" onClick={() => { if (buildProfile()) setShowNew(true); }}>
+                        Сохранить как новую версию
+                      </button>
                     </div>
-                    {dirty && <span role="status">Есть несохранённые изменения</span>}
-                    <button className="button primary" type="submit">Сохранить</button>
-                    <button className="button secondary" type="button" onClick={() => { if (buildProfile()) setShowNew(true); }}>
-                      Сохранить как новую версию
-                    </button>
                   </div>
                 </fieldset>
               </form>

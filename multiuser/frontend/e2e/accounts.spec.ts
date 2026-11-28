@@ -133,8 +133,18 @@ test("search templates update a named draft, and only the bottom save records a 
     const examples = member.getByLabel("Шаблон поиска", { exact: true });
     const roles = member.getByLabel("Названия ролей и синонимы");
     const designRoles = "product designer, ux designer, ui/ux designer, продуктовый дизайнер";
+    const templates = member.getByRole("group", { name: "Шаблоны поиска" });
+    const saveBar = member.locator(".criteria-save-bar");
+    const save = saveBar.getByRole("button", { name: "Сохранить", exact: true });
+    const saveNew = saveBar.getByRole("button", { name: "Сохранить как новую версию" });
     await examples.selectOption("designer");
-    await member.getByRole("button", { name: "Применить шаблон" }).click();
+    await templates.getByRole("button", { name: "Применить шаблон" }).click();
+    const applied = templates.getByRole("status");
+    await expect(applied).toHaveText(/^Шаблон применён к черновику · /);
+    await expect(applied).toBeInViewport();
+    await expect(saveBar.getByText(/^Шаблон применён/)).toHaveCount(0);
+    await templates.getByRole("button", { name: "Закрыть уведомление" }).click();
+    await expect(applied).toBeEmpty();
     await expect(roles).toHaveValue(designRoles);
     await expect(member.getByLabel("Навыки и инструменты")).toHaveValue(/figma, figjam, prototyping/);
     await expect(member.getByLabel("Приоритетные направления")).toHaveValue(/design systems/);
@@ -142,9 +152,29 @@ test("search templates update a named draft, and only the bottom save records a 
     await expect(member.getByLabel("Запросы для сайтов вакансий")).toHaveValue(designRoles);
     expect((await (await member.request.get(`${origin}/api/search-profile/history`)).json()).items).toHaveLength(0);
     expect((await (await member.request.get(`${origin}/api/sources`)).json()).items).toHaveLength(0);
+    await expect(saveBar).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(saveBar).toHaveCSS("border-top-width", "0px");
+    await expect(saveBar).toHaveCSS("pointer-events", "none");
+    const bottomGap = () => saveBar.evaluate((element) => Math.round(innerHeight - element.getBoundingClientRect().bottom));
+    for (const width of [320, 390, 1440]) {
+      await member.setViewportSize({ width, height: 720 });
+      await roles.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 150));
+      await expect.poll(bottomGap).toBe(16);
+      const scrollBefore = await member.evaluate(() => window.scrollY);
+      await member.evaluate(() => window.scrollBy(0, 120));
+      await expect.poll(() => member.evaluate(() => window.scrollY)).toBeGreaterThan(scrollBefore);
+      await expect.poll(bottomGap).toBe(16);
+      await expect(save).toBeInViewport({ ratio: 1 });
+      await expect(saveNew).toBeInViewport({ ratio: 1 });
+      if (width >= 390) {
+        expect((await save.boundingBox())!.y).toBeCloseTo((await saveNew.boundingBox())!.y, 0);
+      }
+      expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
+    await member.setViewportSize({ width: 390, height: 844 });
     await member.getByLabel("Англоязычные").check();
     await member.getByLabel("Порог совпадения с критериями").fill("50");
-    await member.getByRole("button", { name: "Сохранить как новую версию" }).click();
+    await saveNew.click();
     let dialog = member.getByRole("dialog", { name: "Новая версия профиля" });
     await dialog.getByLabel("Имя варианта").fill("Дизайн продукта");
     await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
@@ -2001,10 +2031,11 @@ test("geography and required hours filter the actual search with keyboard select
     await member.getByLabel("Доступен до", { exact: true }).fill("17:00");
     await member.getByLabel("Показывать удалённые вакансии с неясной географией").check();
     await member.getByRole("button", { name: "Сохранить", exact: true }).click();
-    await expect(member.getByText(/^Сохранено ·/)).toBeVisible();
-    await expect(member.locator(".criteria-save-notice")).toBeVisible();
-    await member.getByRole("button", { name: "Закрыть уведомление" }).click();
-    await expect(member.locator(".criteria-save-notice")).toHaveCount(0);
+    const saveBar = member.locator(".criteria-save-bar");
+    const saved = saveBar.getByRole("status").filter({ hasText: /^Сохранено ·/ });
+    await expect(saved).toBeVisible();
+    await saveBar.getByRole("button", { name: "Закрыть уведомление" }).click();
+    await expect(saved).toHaveCount(0);
     await member.getByRole("button", { name: /Вакансии/ }).first().click();
     await launchSearch(member);
     await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
@@ -2083,6 +2114,16 @@ test("automatic ATS checks enrich a fragment and hide a confirmed closure", asyn
     await expect(open.getByText(/Часовой пояс · UTC\+01:00/)).toBeVisible();
     await expect(open.getByText(/Требуются · английский и русский/)).toBeVisible();
     await expect(open.getByText("Вакансия открыта", { exact: true })).toBeVisible();
+    const postingCheck = open.locator(".posting-check");
+    const vacancyLink = open.getByRole("link", { name: "Перейти на страницу вакансии" });
+    const viewport = member.viewportSize()!;
+    for (const width of [viewport.width, 320]) {
+      await member.setViewportSize({ width, height: viewport.height });
+      const checkBounds = (await postingCheck.boundingBox())!;
+      const actionBounds = (await vacancyLink.boundingBox())!;
+      expect(actionBounds.y - (checkBounds.y + checkBounds.height)).toBeGreaterThanOrEqual(16);
+    }
+    await member.setViewportSize(viewport);
     const unknown = member.getByRole("article", { name: "Platform Specialist · Unknown" });
     await unknown.getByText("Подробнее о вакансии", { exact: true }).click();
     await expect(unknown.getByText("Не удалось подтвердить оригинал", { exact: true })).toBeVisible();
