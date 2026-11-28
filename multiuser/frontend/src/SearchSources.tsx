@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { errorMessage, request } from "./api";
+import { collect, httpsIssue, invalidBoard, invalidTelegram, textIssue, useIssues } from "./formValidation";
 import { formatCreatedAt, Notice } from "./components";
 import type { Preferences, Source } from "./SearchSettings";
 
@@ -43,6 +44,11 @@ export function SearchSources({
   const [region, setRegion] = useState("global");
   const [tags, setTags] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
+  const linkIssues = useIssues();
+  const importIssues = useIssues();
+  const sourceIssues = useIssues();
+  const tokenKey = kind === "telegram" ? "config.handle" : "config.token";
+  const tokenLabel = kind === "telegram" ? "Канал Telegram" : "Идентификатор доски";
   useEffect(() => {
     if (action) dialog.current?.showModal();
     else dialog.current?.close();
@@ -52,7 +58,7 @@ export function SearchSources({
   const ownTypes = types.filter((type) => !(type.builtin ?? aggregateKinds.includes(type.kind)));
   const connected = (type: SourceType) => sources.items.find((source) => source.kind === type.kind);
   const specLabel = (spec: Spec) => types.find((type) => type.kind === spec.kind)?.name ?? spec.kind;
-  async function perform(operation: () => Promise<void>, id?: string) {
+  async function perform(operation: () => Promise<void>, id?: string, fieldError?: (failure: unknown) => boolean) {
     if (busy) return;
     setBusy(true);
     setError("");
@@ -62,7 +68,7 @@ export function SearchSources({
     } catch (failure) {
       const text = errorMessage(failure);
       if (id) setChecks((current) => ({ ...current, [id]: { message: text, error: true } }));
-      else setError(text);
+      else if (!fieldError?.(failure)) setError(text);
     } finally {
       setBusy(false);
     }
@@ -101,6 +107,7 @@ export function SearchSources({
   }
   function edit(source?: Source) {
     setError("");
+    sourceIssues.show({});
     setEditing(source ?? null);
     setKind(source?.kind ?? ownTypes[0]?.kind ?? "greenhouse");
     setToken(String(source?.config.token ?? source?.config.handle ?? ""));
@@ -110,6 +117,25 @@ export function SearchSources({
     setAction(source ? "edit" : "new");
   }
   async function changeSource() {
+    const extra = tags.split(",").map((value) => value.trim()).filter(Boolean);
+    const normalized = token.normalize("NFKC").trim();
+    const isTelegram = kind === "telegram";
+    if (action === "new" || action === "edit") {
+      const validToken = isTelegram ? /^@?[A-Za-z0-9_]{5,32}$/.test(normalized) : /^[A-Za-z0-9_-]{1,80}$/.test(normalized);
+      const local = collect({
+        kind: ownTypes.some((type) => type.kind === kind) ? "" : "Выберите поддерживаемый тип источника.",
+        [tokenKey]: !normalized ? (isTelegram ? "Введите имя канала Telegram." : "Введите идентификатор доски.")
+          : validToken ? "" : isTelegram ? invalidTelegram : invalidBoard,
+        "config.name": !isTelegram && ([...name.normalize("NFKC").trim()].length > 120 || /[\u0000-\u001f]/u.test(name.trim()))
+          ? "Название компании: максимум 120 символов без управляющих знаков." : "",
+        "config.tags": extra.length > 12 ? "Укажите не более 12 тегов."
+          : extra.some((tag) => [...tag.normalize("NFKC")].length > 120 || /[\u0000-\u001f]/u.test(tag))
+            ? "Каждый тег: от 1 до 120 символов без управляющих знаков." : "",
+        "config.region": kind === "lever" && !["global", "eu"].includes(region) ? "Выберите регион источника из списка." : "",
+      });
+      setError("");
+      if (sourceIssues.show(local, dialog.current)) return;
+    }
     await perform(async () => {
       if (action === "recommend") {
         const result = await request<{ items: Source[] }>("/sources/recommended", { method: "POST" });
@@ -117,7 +143,6 @@ export function SearchSources({
       } else if (action === "delete" && editing) {
         await request(`/sources/${editing.id}`, { method: "DELETE", body: { expected_version: editing.version } });
       } else {
-        const extra = tags.split(",").map((value) => value.trim()).filter(Boolean);
         const config = kind === "telegram" ? { handle: token, ...(extra.length ? { tags: extra } : {}) }
           : { token, name: name.trim() || token, region, tags: extra };
         if (editing) await request(`/sources/${editing.id}`, { method: "PATCH", body: { expected_version: editing.version, config } });
@@ -127,7 +152,9 @@ export function SearchSources({
       if (action === "new" || action === "edit") setMessage("Источник сохранён.");
       if (action === "delete") setMessage("Источник удалён.");
       setAction(null);
-    });
+    }, undefined, (failure) => sourceIssues.capture(
+      failure, ["kind", tokenKey, "config.name", "config.region", "config.tags"], dialog.current,
+    ));
   }
   const renderCheck = (source: Source) => (
     <>
@@ -198,8 +225,13 @@ export function SearchSources({
         ))}
       </ul>
       <div className="source-connect">
-        <form className="inline-form-fields" onSubmit={(event) => {
+        <form noValidate className="inline-form-fields" onSubmit={(event) => {
           event.preventDefault();
+          const form = event.currentTarget;
+          const url = link.trim();
+          setError("");
+          const issue = url.startsWith("@") ? textIssue(url, 2048) : httpsIssue(url);
+          if (linkIssues.show(collect({ url: issue }), form)) return;
           void perform(async () => {
             const data = await request<{ spec: Spec; existing: Source | null }>("/sources/resolve", {
               method: "POST", body: { url: link.trim() },
@@ -211,10 +243,11 @@ export function SearchSources({
               setPreview(null);
               setMessage(`Уже подключён · ${data.existing.name}`);
             } else setPreview(data.spec);
-          });
+          }, undefined, (failure) => linkIssues.capture(failure, ["url"], form));
         }}>
-          <label>Добавить по ссылке<input required maxLength={2048} value={link}
-            onChange={(event) => { setLink(event.target.value); setPreview(null); }} /></label>
+          <label>Добавить по ссылке<input aria-label="Добавить по ссылке" required value={link} {...linkIssues.props("url")}
+            onChange={(event) => { setLink(event.target.value); setPreview(null); linkIssues.clear("url"); }} />
+            {linkIssues.message("url")}</label>
           <button type="submit" className="button secondary" disabled={busy}>Определить источник</button>
         </form>
         {preview && (
@@ -234,10 +267,19 @@ export function SearchSources({
       <details className="source-import">
         <summary>Импортировать компании и источники</summary>
         <p>CSV до 256 КБ и 100 строк. Колонки «Компания», «Ссылка» и необязательные «Теги».</p>
-        <form onSubmit={(event) => {
+        <form noValidate onSubmit={(event) => {
           event.preventDefault();
+          const form = event.currentTarget;
+          setError("");
+          setRows(null);
+          const file = csvFile;
+          const url = sheet.trim();
+          const local = file ? collect({ file: !/\.csv$/i.test(file.name) ? "Выберите файл CSV."
+            : !file.size ? "Файл CSV пуст."
+            : file.size > 256 * 1024 ? "Максимальный размер CSV — 256 КБ." : "" })
+            : collect(url ? { url: httpsIssue(url) } : { file: "Выберите файл CSV или вставьте ссылку Google Sheets." });
+          if (importIssues.show(local, form)) return;
           void perform(async () => {
-            setRows(null);
             let data: { items: ImportRow[] };
             if (csvFile) {
               const body = new FormData();
@@ -248,12 +290,15 @@ export function SearchSources({
             }
             setRows(data.items);
             setSelection(data.items.filter((row) => row.status === "new").map((row) => row.row));
-          });
+          }, undefined, (failure) => importIssues.capture(failure, ["file", "url"], form));
         }}>
-          <label>Файл CSV<input type="file" accept=".csv,text/csv" onChange={(event) => setCsvFile(event.target.files?.[0] ?? null)} /></label>
-          <label>Или публичная ссылка Google Sheets<input type="url" value={sheet}
-            onChange={(event) => setSheet(event.target.value)} disabled={!!csvFile} /></label>
-          <button type="submit" className="button secondary" disabled={busy || (!csvFile && !sheet.trim())}>Предпросмотр импорта</button>
+          <label>Файл CSV<input aria-label="Файл CSV" type="file" accept=".csv,text/csv" {...importIssues.props("file")}
+            onChange={(event) => { setCsvFile(event.target.files?.[0] ?? null); importIssues.show({}); setRows(null); }} />
+            {importIssues.message("file")}</label>
+          <label>Или публичная ссылка Google Sheets<input aria-label="Или публичная ссылка Google Sheets" type="url" value={sheet} {...importIssues.props("url")}
+            onChange={(event) => { setSheet(event.target.value); importIssues.show({}); setRows(null); }} disabled={!!csvFile} />
+            {importIssues.message("url")}</label>
+          <button type="submit" className="button secondary" disabled={busy}>Предпросмотр импорта</button>
         </form>
         {rows && (
           <>
@@ -264,16 +309,21 @@ export function SearchSources({
                     <label className="checkbox-row">
                       <input type="checkbox" disabled={row.status !== "new"}
                         checked={selection.includes(row.row)}
-                        onChange={(event) => setSelection(event.target.checked
-                          ? [...selection, row.row] : selection.filter((item) => item !== row.row))} />
+                        onChange={(event) => {
+                          importIssues.clear("items");
+                          setSelection(event.target.checked ? [...selection, row.row] : selection.filter((item) => item !== row.row));
+                        }} />
                       Строка {row.row} · {row.name ? `${row.name} · ` : ""}{row.message}
                     </label>
                   </li>
                 ))}
               </ul>
             ) : <p>В CSV нет строк для импорта.</p>}
-            <button type="button" className="button primary" disabled={busy || !selection.length}
-              onClick={() => void perform(async () => {
+            {importIssues.message("items")}
+            <button type="button" className="button primary" disabled={busy} {...importIssues.props("items")}
+              onClick={() => {
+                if (importIssues.show(collect({ items: selection.length ? "" : "Выберите хотя бы одну строку для импорта." }))) return;
+                void perform(async () => {
                 const result = await request<{ items: Source[] }>("/sources/import", {
                   method: "POST",
                   body: { items: rows.filter((row) => selection.includes(row.row)).map((row) => row.spec) },
@@ -281,29 +331,38 @@ export function SearchSources({
                 await reload();
                 setRows(null);
                 setMessage(`Добавлено источников · ${result.items.length}`);
-              })}>Добавить выбранные</button>
+                }, undefined, (failure) => importIssues.capture(failure, ["items"]));
+              }}>Добавить выбранные</button>
           </>
         )}
       </details>
       <p role="status">{message}</p>
       {error && !action && <Notice>{error}</Notice>}
       <dialog ref={dialog} className="workspace-dialog" aria-labelledby="source-dialog-title" onCancel={(event) => { event.preventDefault(); setAction(null); }}>
-        <form onSubmit={(event) => { event.preventDefault(); void changeSource(); }}>
+        <form noValidate onSubmit={(event) => { event.preventDefault(); void changeSource(); }}>
           <h2 id="source-dialog-title">{action === "recommend" ? "Рекомендованные источники"
             : action === "delete" ? `Удалить ${editing?.name}?` : action === "new" ? "Добавить подключение" : "Изменить подключение"}</h2>
           {action === "recommend" && <ul>{builtins.filter((type) => !connected(type)).map((type) => <li key={type.kind}>{type.name}</li>)}</ul>}
           {(action === "new" || action === "edit") && (
             <>
-              <label>Тип источника<select value={kind} disabled={action === "edit"} onChange={(event) => { setKind(event.target.value); setRegion("global"); }}>
+              <label>Тип источника<select aria-label="Тип источника" value={kind} {...sourceIssues.props("kind")} disabled={action === "edit"}
+                onChange={(event) => { setKind(event.target.value); setRegion("global"); sourceIssues.show({}); }}>
                 {ownTypes.map((type) => <option key={type.kind} value={type.kind}>{type.name}</option>)}
-              </select></label>
-              <label>{kind === "telegram" ? "Канал Telegram" : "Идентификатор доски"}
-                <input required value={token} onChange={(event) => setToken(event.target.value)} /></label>
-              {kind !== "telegram" && <label>Название компании<input value={name} onChange={(event) => setName(event.target.value)} /></label>}
-              {kind === "lever" && <label>Регион<select value={region} onChange={(event) => setRegion(event.target.value)}>
+              </select>{sourceIssues.message("kind")}</label>
+              <label>{tokenLabel}
+                <input aria-label={tokenLabel} required value={token} {...sourceIssues.props(tokenKey)}
+                  onChange={(event) => { setToken(event.target.value); sourceIssues.clear(tokenKey); }} />
+                {sourceIssues.message(tokenKey)}</label>
+              {kind !== "telegram" && <label>Название компании<input aria-label="Название компании" value={name} {...sourceIssues.props("config.name")}
+                onChange={(event) => { setName(event.target.value); sourceIssues.clear("config.name"); }} />
+                {sourceIssues.message("config.name")}</label>}
+              {kind === "lever" && <label>Регион<select aria-label="Регион" value={region} {...sourceIssues.props("config.region")}
+                onChange={(event) => { setRegion(event.target.value); sourceIssues.clear("config.region"); }}>
                 <option value="global">Глобальный</option><option value="eu">Европейский</option>
-              </select></label>}
-              <label>Теги через запятую<input value={tags} onChange={(event) => setTags(event.target.value)} /></label>
+              </select>{sourceIssues.message("config.region")}</label>}
+              <label>Теги через запятую<input aria-label="Теги через запятую" value={tags} {...sourceIssues.props("config.tags")}
+                onChange={(event) => { setTags(event.target.value); sourceIssues.clear("config.tags"); }} />
+                {sourceIssues.message("config.tags")}</label>
             </>
           )}
           {error && <Notice>{error}</Notice>}

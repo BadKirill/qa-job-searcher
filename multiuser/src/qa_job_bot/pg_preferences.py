@@ -170,7 +170,7 @@ class PersonalPreferences(OwnedRepository):
         try:
             config = spec.normalized()
         except (ValueError, KeyError, TypeError) as error:
-            raise StoreError(str(error), 422) from None
+            raise StoreError(str(error), 422, fields=getattr(error, "fields", None)) from None
         self.ensure_unique_source(connection, spec.kind, config)
         connection.execute(
             insert(s.source_definitions)
@@ -214,7 +214,9 @@ class PersonalPreferences(OwnedRepository):
                 try:
                     identity = source_identity(spec.kind, spec.normalized())
                 except (ValueError, KeyError, TypeError) as error:
-                    raise StoreError(str(error), 422) from None
+                    raise StoreError(
+                        str(error), 422, fields=getattr(error, "fields", None)
+                    ) from None
                 if identity in identities:
                     continue
                 added.append(self.source_data(self.add_source_in(connection, spec)))
@@ -238,7 +240,7 @@ class PersonalPreferences(OwnedRepository):
             try:
                 normalized = spec.normalized()
             except (ValueError, KeyError, TypeError) as error:
-                raise StoreError(str(error), 422) from None
+                raise StoreError(str(error), 422, fields=getattr(error, "fields", None)) from None
             self.ensure_unique_source(connection, row["kind"], normalized, source_id)
             self.record_source(connection, row)
             revised = {

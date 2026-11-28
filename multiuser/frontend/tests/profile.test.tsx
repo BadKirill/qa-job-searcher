@@ -27,15 +27,14 @@ it("uploads a template, reviews facts, saves the draft and confirms an active ve
     new File(["valid docx"], "Baseline.docx"),
   );
   await screen.findByRole("heading", { name: "Факты из вашего CV" });
-  expect(
-    screen.getByRole("button", { name: "Сохранить эталон" }),
-  ).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Сохранить эталон" }));
+  expect(screen.getByRole("checkbox")).toHaveAccessibleDescription("Подтвердите достоверность фактов.");
   await userEvent.clear(screen.getByRole("textbox", { name: "Факт 1" }));
   await userEvent.click(
     screen.getByRole("button", { name: "Сохранить черновик" }),
   );
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Заполните или удалите пустые факты",
+    "Введите факт или удалите строку.",
   );
   await userEvent.type(
     screen.getByRole("textbox", { name: "Факт 1" }),
@@ -189,9 +188,9 @@ it("rechecks confirmation when facts change and prevents activating an empty pro
   expect(screen.getByRole("checkbox")).not.toBeChecked();
   await userEvent.click(screen.getByRole("button", { name: "Удалить факт 1" }));
   await userEvent.click(screen.getByRole("checkbox"));
-  expect(
-    screen.getByRole("button", { name: "Сохранить эталон" }),
-  ).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Сохранить эталон" }));
+  expect(screen.getByRole("button", { name: "Добавить факт" }))
+    .toHaveAccessibleDescription("Добавьте хотя бы один факт.");
   await userEvent.click(screen.getByRole("button", { name: "Добавить факт" }));
   expect(screen.getByRole("checkbox")).not.toBeChecked();
 });
@@ -257,9 +256,8 @@ it("shows uploaded PDF pages and keeps the source and paragraph kind after corre
     "Four years of API testing.",
   );
   expect(screen.getByRole("checkbox")).not.toBeChecked();
-  expect(
-    screen.getByRole("button", { name: "Сохранить эталон" }),
-  ).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Сохранить эталон" }));
+  expect(screen.getByRole("checkbox")).toHaveAccessibleDescription("Подтвердите достоверность фактов.");
   expect(screen.getByText(/Уточнено вами/)).toBeInTheDocument();
   await userEvent.click(
     screen.getByRole("button", { name: "Сохранить черновик" }),
@@ -300,9 +298,8 @@ it("reparses a legacy PDF into an unconfirmed draft without modifying the active
   await screen.findByRole("heading", { name: "Факты из вашего CV" });
   expect(screen.getByText(/PDF прочитан заново/)).toBeInTheDocument();
   expect(screen.getByRole("checkbox")).not.toBeChecked();
-  expect(
-    screen.getByRole("button", { name: "Сохранить эталон" }),
-  ).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Сохранить эталон" }));
+  expect(screen.getByRole("checkbox")).toHaveAccessibleDescription("Подтвердите достоверность фактов.");
   expect(backend.state.profile.active).toEqual(active);
   expect(
     backend.calls.find((call) => call.path.endsWith("/reparse")),

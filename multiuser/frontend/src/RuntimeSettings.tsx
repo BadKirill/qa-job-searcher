@@ -1,3 +1,4 @@
+import { collect, numberIssue, useIssues } from "./formValidation";
 import { useEffect, useState } from "react";
 import { errorMessage, request } from "./api";
 import { Loading, Notice } from "./components";
@@ -30,6 +31,10 @@ const labels: Record<string, string> = {
   user_daily_calls: "Лимит пользователя по умолчанию",
 };
 
+function limitsFor(key: string): [number, number] {
+  return key.includes("calls") ? [0, 1000000] : [1, key === "per_user_documents" ? 4 : 16];
+}
+
 export function RuntimeSettings({ admin }: { admin: boolean }) {
   const [usage, setUsage] = useState<Usage | null>(null);
   const [schedule, setSchedule] = useState<Schedule | null>(null);
@@ -41,6 +46,14 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [diagnostics, setDiagnostics] = useState(false);
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [memberId, setMemberId] = useState("");
+  const scheduleFields = useIssues();
+  const runtimeFields = useIssues();
+  const memberFields = useIssues();
+  const interval = edits.interval_seconds ?? String((schedule?.interval_seconds ?? 10800) / 60);
+  const numberValue = (key: string, value: number) => edits[key] ?? String(value);
+  const changeNumber = (key: string, value: string) => setEdits((current) => ({ ...current, [key]: value }));
   useEffect(() => {
     const controller = new AbortController();
     Promise.all([
@@ -54,6 +67,7 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
     ])
       .then(([nextUsage, nextSchedule, nextConfiguration]) => {
         if (controller.signal.aborted) return;
+        setEdits({});
         setUsage(nextUsage);
         setSchedule(nextSchedule);
         setConfiguration(nextConfiguration);
@@ -63,7 +77,7 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
       });
     return () => controller.abort();
   }, [admin, revision]);
-  async function save(path: string, body: unknown) {
+  async function save(path: string, body: unknown, fieldError: (failure: unknown) => boolean) {
     if (busy) return;
     setBusy(true);
     setError("");
@@ -73,7 +87,7 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
       setNotice("Настройки исполнения сохранены.");
       setRevision((value) => value + 1);
     } catch (failure) {
-      setError(errorMessage(failure));
+      if (!fieldError(failure)) setError(errorMessage(failure));
     } finally {
       setBusy(false);
     }
@@ -103,13 +117,15 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
               </Notice>
             )}
           </section>
-          <form
+          <form noValidate
             onSubmit={(event) => {
               event.preventDefault();
+              const form = event.currentTarget;
+              if (scheduleFields.show(collect({ interval_seconds: numberIssue(interval, 15, 1440) }), form)) return;
               void save("/schedule", {
                 enabled: schedule.enabled,
-                interval_seconds: schedule.interval_seconds,
-              });
+                interval_seconds: Number(interval) * 60,
+              }, (failure) => scheduleFields.capture(failure, ["enabled", "interval_seconds"], form));
             }}
           >
             <h2>Ваше расписание поиска</h2>
@@ -117,11 +133,15 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
               <input
                 type="checkbox"
                 checked={schedule.enabled}
-                onChange={(event) =>
-                  setSchedule({ ...schedule, enabled: event.target.checked })
-                }
+                {...scheduleFields.props("enabled")}
+                aria-label="Автоматический поиск"
+                onChange={(event) => {
+                  scheduleFields.clear("enabled");
+                  setSchedule({ ...schedule, enabled: event.target.checked });
+                }}
               />
               Автоматический поиск
+              {scheduleFields.message("enabled")}
             </label>
             <label>
               Интервал поиска в минутах
@@ -130,14 +150,15 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
                 required
                 min={15}
                 max={1440}
-                value={schedule.interval_seconds / 60}
-                onChange={(event) =>
-                  setSchedule({
-                    ...schedule,
-                    interval_seconds: Number(event.target.value) * 60,
-                  })
-                }
+                value={interval}
+                aria-label="Интервал поиска в минутах"
+                {...scheduleFields.props("interval_seconds")}
+                onChange={(event) => {
+                  scheduleFields.clear("interval_seconds");
+                  changeNumber("interval_seconds", event.target.value);
+                }}
               />
+              {scheduleFields.message("interval_seconds")}
             </label>
             <p>
               {schedule.enabled
@@ -157,10 +178,16 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
                 {diagnostics ? "Закрыть диагностику" : "Открыть диагностику"}
               </button>
               {diagnostics && <Diagnostics />}
-              <form
+              <form noValidate
                 onSubmit={(event) => {
                   event.preventDefault();
-                  void save("/admin/runtime", configuration.limits);
+                  const form = event.currentTarget;
+                  const values = Object.entries(configuration.limits);
+                  const issues = collect(Object.fromEntries(values.map(([key, value]) =>
+                    [key, numberIssue(numberValue(key, value), ...limitsFor(key))])));
+                  if (runtimeFields.show(issues, form)) return;
+                  const limits = Object.fromEntries(values.map(([key, value]) => [key, Number(numberValue(key, value))]));
+                  void save("/admin/runtime", limits, (failure) => runtimeFields.capture(failure, Object.keys(limits), form));
                 }}
               >
                 <h2>Общие ограничения исполнения</h2>
@@ -170,25 +197,17 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
                     <input
                       type="number"
                       required
-                      min={key.includes("calls") ? 0 : 1}
-                      max={
-                        key.includes("calls")
-                          ? 1000000
-                          : key === "per_user_documents"
-                            ? 4
-                            : 16
-                      }
-                      value={value}
-                      onChange={(event) =>
-                        setConfiguration({
-                          ...configuration,
-                          limits: {
-                            ...configuration.limits,
-                            [key]: Number(event.target.value),
-                          },
-                        })
-                      }
+                      min={limitsFor(key)[0]}
+                      max={limitsFor(key)[1]}
+                      aria-label={labels[key]}
+                      {...runtimeFields.props(key)}
+                      value={numberValue(key, value)}
+                      onChange={(event) => {
+                        runtimeFields.clear(key);
+                        changeNumber(key, event.target.value);
+                      }}
                     />
+                    {runtimeFields.message(key)}
                   </label>
                 ))}
                 <button className="button primary" disabled={busy}>
@@ -196,13 +215,18 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
                 </button>
               </form>
               {configuration.users.map((member) => (
-                <form
+                <form noValidate
                   key={member.id}
                   onSubmit={(event) => {
                     event.preventDefault();
+                    const form = event.currentTarget;
+                    const value = numberValue(member.id, member.daily_calls);
+                    setMemberId(member.id);
+                    if (memberFields.show(collect({ daily_calls: numberIssue(value, 0, 1000000) }), form)) return;
                     void save(
                       `/admin/users/${encodeURIComponent(member.id)}/limits`,
-                      { daily_calls: member.daily_calls },
+                      { daily_calls: Number(value) },
+                      (failure) => memberFields.capture(failure, ["daily_calls"], form),
                     );
                   }}
                 >
@@ -213,21 +237,15 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
                       required
                       min={0}
                       max={1000000}
-                      value={member.daily_calls}
-                      onChange={(event) =>
-                        setConfiguration({
-                          ...configuration,
-                          users: configuration.users.map((item) =>
-                            item.id === member.id
-                              ? {
-                                  ...item,
-                                  daily_calls: Number(event.target.value),
-                                }
-                              : item,
-                          ),
-                        })
-                      }
+                      value={numberValue(member.id, member.daily_calls)}
+                      aria-label={`Суточный лимит ${member.login}`}
+                      {...(member.id === memberId ? memberFields.props("daily_calls") : { "data-field": "daily_calls" })}
+                      onChange={(event) => {
+                        if (member.id === memberId) memberFields.clear("daily_calls");
+                        changeNumber(member.id, event.target.value);
+                      }}
                     />
+                    {member.id === memberId && memberFields.message("daily_calls")}
                   </label>
                   <p>Зарезервировано и использовано: {member.used_calls}.</p>
                   <button className="button secondary" disabled={busy}>

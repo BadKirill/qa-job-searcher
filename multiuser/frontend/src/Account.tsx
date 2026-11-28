@@ -1,3 +1,4 @@
+import { collect, displayNameIssue, textIssue, useIssues } from "./formValidation";
 import { useEffect, useRef, useState } from "react";
 import {
   errorMessage,
@@ -34,6 +35,9 @@ export function Account({
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
+  const profileIssues = useIssues();
+  const passwordIssues = useIssues();
+  const inviteIssues = useIssues();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [access, setAccess] = useState("");
@@ -78,7 +82,7 @@ export function Account({
       });
     return () => controller.abort();
   }, [user.role, revision]);
-  async function action(operation: () => Promise<void>) {
+  async function action(operation: () => Promise<void>, fieldError?: (failure: unknown) => boolean) {
     if (busy) return;
     setBusy(true);
     setError("");
@@ -88,7 +92,7 @@ export function Account({
     try {
       await operation();
     } catch (failure) {
-      setError(errorMessage(failure));
+      if (!fieldError?.(failure)) setError(errorMessage(failure));
     } finally {
       setBusy(false);
     }
@@ -161,9 +165,14 @@ export function Account({
           </button>
         </Notice>
       )}
-      <form
+      <form noValidate
         onSubmit={(event) => {
           event.preventDefault();
+          const form = event.currentTarget;
+          setError("");
+          if (profileIssues.show(collect({
+            display_name: displayNameIssue(displayName),
+          }), form)) return;
           void action(async () => {
             const updated = await request<AccountUser>("/account", {
               method: "PATCH",
@@ -172,7 +181,7 @@ export function Account({
             setDisplayName(updated.display_name);
             setNotice("Имя обновлено.");
             window.dispatchEvent(new Event("session-changed"));
-          });
+          }, (failure) => profileIssues.capture(failure, ["display_name"], form));
         }}
       >
         <h2>Личные данные</h2>
@@ -180,11 +189,13 @@ export function Account({
           Отображаемое имя
           <input
             required
-            maxLength={120}
+            aria-label="Отображаемое имя"
+            {...profileIssues.props("display_name")}
             value={displayName}
-            onChange={(event) => setDisplayName(event.target.value)}
+            onChange={(event) => { setDisplayName(event.target.value); profileIssues.clear("display_name"); }}
             autoComplete="name"
           />
+          {profileIssues.message("display_name")}
         </label>
         <button className="button primary" disabled={busy}>
           Сохранить имя
@@ -217,9 +228,15 @@ export function Account({
           Отозвать ссылку восстановления
         </button>
       )}
-      <form
+      <form noValidate
         onSubmit={(event) => {
           event.preventDefault();
+          const form = event.currentTarget;
+          setError("");
+          if (passwordIssues.show(collect({
+            current_password: textIssue(currentPassword, 256, "Введите текущий пароль."),
+            password: textIssue(password, 256, "Введите пароль.", 12),
+          }), form)) return;
           void action(async () => {
             const session = await withCredentialChange(() =>
               request<Session>("/account/password", {
@@ -231,7 +248,7 @@ export function Account({
             setCurrentPassword("");
             setPassword("");
             setNotice("Пароль изменён. Остальные сессии завершены.");
-          });
+          }, (failure) => passwordIssues.capture(failure, ["current_password", "password"], form));
         }}
       >
         <h2>Смена пароля</h2>
@@ -241,10 +258,12 @@ export function Account({
             type="password"
             autoComplete="current-password"
             required
+            aria-label="Текущий пароль"
+            {...passwordIssues.props("current_password")}
             value={currentPassword}
-            onChange={(event) => setCurrentPassword(event.target.value)}
-            maxLength={256}
+            onChange={(event) => { setCurrentPassword(event.target.value); passwordIssues.clear("current_password"); }}
           />
+          {passwordIssues.message("current_password")}
         </label>
         <label>
           Новый пароль
@@ -253,10 +272,12 @@ export function Account({
             autoComplete="new-password"
             required
             minLength={12}
-            maxLength={256}
+            aria-label="Новый пароль"
+            {...passwordIssues.props("password")}
             value={password}
-            onChange={(event) => setPassword(event.target.value)}
+            onChange={(event) => { setPassword(event.target.value); passwordIssues.clear("password"); }}
           />
+          {passwordIssues.message("password")}
         </label>
         <button className="button primary" disabled={busy}>
           Изменить пароль
@@ -279,9 +300,17 @@ export function Account({
       </button>
       {user.role === "admin" && (
         <>
-          <form
+          <form noValidate
             onSubmit={(event) => {
               event.preventDefault();
+              const form = event.currentTarget;
+              setError("");
+              const invitationLogin = login.normalize("NFKC").trim();
+              if (inviteIssues.show(collect({
+                login: textIssue(login, 100) || textIssue(invitationLogin, 100, "Введите логин.", 3)
+                  || (/^[\p{L}\p{N}_.@+-]+$/u.test(invitationLogin) ? "" : "Логин: 3–100 букв, цифр или символов . @ + - _."),
+                display_name: displayNameIssue(name),
+              }), form)) return;
               void action(async () => {
                 showLink(
                   await request<Access>("/admin/invitations", {
@@ -292,7 +321,7 @@ export function Account({
                 );
                 setLogin("");
                 setName("");
-              });
+              }, (failure) => inviteIssues.capture(failure, ["login", "display_name"], form));
             }}
           >
             <h2>Пригласить пользователя</h2>
@@ -302,20 +331,24 @@ export function Account({
                 autoComplete="off"
                 required
                 minLength={3}
-                maxLength={100}
+                aria-label="Логин нового пользователя"
+                {...inviteIssues.props("login")}
                 value={login}
-                onChange={(event) => setLogin(event.target.value)}
+                onChange={(event) => { setLogin(event.target.value); inviteIssues.clear("login"); }}
               />
+              {inviteIssues.message("login")}
             </label>
             <label>
               Имя пользователя
               <input
                 autoComplete="off"
                 required
-                maxLength={120}
+                aria-label="Имя пользователя"
+                {...inviteIssues.props("display_name")}
                 value={name}
-                onChange={(event) => setName(event.target.value)}
+                onChange={(event) => { setName(event.target.value); inviteIssues.clear("display_name"); }}
               />
+              {inviteIssues.message("display_name")}
             </label>
             <button className="button primary" disabled={busy}>
               Создать приглашение

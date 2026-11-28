@@ -16,7 +16,6 @@ SOURCE_HOSTS = {
     "t.me": "telegram",
     "telegram.me": "telegram",
 }
-AGGREGATOR_NAMES = "Remotive, Himalayas, We Work Remotely, Remote.com, Hirify"
 SLUG = re.compile(r"[A-Za-z0-9_-]{1,80}")
 POSTING_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
@@ -59,10 +58,7 @@ def source_link(value):
     host = url.hostname.removeprefix("www.")
     kind = SOURCE_HOSTS.get(host)
     if not kind:
-        raise ValueError(
-            f"Источник не поддерживается. Доступны {AGGREGATOR_NAMES}, Greenhouse, "
-            "Lever, Ashby и публичный Telegram."
-        )
+        raise ValueError("Эта площадка не поддерживается.")
     if kind in {"greenhouse", "lever", "ashby"} and path and SLUG.fullmatch(path[0]):
         return kind, {"token": path[0], "region": "eu" if host == "jobs.eu.lever.co" else "global"}
     if kind == "telegram":

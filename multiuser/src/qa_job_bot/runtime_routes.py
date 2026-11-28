@@ -28,7 +28,7 @@ class PersonalLimit(AccountInput):
 
 class ScheduleInput(AccountInput):
     enabled: bool
-    interval_seconds: int = Field(default=10800, ge=900, le=86400)
+    interval_seconds: int = Field(default=10800, ge=900, le=86400, multiple_of=60)
 
 
 def register_runtime_routes(app, accounts):

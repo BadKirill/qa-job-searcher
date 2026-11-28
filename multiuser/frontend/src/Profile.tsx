@@ -1,5 +1,6 @@
+import { collect, textIssue, useIssues } from "./formValidation";
 import { useRef, useState } from "react";
-import { errorMessage, request, requestId } from "./api";
+import { ApiError, errorMessage, request, requestId } from "./api";
 import { Chat } from "./Chat";
 import { Icon, Notice } from "./components";
 import {
@@ -24,6 +25,8 @@ export function Profile({
   const [draft, setDraft] = useState<Template | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const issues = useIssues();
+  const editor = useRef<HTMLElement>(null);
   const [notice, setNotice] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [expectedVersion, setExpectedVersion] = useState<string | null>(null);
@@ -38,24 +41,17 @@ export function Profile({
     setError("");
     setNotice("");
     setSelectedSource(null);
+    issues.show({});
   }
   async function upload(file?: File) {
     if (!file) return;
     if (input.current) input.current.value = "";
     setError("");
     setNotice("");
-    if (!/\.(pdf|docx)$/i.test(file.name)) {
-      setError("Выберите файл PDF или DOCX.");
-      return;
-    }
-    if (!file.size) {
-      setError("Файл пуст. Выберите PDF или DOCX с текстом.");
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      setError("Максимальный размер шаблона — 10 МБ.");
-      return;
-    }
+    const problem = !/\.(pdf|docx)$/i.test(file.name) ? "Выберите файл PDF или DOCX."
+      : !file.size ? "Файл пуст. Выберите PDF или DOCX с текстом."
+      : file.size > 10 * 1024 * 1024 ? "Максимальный размер шаблона — 10 МБ." : "";
+    if (issues.show(collect({ file: problem }))) return;
     const body = new FormData();
     body.append("file", file);
     setBusy(true);
@@ -65,7 +61,10 @@ export function Profile({
       );
       onChange();
     } catch (failure) {
-      setError(errorMessage(failure));
+      if (!issues.capture(failure, ["file"])) {
+        if (failure instanceof ApiError && failure.status === 413) issues.show({ file: errorMessage(failure) });
+        else setError(errorMessage(failure));
+      }
     } finally {
       setBusy(false);
       if (input.current) input.current.value = "";
@@ -74,10 +73,16 @@ export function Profile({
   async function save(activate: boolean) {
     if (!draft || busy) return;
     setError("");
-    if (draft.facts.some((fact) => !fact.text.trim())) {
-      setError("Заполните или удалите пустые факты.");
-      return;
-    }
+    setNotice("");
+    const factFields = draft.facts.map((_, index) => `facts.${index}.text`);
+    const local = collect({
+      facts: draft.facts.length === 0 ? "Добавьте хотя бы один факт." : "",
+      ...Object.fromEntries(draft.facts.map((fact, index) =>
+        [factFields[index], textIssue(fact.text, 6000) || textIssue(fact.text.trim(), 6000, "Введите факт или удалите строку.")])),
+      instructions: textIssue(draft.instructions, 6000),
+      confirmed: activate && !confirmed ? "Подтвердите достоверность фактов." : "",
+    });
+    if (issues.show(local, editor.current)) return;
     setBusy(true);
     try {
       const saved = await request<Template>(
@@ -107,7 +112,8 @@ export function Profile({
       }
       onChange();
     } catch (failure) {
-      setError(errorMessage(failure));
+      if (!issues.capture(failure, [...factFields, "facts", "instructions", "confirmed"], editor.current))
+        setError(errorMessage(failure));
     } finally {
       setBusy(false);
     }
@@ -134,6 +140,7 @@ export function Profile({
     }
   }
   function changeFact(index: number, text: string) {
+    issues.clear(`facts.${index}.text`);
     setDraft(
       (current) =>
         current && {
@@ -184,6 +191,7 @@ export function Profile({
         accept=".pdf,.docx"
         className="sr-only"
         aria-label="Файл эталонного CV"
+        {...issues.props("file")}
         onChange={(event) => void upload(event.target.files?.[0])}
       />
       <section className="template-summary">
@@ -212,6 +220,7 @@ export function Profile({
         <button
           className="button primary"
           onClick={() => input.current?.click()}
+          {...issues.props("file")}
           disabled={busy}
         >
           <Icon name={profile.active ? "refresh" : "plus"} />
@@ -222,6 +231,7 @@ export function Profile({
               : "Задать эталонный шаблон"}
         </button>
         <small>PDF или DOCX, до 10 МБ</small>
+        {issues.message("file")}
       </section>
       <details className="template-format-note muted small">
         <summary>Как переносится оформление CV</summary>
@@ -261,7 +271,7 @@ export function Profile({
       )}
       {draft ? (
         <div className="profile-editor">
-          <section className="facts-editor">
+          <section className="facts-editor" ref={editor}>
             <header>
               <div>
                 <h2>Факты из вашего CV</h2>
@@ -303,8 +313,9 @@ export function Profile({
                         onChange={(event) =>
                           changeFact(index, event.target.value)
                         }
-                        maxLength={3000}
+                        {...issues.props(`facts.${index}.text`)}
                       />
+                      {issues.message(`facts.${index}.text`)}
                     </label>
                     <PdfFactSource
                       source={fact.source}
@@ -323,6 +334,7 @@ export function Profile({
                         ),
                       });
                       setConfirmed(false);
+                      issues.show({});
                     }}
                   >
                     <Icon name="close" size={16} />
@@ -332,7 +344,9 @@ export function Profile({
             </div>
             <button
               className="text-button"
+              {...issues.props("facts")}
               onClick={() => {
+                issues.clear("facts");
                 setDraft({
                   ...draft,
                   facts: [
@@ -346,17 +360,21 @@ export function Profile({
               <Icon name="plus" size={16} />
               Добавить факт
             </button>
+            {issues.message("facts")}
             <label className="instructions-field">
               Пожелания к документам
               <textarea
                 rows={4}
-                maxLength={6000}
+                aria-label="Пожелания к документам"
+                {...issues.props("instructions")}
                 value={draft.instructions}
-                onChange={(event) =>
-                  setDraft({ ...draft, instructions: event.target.value })
-                }
+                onChange={(event) => {
+                  issues.clear("instructions");
+                  setDraft({ ...draft, instructions: event.target.value });
+                }}
                 placeholder="Стиль, порядок разделов, акценты…"
               />
+              {issues.message("instructions")}
             </label>
             <details className="source-preview">
               <summary>Исходный текст CV</summary>
@@ -366,10 +384,12 @@ export function Profile({
               <input
                 type="checkbox"
                 checked={confirmed}
-                onChange={(event) => setConfirmed(event.target.checked)}
+                {...issues.props("confirmed")}
+                onChange={(event) => { setConfirmed(event.target.checked); issues.clear("confirmed"); }}
               />
               <span>Подтверждаю достоверность указанных фактов.</span>
             </label>
+            {issues.message("confirmed")}
             <div className="editor-actions">
               <button
                 className="button secondary"
@@ -380,7 +400,7 @@ export function Profile({
               </button>
               <button
                 className="button primary"
-                disabled={busy || !confirmed || draft.facts.length === 0}
+                disabled={busy}
                 onClick={() => void save(true)}
               >
                 {busy ? "Сохраняем…" : "Сохранить эталон"}

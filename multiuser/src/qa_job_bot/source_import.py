@@ -28,8 +28,10 @@ def link_spec(value, name="", tags=()):
 
 
 def csv_rows(raw, identities):
-    if not raw or len(raw) > MAX_CSV_BYTES:
-        raise StoreError("Выберите непустой CSV размером до 256 КБ.", 422)
+    if not raw:
+        raise StoreError("Файл CSV пуст.", 422)
+    if len(raw) > MAX_CSV_BYTES:
+        raise StoreError("Максимальный размер CSV — 256 КБ.", 422)
     try:
         stream = io.StringIO(raw.decode("utf-8-sig"), newline="")
         first = stream.readline()

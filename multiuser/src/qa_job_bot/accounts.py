@@ -11,6 +11,7 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from qa_job_bot import pg_schema as s
+from qa_job_bot.form_validation import field_error
 from qa_job_bot.pg_database import REVISION
 from qa_job_bot.pg_store import PostgresStore
 from qa_job_bot.web_security import password_hash, token_hash
@@ -40,10 +41,23 @@ def normalize_login(value):
 
 
 def valid_identity(login, display_name):
-    login, display_name = normalize_login(login), display_name.strip()
-    if not re.fullmatch(r"[\w.@+-]{3,100}", login) or not 1 <= len(display_name) <= 120:
-        raise StoreError("Логин: 3–100 букв, цифр или . @ + - _. Укажите имя до 120 символов.", 422)
-    return login, display_name
+    login = normalize_login(login)
+    if not login:
+        raise field_error("login", "Введите логин.")
+    if not re.fullmatch(r"[\w.@+-]{3,100}", login):
+        raise field_error("login", "Логин: 3–100 букв, цифр или символов . @ + - _.")
+    return login, valid_display_name(display_name)
+
+
+def valid_display_name(display_name):
+    name = unicodedata.normalize("NFKC", display_name).strip()
+    if not name:
+        raise field_error("display_name", "Введите имя.")
+    if len(name) > 120:
+        raise field_error("display_name", "Максимум 120 символов.")
+    if any(unicodedata.category(char).startswith("C") for char in name):
+        raise field_error("display_name", "Уберите управляющие символы из имени.")
+    return name
 
 
 def check_password(password, saved):
@@ -131,7 +145,7 @@ class Accounts:
         except FileNotFoundError:
             expected = ""
         if not expected or not hmac.compare_digest(token.encode(), expected.encode()):
-            raise StoreError("Неверный код первоначальной настройки.", 403)
+            raise field_error("token", "Неверный код первоначальной настройки.", 403)
         hashed = password_hash(password)
         with self.database.transaction() as connection:
             connection.execute(text("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE"))
@@ -157,7 +171,7 @@ class Accounts:
         saved = user["password_hash"] if user else None
         valid = check_password(password, saved)
         if not valid or user is None or user["disabled"]:
-            raise StoreError(AUTH_ERROR, 401)
+            raise field_error("password", AUTH_ERROR, 401, code="invalid_credentials")
         with self.database.transaction() as connection:
             current = (
                 connection.execute(
@@ -167,7 +181,7 @@ class Accounts:
                 .one()
             )
             if current["disabled"] or current["password_hash"] != saved:
-                raise StoreError(AUTH_ERROR, 401)
+                raise field_error("password", AUTH_ERROR, 401, code="invalid_credentials")
             result = self.issue_session(connection, current)
             connection.execute(delete(s.auth_attempts).where(s.auth_attempts.c.key_hash == key))
         return result
@@ -222,11 +236,7 @@ class Accounts:
             connection.execute(delete(s.sessions).where(s.sessions.c.user_id == user.id))
 
     def update_profile(self, user, display_name):
-        name = unicodedata.normalize("NFKC", display_name).strip()
-        if not 1 <= len(name) <= 120 or any(
-            unicodedata.category(char).startswith("C") for char in name
-        ):
-            raise StoreError("Укажите имя от 1 до 120 символов без управляющих знаков.", 422)
+        name = valid_display_name(display_name)
         with self.database.transaction() as connection:
             row = self.actor(connection, user)
             connection.execute(
@@ -240,7 +250,7 @@ class Accounts:
         with self.database.transaction() as connection:
             row = self.actor(connection, user)
             if not check_password(old_password, row["password_hash"]):
-                raise StoreError("Текущий пароль неверен.", 403)
+                raise field_error("current_password", "Текущий пароль неверен.", 403)
             connection.execute(
                 update(s.users).where(s.users.c.id == user.id).values(password_hash=hashed)
             )
@@ -302,7 +312,7 @@ class Accounts:
                 )
                 return self.mint_token(connection, s.invitations, user_id, 172800, actor.id)
         except IntegrityError:
-            raise StoreError("Этот логин уже занят.", 409) from None
+            raise field_error("login", "Этот логин уже занят.", 409) from None
 
     def issue_access(self, actor, user_id, kind):
         table = s.invitations if kind == "invite" else s.password_resets
@@ -400,7 +410,7 @@ class Accounts:
                 select(table.c.user_id).where(table.c.token_hash == token_hash(token))
             ).first()
             if initial is None:
-                raise StoreError(TOKEN_ERROR, 403)
+                raise field_error("token", TOKEN_ERROR, 403)
             user = (
                 connection.execute(
                     select(s.users).where(s.users.c.id == initial.user_id).with_for_update()
@@ -422,7 +432,7 @@ class Accounts:
                 or row["expires_at"] <= time.time()
                 or (kind == "invite") != (user["password_hash"] is None)
             ):
-                raise StoreError(TOKEN_ERROR, 403)
+                raise field_error("token", TOKEN_ERROR, 403)
             connection.execute(
                 update(table).where(table.c.id == row["id"]).values(used_at=time.time())
             )

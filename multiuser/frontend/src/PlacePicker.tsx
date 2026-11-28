@@ -1,14 +1,18 @@
 import { useEffect, useId, useState } from "react";
 import { errorMessage, request } from "./api";
+import { FieldIssue, textIssue } from "./formValidation";
 
 type Place = { id: string; label: string };
 
 export function PlacePicker({
-  label, kinds, values, onChange,
+  label, kinds, values, field, issue, onChange, onQueryChange,
 }: {
   label: string;
   kinds: string;
   values: string[];
+  field?: string;
+  issue?: string;
+  onQueryChange?: (query: string) => void;
   onChange: (values: string[]) => void;
 }) {
   const id = useId();
@@ -18,6 +22,8 @@ export function PlacePicker({
   const [active, setActive] = useState(-1);
   const [open, setOpen] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const limit = textIssue(query, 120);
+  const problem = limit || issue;
   const lookup = new URLSearchParams(values.map((value) => ["value", value])).toString();
   useEffect(() => {
     if (!lookup) return;
@@ -31,7 +37,7 @@ export function PlacePicker({
     return () => controller.abort();
   }, [lookup]);
   useEffect(() => {
-    if (!open || !query.trim()) return;
+    if (!open || !query.trim() || limit) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       const params = new URLSearchParams({ q: query, kind: kinds });
@@ -45,13 +51,14 @@ export function PlacePicker({
         });
     }, 180);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [query, open, kinds]);
+  }, [query, open, kinds, limit]);
   const choices = items.filter((item) => !values.includes(item.id));
   function select(item: Place) {
     setKnown({ ...known, [item.id]: item.label });
     onChange([...values, item.id]);
     setItems([]);
     setQuery("");
+    onQueryChange?.("");
     setActive(-1);
     setOpen(false);
   }
@@ -72,11 +79,13 @@ export function PlacePicker({
       <input id={id} type="text" role="combobox" aria-autocomplete="list"
         aria-expanded={open && choices.length > 0} aria-controls={`${id}-options`}
         aria-activedescendant={open && active >= 0 && choices[active] ? `${id}-${active}` : undefined}
-        value={query} maxLength={120} autoComplete="off"
+        data-field={field} aria-invalid={problem ? true : undefined}
+        aria-describedby={problem ? `${id}-issue` : `${id}-feedback`}
+        value={query} autoComplete="off"
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
         onChange={(event) => {
-          setQuery(event.target.value); setOpen(true); setActive(-1); setItems([]); setFeedback("");
+          setQuery(event.target.value); onQueryChange?.(event.target.value); setOpen(true); setActive(-1); setItems([]); setFeedback("");
         }}
         onKeyDown={(event) => {
           if (event.key === "Escape" && open) {
@@ -91,7 +100,8 @@ export function PlacePicker({
           }
         }}
       />
-      <span role="status">{open && query ? feedback : ""}</span>
+      <FieldIssue id={`${id}-issue`} message={problem} />
+      <span id={`${id}-feedback`} role="status">{!problem && query ? feedback : ""}</span>
       <ul id={`${id}-options`} role="listbox" aria-label={label} hidden={!open || !choices.length}>
         {choices.map((item, index) => (
           <li key={item.id} id={`${id}-${index}`} role="option" aria-selected={active === index}

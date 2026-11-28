@@ -860,7 +860,7 @@ test("personal settings drive real source adapters and matching, persist version
     await edit.getByLabel("Идентификатор доски").fill("../private");
     await edit.getByRole("button", { name: "Сохранить", exact: true }).click();
     await expect(edit.getByRole("alert")).toContainText(
-      "Нужен идентификатор доски, а не URL",
+      "До 80 латинских букв, цифр, дефисов или подчёркиваний.",
     );
     await edit.getByLabel("Идентификатор доски").fill("synthetic_updated");
     await edit.getByRole("button", { name: "Сохранить", exact: true }).click();
@@ -897,7 +897,7 @@ test("personal settings drive real source adapters and matching, persist version
     await channel.getByLabel("Тип источника").selectOption("telegram");
     await channel.getByLabel("Канал Telegram").fill("https://127.0.0.1/private");
     await channel.getByRole("button", { name: "Сохранить", exact: true }).click();
-    await expect(channel.getByRole("alert")).toContainText("Нужен handle канала, а не URL");
+    await expect(channel.getByRole("alert")).toContainText("Имя канала: 5–32 латинских букв, цифр или подчёркиваний.");
     await channel.getByLabel("Канал Telegram").fill("public_jobs");
     await channel.getByRole("button", { name: "Сохранить", exact: true }).click();
     await junior
@@ -2079,6 +2079,98 @@ sys.stdout.buffer.write(append_padding(wanted - len(append_padding(0))))
     await selection.setInputFiles({ name: "boundary.docx", mimeType, buffer: padded });
     await expect(member.getByRole("heading", { name: "Факты из вашего CV" })).toBeVisible();
     expect((await (await member.request.get(`${origin}/api/profile`)).json()).active.id).toBe(previous.id);
+  } finally {
+    await context.close();
+  }
+});
+
+test("validation stays next to fields and a corrected search profile can be saved", async ({ page, browser }) => {
+  await signIn(page);
+  const guest = await browser.newContext();
+  try {
+    const visitor = await guest.newPage();
+    await visitor.goto(origin);
+    await visitor.getByLabel("Логин", { exact: true }).fill("admin");
+    const password = visitor.getByLabel("Пароль", { exact: true });
+    await password.fill("incorrect-validation-fixture");
+    await visitor.getByRole("button", { name: "Войти", exact: true }).click();
+    await expect(password).toHaveAccessibleDescription("Неверный логин или пароль.");
+    await expect(visitor.getByText("Сессия закончилась. Войдите снова.")).toHaveCount(0);
+  } finally {
+    await guest.close();
+  }
+
+  const invitation = await invite(page, "validation-e2e");
+  const context = await browser.newContext();
+  try {
+    const member = await context.newPage();
+    await accept(member, invitation.token);
+    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    const roles = member.getByLabel("Названия ролей и синонимы");
+    const score = member.getByLabel("Порог совпадения с критериями");
+    await roles.fill(",");
+    await score.fill("");
+    const save = member.getByRole("button", { name: "Сохранить", exact: true });
+    await save.click();
+    await expect(roles).toHaveAccessibleDescription(/Укажите хотя бы одну роль/);
+    await expect(score).toHaveAccessibleDescription(/Введите целое число от 0 до 100/);
+    await expect(score).toHaveValue("");
+    await roles.fill("QA engineer");
+    await score.fill("0");
+    await member.getByLabel("Удалённо", { exact: true }).uncheck();
+    await save.click();
+    await expect(member.getByText("Выберите хотя бы один формат работы.", { exact: true })).toBeVisible();
+    await member.getByLabel("Удалённо", { exact: true }).check();
+    await member.getByText("Часы доступности", { exact: true }).click();
+    await member.getByLabel("Учитывать часы доступности").check();
+    const end = member.getByLabel("Доступен до");
+    await end.fill(await member.getByLabel("Доступен с").inputValue());
+    await save.click();
+    await expect(end).toHaveAccessibleDescription(/Начало и конец доступности должны различаться/);
+    await end.fill("18:00");
+    await member.getByRole("button", { name: "Сохранить как новую версию" }).click();
+    const dialog = member.getByRole("dialog", { name: "Новая версия профиля" });
+    const variant = dialog.getByLabel("Имя варианта");
+    await variant.fill(" ");
+    await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await expect(variant).toHaveAccessibleDescription("Введите имя варианта.");
+    await variant.fill("Проверка валидации");
+    await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await expect(member.getByText("Сохранено · Проверка валидации", { exact: true })).toBeVisible();
+    const stored = (await (await member.request.get(`${origin}/api/search-profile`)).json()).profile;
+    expect(stored.min_score).toBe(0);
+
+    await member.getByRole("button", { name: "Вакансии", exact: true }).click();
+    await member.getByRole("button", { name: "Добавить вакансию" }).click();
+    const vacancy = member.getByRole("dialog", { name: "Добавить вакансию" });
+    const url = vacancy.getByLabel("Ссылка на вакансию");
+    const requests: string[] = [];
+    member.on("request", (request) => {
+      if (request.url().endsWith("/api/manual-jobs/preview")) requests.push(request.url());
+    });
+    await url.fill("not-a-url");
+    await vacancy.getByRole("button", { name: "Получить предпросмотр" }).click();
+    await expect(url).toHaveAccessibleDescription("Укажите публичную ссылку HTTPS без данных входа.");
+    expect(requests).toHaveLength(0);
+    await vacancy.getByRole("button", { name: "Отмена" }).click();
+
+    await member.getByRole("button", { name: "Профиль и шаблон", exact: true }).click();
+    const upload = member.getByLabel("Файл эталонного CV");
+    await upload.setInputFiles({ name: "broken.pdf", mimeType: "application/pdf", buffer: Buffer.from("Unreadable") });
+    await expect(upload).toHaveAccessibleDescription("Не удалось прочитать файл. Загрузите исправный PDF или DOCX.");
+    await member.getByRole("button", { name: "Аккаунт и доступ", exact: true }).click();
+    const name = member.getByLabel("Отображаемое имя");
+    await name.fill(" ");
+    await member.getByRole("button", { name: "Сохранить имя" }).click();
+    await expect(name).toHaveAccessibleDescription("Введите имя.");
+    await member.getByRole("button", { name: "Расписание и лимиты", exact: true }).click();
+    const interval = member.getByLabel("Интервал поиска в минутах");
+    await interval.fill("14");
+    await member.getByRole("button", { name: "Сохранить расписание" }).click();
+    await expect(interval).toHaveAccessibleDescription("Введите целое число от 15 до 1440.");
+    await interval.fill("15");
+    await member.getByRole("button", { name: "Сохранить расписание" }).click();
+    await expect(member.getByText("Настройки исполнения сохранены.", { exact: true })).toBeVisible();
   } finally {
     await context.close();
   }

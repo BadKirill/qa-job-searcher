@@ -3762,3 +3762,15 @@ textarea::placeholder {
   margin-inline-start: 0.5rem;
   font-size: 0.85em;
 }
+
+.field-error {
+  display: block;
+  margin-block: 0.3rem;
+  color: var(--danger-text, #9b2525);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+[data-field][aria-invalid="true"]:is(input, textarea, select) {
+  border-color: var(--danger-text, #9b2525);
+}
