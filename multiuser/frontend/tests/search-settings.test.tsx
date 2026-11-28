@@ -264,6 +264,13 @@ test("examples fill a draft and history loads a saved revision without writing",
   expect(screen.getByLabelText("Шаблон поиска")).toHaveAccessibleDescription(/Выберите шаблон поиска\./);
   await user.selectOptions(screen.getByLabelText("Шаблон поиска"), "designer");
   await user.click(screen.getByRole("button", { name: "Применить шаблон" }));
+  const templates = screen.getByRole("group", { name: "Шаблоны поиска" });
+  const criteria = screen.getByRole("group", { name: "Критерии поиска" });
+  const templateNotice = within(templates).getByRole("status");
+  expect(templateNotice).toHaveTextContent(/^Шаблон применён к черновику · /);
+  expect(within(criteria).queryByText(/^Шаблон применён/)).not.toBeInTheDocument();
+  await user.click(within(templates).getByRole("button", { name: "Закрыть уведомление" }));
+  expect(templateNotice).toBeEmptyDOMElement();
   expect(screen.getByLabelText("Названия ролей и синонимы")).toHaveValue("product designer, ux designer");
   expect(screen.getByLabelText("Навыки и инструменты")).toHaveValue("figma, figjam, prototyping");
   expect(screen.getByLabelText("Приоритетные направления")).toHaveValue("design systems");
@@ -632,16 +639,20 @@ test("a second example offers to keep the dirty editor and replaces it only afte
   await user.type(roles, "My draft");
   await user.selectOptions(screen.getByLabelText("Шаблон поиска"), "designer");
   const apply = screen.getByRole("button", { name: "Применить шаблон" });
+  const templateNotice = within(screen.getByRole("group", { name: "Шаблоны поиска" })).getByRole("status");
   await user.click(apply);
   const dialog = screen.getByRole("dialog", { name: "Заменить несохранённые поля?" });
   await user.click(within(dialog).getByRole("button", { name: "Оставить черновик" }));
   expect(roles).toHaveValue("My draft");
+  expect(templateNotice).toBeEmptyDOMElement();
   await user.click(apply);
   await user.click(within(dialog).getByRole("button", { name: /^Заменить$/ }));
   expect(roles).toHaveValue("product designer, ux designer");
+  expect(templateNotice).toHaveTextContent(/^Шаблон применён к черновику · /);
   expect(screen.getByText("В редакторе · Мои критерии")).toBeVisible();
   expect(api.calls.some((call) => call.body)).toBe(false);
   await user.click(screen.getByRole("button", { name: /^Сохранить$/ }));
+  expect(templateNotice).toBeEmptyDOMElement();
   expect(api.calls.find((call) => call.path === "/api/search-profile")?.body).toMatchObject({
     variant_id: "4", expected_version: 4, expected_editor_version: 8, create: false,
     profile: {
