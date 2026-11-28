@@ -237,25 +237,25 @@ def fixture_source_client(include_qa=False, **kwargs):
 
     async def response(request):
         host = request.headers["host"]
-        token = request.url.path.rsplit("/", 1)[-1]
+        path_segment = request.url.path.rsplit("/", 1)[-1]
         if host == "talent-api.remote.com" and "/stage-feedback/" in request.url.path:
             return httpx.Response(
                 200,
                 json={
                     "data": {
                         "company_profile": {"slug": "stage-feedback"},
-                        "slug": token,
-                        "apply_url": f"https://job-boards.greenhouse.io/stage-feedback/jobs/{token}",
+                        "slug": path_segment,
+                        "apply_url": f"https://job-boards.greenhouse.io/stage-feedback/jobs/{path_segment}",
                     }
                 },
             )
         if host == "boards-api.greenhouse.io" and "/stage-feedback/" in request.url.path:
-            if token == "101":
+            if path_segment == "101":
                 return httpx.Response(404)
             return httpx.Response(
                 200,
                 json={
-                    "id": int(token) if token != "102" else 999,
+                    "id": int(path_segment) if path_segment != "102" else 999,
                     "title": "Platform Specialist",
                     "company_name": "Example Company",
                     "location": {"name": "Worldwide"},
@@ -270,7 +270,7 @@ def fixture_source_client(include_qa=False, **kwargs):
                     ),
                 },
             )
-        if host.endswith("lever.co") and token == "stage-feedback-geography":
+        if host.endswith("lever.co") and path_segment == "stage-feedback-geography":
             cases = {
                 "Europe": ("Europe only", ""),
                 "EU": ("EU only", ""),
@@ -303,7 +303,7 @@ def fixture_source_client(include_qa=False, **kwargs):
                     for index, (label, (location, text)) in enumerate(cases.items())
                 ],
             )
-        if host.endswith("lever.co") and token == "stage-workplace-places":
+        if host.endswith("lever.co") and path_segment == "stage-workplace-places":
             cases = [
                 ("EU remote", "Remote — EU only", "remote"),
                 ("Germany remote", "Remote — Germany only", "remote"),
@@ -326,20 +326,28 @@ def fixture_source_client(include_qa=False, **kwargs):
                     for index, (label, location, mode) in enumerate(cases)
                 ],
             )
-        if "lever.co" in host and token in {
+        if "lever.co" in host and path_segment == "stage5-empty":
+            return httpx.Response(200, json=[])
+        if "lever.co" in host and path_segment in {
             "stage5-history",
+            "stage5-total-failure",
             "stage5-slow",
             "stage7-quota",
             "stage-design-layout",
         }:
-            count = fixture_source_counts.get(token, 0) + 1
-            fixture_source_counts[token] = count
-            if token == "stage5-slow":
+            count = fixture_source_counts.get(path_segment, 0) + 1
+            fixture_source_counts[path_segment] = count
+            if path_segment == "stage5-slow":
                 await asyncio.sleep(1.5)
-            if token == "stage5-history" and count == 2:
+            if path_segment == "stage5-history" and count == 2:
                 return httpx.Response(503)
-            if token == "stage5-history" and count == 3:
+            if path_segment == "stage5-history" and count == 3:
                 return httpx.Response(200, json=[])
+            if path_segment == "stage5-total-failure":
+                if count in {1, 4}:
+                    return httpx.Response(503)
+                if count == 2:
+                    return httpx.Response(200, json=[])
             return httpx.Response(
                 200,
                 json=[
@@ -348,12 +356,12 @@ def fixture_source_client(include_qa=False, **kwargs):
                         "text": f"Backend Engineer {index:02}",
                         "categories": {"location": "Worldwide"},
                         "workplaceType": "remote",
-                        "hostedUrl": f"https://example.com/{token}/{index}",
+                        "hostedUrl": f"https://example.com/{path_segment}/{index}",
                         "descriptionPlain": "Original Python requirements."
                         if count < 4
                         else "Changed requirements.",
                     }
-                    for index in range(21 if token == "stage5-history" else 1)
+                    for index in range(21 if path_segment == "stage5-history" else 1)
                 ],
             )
         if host == "remotive.com":
@@ -395,7 +403,7 @@ def fixture_source_client(include_qa=False, **kwargs):
                 },
             )
         if "lever.co" in host:
-            if token == "working-languages":
+            if path_segment == "working-languages":
                 descriptions = {
                     "Russian post": "Ищем инженера для тестирования и развития нашего продукта.",
                     "English post": "We are hiring an engineer to improve our software products.",
@@ -417,7 +425,7 @@ def fixture_source_client(include_qa=False, **kwargs):
                             "text": f"Backend Engineer · {label}",
                             "categories": {"location": "Worldwide"},
                             "workplaceType": "remote",
-                            "hostedUrl": f"https://example.com/{token}/{index}",
+                            "hostedUrl": f"https://example.com/{path_segment}/{index}",
                             "descriptionPlain": description,
                         }
                         for index, (label, description) in enumerate(descriptions.items())

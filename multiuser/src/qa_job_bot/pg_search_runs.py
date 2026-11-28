@@ -165,9 +165,13 @@ class PersonalSearchRuns(OwnedRepository):
                 raise StoreError("Вход поиска не соответствует запуску.", 409)
             if run["completed_at"] is not None:
                 return False
+            all_sources_failed = bool(batches) and all(
+                batch.error and not batch.jobs for batch in batches
+            )
             state = self.preferences_in(connection)
             published = (
-                state["search_profile"]["generation"]
+                not all_sources_failed
+                and state["search_profile"]["generation"]
                 == inputs.get("profile_generation", inputs["profile_version"])
                 and state["sources"]["version"] == inputs["sources_version"]
                 and self.setting(connection, "latest_search_requested") == task["id"]
@@ -239,7 +243,7 @@ class PersonalSearchRuns(OwnedRepository):
                             or result.score > matches[job.fingerprint]["score"]
                         ):
                             matches[job.fingerprint] = card
-            previous = self.setting(connection, "current_jobs", [])
+            previous = [] if all_sources_failed else self.setting(connection, "current_jobs", [])
             source_map = {source["id"]: source for source in inputs["sources"]}
             infos = {source["id"]: source for source in sources}
             for job_id in previous:
@@ -317,16 +321,25 @@ class PersonalSearchRuns(OwnedRepository):
             errors = [
                 f"{source['name']}: {source['error']}" for source in sources if source["error"]
             ]
+            if all_sources_failed:
+                outcome = "failed"
+                run_state = "failed"
+                task_error = "Ни один источник не удалось загрузить. Повторите поиск позже."
+            else:
+                outcome = "partial" if errors else "success" if ids else "empty"
+                run_state = "published" if published else "superseded"
+                task_error = None
             result = {
                 "count": len(ids),
                 "errors": errors,
                 "published": published,
                 "run_id": task["id"],
+                "outcome": outcome,
             }
             payload = {
                 **run["payload"],
                 **result,
-                "state": "published" if published else "superseded",
+                "state": run_state,
                 "sources": sources,
             }
             connection.execute(
@@ -346,7 +359,11 @@ class PersonalSearchRuns(OwnedRepository):
             changed = connection.execute(
                 update(s.tasks)
                 .where(*self.live_lease(task["id"], worker_id))
-                .values(status="ready", result=result, error=None)
+                .values(
+                    status="failed" if all_sources_failed else "ready",
+                    result=result,
+                    error=task_error,
+                )
             ).rowcount
             if not changed:
                 raise StoreError("Истёк срок исполнения поиска.", 409)

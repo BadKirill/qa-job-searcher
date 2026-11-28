@@ -16,6 +16,34 @@ import type {
   View,
 } from "./types";
 
+type WorkspaceView = View | "account" | "search_settings" | SetupPage;
+
+function isSearchSettingsView(view: WorkspaceView) {
+  return view === "search_settings" || view === "criteria" || view === "sources";
+}
+
+function readWorkspaceLocation(personal: boolean) {
+  const params = new URLSearchParams(window.location.search);
+  const requested = params.get("view");
+  const views: WorkspaceView[] = ["active", "applied", "archive", "profile"];
+  if (personal) views.push("manual", "account", "search_settings", "criteria", "sources", "usage");
+  const view = views.find((item) => item === requested) ?? "active";
+  const page = Number(params.get("page"));
+  return { view, page: Number.isSafeInteger(page) && page > 0 ? page : 1 };
+}
+
+function writeWorkspaceLocation(view: WorkspaceView, page: number, replace = false) {
+  const url = new URL(window.location.href);
+  if (view === "active") url.searchParams.delete("view");
+  else url.searchParams.set("view", view);
+  if (page === 1) url.searchParams.delete("page");
+  else url.searchParams.set("page", String(page));
+  if (url.search !== window.location.search) {
+    if (replace) window.history.replaceState(null, "", url);
+    else window.history.pushState(null, "", url);
+  }
+}
+
 export function Workspace({
   onLogout,
   user,
@@ -25,9 +53,27 @@ export function Workspace({
   user?: AccountUser | null;
   csrfToken?: string;
 }) {
-  const [view, setView] = useState<
-    View | "account" | "search_settings" | SetupPage
-  >("active");
+  const personal = !!user;
+  const [{ view, page }, setLocation] = useState(() => readWorkspaceLocation(personal));
+  const inSearchSettings = isSearchSettingsView(view);
+  const [settingsOpened, setSettingsOpened] = useState(inSearchSettings);
+  const setView = useCallback((next: WorkspaceView) => {
+    if (next === view) return;
+    writeWorkspaceLocation(next, 1);
+    setLocation({ view: next, page: 1 });
+  }, [view]);
+  const setPage = useCallback((next: number, replace?: boolean) => {
+    writeWorkspaceLocation(view, next, replace);
+    setLocation({ view, page: next });
+  }, [view]);
+  useEffect(() => {
+    const restore = () => setLocation(readWorkspaceLocation(personal));
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [personal]);
+  useEffect(() => {
+    if (inSearchSettings) setSettingsOpened(true);
+  }, [inSearchSettings]);
   const backFromProfile = useRef(false);
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -38,7 +84,7 @@ export function Workspace({
   const main = useRef<HTMLElement>(null);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => {
-    const heading = main.current?.querySelector("h1");
+    const heading = main.current?.querySelector<HTMLHeadingElement>("h1:not([hidden] *)");
     heading?.setAttribute("tabindex", "-1");
     heading?.focus();
     if (view === "criteria" || view === "search_settings") {
@@ -243,13 +289,7 @@ export function Workspace({
             </Notice>
           )}
           {user && <WorkspaceStatus revision={revision} onNavigate={setView} showSetup={view === "active"} />}
-          {["search_settings", "criteria", "sources"].includes(view) ? (
-            <SearchSettings
-              section={view === "criteria" || view === "sources" ? view : "all"}
-              onSection={setView}
-              onChange={reload}
-            />
-          ) : (view === "account" || view === "usage") && user ? (
+          {inSearchSettings ? null : (view === "account" || view === "usage") && user ? (
             <Account
               key={view}
               user={user}
@@ -270,9 +310,11 @@ export function Workspace({
             )
           ) : (
             <Jobs
-              personal={!!user}
+              personal={personal}
               key={view}
               tab={view === "applied" || view === "archive" || view === "manual" ? view : "active"}
+              listingPage={page}
+              onPageChange={setPage}
               onManual={() => setView("manual")}
               onBrowse={() => setView("active")}
               revision={revision}
@@ -281,6 +323,16 @@ export function Workspace({
               onProfile={() => { backFromProfile.current = view === "manual"; setView("profile"); }}
               onTask={reload}
             />
+          )}
+          {(inSearchSettings || settingsOpened) && (
+            <div hidden={!inSearchSettings}>
+              <SearchSettings
+                section={view === "criteria" || view === "sources" ? view : "all"}
+                visible={inSearchSettings}
+                onSection={setView}
+                onChange={reload}
+              />
+            </div>
           )}
           <footer className="main-footer">
             <span>getCareer</span>

@@ -109,11 +109,13 @@ export function SearchHistory({
             {data.items.map((run) => (
               <li key={run.id}>
                 <strong>{formatCreatedAt(run.created_at)}</strong> ·{" "}
-                {labels[run.state ?? run.task_status] ?? run.task_status}
+                {run.state === "published" && run.outcome === "partial" ? "Частичный результат"
+                  : run.state === "published" && run.outcome === "empty" ? "Совпадений нет"
+                    : labels[run.state ?? run.task_status] ?? run.task_status}
                 {run.profile_version && (
                   <span> · профиль v{run.profile_version}</span>
                 )}
-                {run.completed_at && (
+                {run.completed_at && run.task_status !== "failed" && (
                   <>
                     <span> · вакансий: {run.count ?? 0}</span>
                     <button
