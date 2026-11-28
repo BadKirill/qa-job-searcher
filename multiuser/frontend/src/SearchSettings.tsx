@@ -9,6 +9,7 @@ import {
 import { ApiError, errorMessage, request } from "./api";
 import { formatCreatedAt, Loading, Notice } from "./components";
 import { PlacePicker } from "./PlacePicker";
+import { collect, numberIssue, textIssue, useIssues, zoneIssue } from "./formValidation";
 import { SearchSources, type SourceType } from "./SearchSources";
 
 export type SearchSpec = {
@@ -129,6 +130,7 @@ function CriteriaInput({
   const control = (
     <input
       {...input}
+      data-field={input.name}
       aria-labelledby={id}
       aria-describedby={`${id}-hint${issue ? ` ${id}-issue` : ""}`}
       aria-invalid={issue ? true : undefined}
@@ -144,7 +146,7 @@ function CriteriaInput({
         <FieldHint id={`${id}-hint`}>{hint}</FieldHint>
       </span>
       {input.type !== "checkbox" && control}
-      {issue && <small id={`${id}-issue`} role="alert">{issue}</small>}
+      {issue && <small id={`${id}-issue`} className="field-error" role="alert">{issue}</small>}
     </label>
   );
 }
@@ -162,7 +164,7 @@ function SettingsSelect({
         <FieldHint id={`${id}-hint`}>{hint}</FieldHint>
       </span>
       <span className="settings-select">
-        <select {...select} aria-labelledby={id} aria-describedby={`${id}-hint`} />
+        <select {...select} aria-labelledby={id} aria-describedby={[`${id}-hint`, select["aria-describedby"]].filter(Boolean).join(" ")} />
       </span>
     </label>
   );
@@ -333,11 +335,19 @@ export function SearchSettings({
   const [criteriaNotice, setCriteriaNotice] = useState("");
   const [legacyChoices, setLegacyChoices] = useState<Record<string, { id: string; label: string }[]> | null>(null);
   const [accountConflict, setAccountConflict] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const issues = useIssues();
+  const nameIssues = useIssues();
+  const fieldErrors = issues.fields;
+  const [score, setScore] = useState(String(emptySearch.min_score));
+  const placeQueries = useRef<Record<string, string>>({});
+  const [placeRevision, setPlaceRevision] = useState(0);
+  useEffect(() => {
+    if (page === "sources") placeQueries.current = {};
+  }, [page]);
   const criteriaForm = useRef<HTMLFormElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const preset = presetChoice ?? "";
-  const draft = JSON.stringify([form, terms]);
+  const draft = JSON.stringify([form, terms, score]);
   const dirty = !!baseline && baseline !== draft;
   useEffect(() => {
     if (!dirty) return;
@@ -349,7 +359,12 @@ export function SearchSettings({
     const updatedTerms = Object.fromEntries(fields.map(([field]) => [field, profile[field]?.join(", ") ?? ""]));
     setForm(profile);
     setTerms(updatedTerms);
-    if (markSaved) setBaseline(JSON.stringify([profile, updatedTerms]));
+    issues.show({});
+    placeQueries.current = {};
+    setPlaceRevision((value) => value + 1);
+    const profileScore = String(profile.min_score);
+    setScore(profileScore);
+    if (markSaved) setBaseline(JSON.stringify([profile, updatedTerms, profileScore]));
   }
   function receive(data: Preferences) {
     setState(data);
@@ -364,6 +379,7 @@ export function SearchSettings({
   }, [visible, showNew, rename, replaceDraft, removing]);
   function closeDialog() {
     setShowNew(false); setRename(null); setReplaceDraft(null); setRemoving(null); setSaveName("");
+    nameIssues.show({});
   }
   function replaceIfConfirmed(operation: () => void) {
     if (dirty) setReplaceDraft(() => operation);
@@ -397,36 +413,57 @@ export function SearchSettings({
     setBusy(true);
     setError("");
     setAccountConflict(false);
-    setFieldErrors({});
+    issues.show({});
+    nameIssues.show({});
     try {
       await operation();
     } catch (failure) {
-      setError(errorMessage(failure));
       setAccountConflict(failure instanceof ApiError && failure.status === 409);
-      if (failure instanceof ApiError && Object.keys(failure.fields).length) {
-        setFieldErrors(failure.fields);
-        const input = criteriaForm.current && Array.from(criteriaForm.current.elements)
-          .find((element): element is HTMLInputElement => element instanceof HTMLInputElement && !!failure.fields[element.name]);
-        if (input) {
-          const options = input.closest("details");
-          if (options) options.open = true;
-          requestAnimationFrame(() => input.focus());
-        }
-      }
+      if (nameIssues.capture(failure, ["name"], dialog.current)) return;
+      const controls = Array.from(criteriaForm.current?.querySelectorAll<HTMLElement>("[data-field]") ?? []);
+      if (issues.capture(failure, controls.map((item) => item.dataset.field ?? ""), criteriaForm.current)) {
+        if (showNew) closeDialog();
+      } else setError(errorMessage(failure));
     } finally {
       setBusy(false);
     }
   }
+  function buildProfile() {
+    const entries = fields.map(([field]) => [
+      field, (terms[field] ?? "").split(",").map((value) => value.trim()).filter(Boolean),
+    ] as const);
+    const termIssues = entries.map(([key, values]) => {
+      const max = key === "source_queries" ? 8 : 40;
+      const invalid = values.some((value) => [...value.normalize("NFKC")].length > 120 || /[\u0000-\u001f]/u.test(value));
+      return [key, values.length > max ? `Максимум ${max} значений.`
+        : invalid ? "Каждое значение: от 1 до 120 символов без управляющих знаков."
+        : key === "role_keywords" && !values.length ? "Укажите хотя бы одну роль." : ""];
+    });
+    const availability = form.availability;
+    const rejected = collect({
+      ...Object.fromEntries(termIssues),
+      ...Object.fromEntries(Object.entries(placeQueries.current).map(([key, value]) =>
+        [key, value.trim() ? "Выберите локацию из подсказок." : ""])),
+      workplace_types: form.workplace_types.length ? "" : "Выберите хотя бы один формат работы.",
+      "availability.zone": availability ? zoneIssue(availability.zone) : "",
+      "availability.start": availability && !availability.start ? "Укажите время в формате ЧЧ:ММ." : "",
+      "availability.end": availability && !availability.end ? "Укажите время в формате ЧЧ:ММ."
+        : availability?.start && availability.start === availability.end ? "Начало и конец доступности должны различаться." : "",
+      min_score: numberIssue(score, 0, 100),
+    });
+    setError("");
+    setCriteriaNotice("");
+    if (issues.show(rejected, criteriaForm.current)) return null;
+    return { ...form, min_score: Number(score), ...Object.fromEntries(entries) };
+  }
   async function saveProfile(create = false) {
     if (!state) return;
+    const profile = buildProfile();
+    if (!profile) {
+      if (create) closeDialog();
+      return;
+    }
     await act(async () => {
-      setCriteriaNotice("");
-      const profile = {
-        ...form,
-        ...Object.fromEntries(fields.map(([field]) => [
-          field, (terms[field] ?? "").split(",").map((value) => value.trim()).filter(Boolean),
-        ])),
-      };
       const saved = await request<Preferences["search_profile"]>("/search-profile", {
         method: "PUT",
         body: {
@@ -569,8 +606,11 @@ export function SearchSettings({
       )}
       <dialog ref={dialog} className="workspace-dialog" aria-labelledby={`${historyId}-confirmation`}
         onCancel={(event) => { event.preventDefault(); closeDialog(); }}>
-        <form onSubmit={(event) => {
+        <form noValidate onSubmit={(event) => {
           event.preventDefault();
+          if ((showNew || rename) && nameIssues.show(collect({
+            name: textIssue(saveName, 120) || textIssue(saveName.trim(), 120, "Введите имя варианта."),
+          }), dialog.current)) return;
           if (replaceDraft) { replaceDraft(); closeDialog(); }
           else if (rename) void versionAction(rename, "rename");
           else if (removing) void versionAction(removing, "delete");
@@ -579,8 +619,9 @@ export function SearchSettings({
           <h2 id={`${historyId}-confirmation`}>{replaceDraft ? "Заменить несохранённые поля?" : removing
             ? "Удалить вариант из списка?" : rename ? "Переименовать вариант" : "Новая версия профиля"}</h2>
           {(showNew || rename) && (
-            <label>Имя варианта<input required maxLength={120} value={saveName}
-              onChange={(event) => setSaveName(event.target.value)} /></label>
+            <label>Имя варианта<input aria-label="Имя варианта" required value={saveName} {...nameIssues.props("name")}
+              onChange={(event) => { setSaveName(event.target.value); nameIssues.clear("name"); }} />
+              {nameIssues.message("name")}</label>
           )}
           {error && (showNew || rename || replaceDraft || removing) && <Notice>{error}</Notice>}
           <div className="source-actions">
@@ -634,27 +675,32 @@ export function SearchSettings({
                 <legend>Шаблоны поиска</legend>
                 <p>Шаблон подставляет названия ролей, запросы, направления, навыки и инструменты в текущий черновик. Чтобы записать изменения, нажмите «Сохранить» внизу.</p>
                 <SettingsSelect label="Шаблон поиска" hint="выберите профессию или направление"
-                  value={preset} onChange={(event) => setPresetChoice(event.target.value)}>
+                  {...issues.props("preset")} value={preset} onChange={(event) => { setPresetChoice(event.target.value); issues.clear("preset"); }}>
                   <option value="">Выберите шаблон</option>
                   {Object.keys(presets.items).map((id) => <option key={id} value={id}>{presets.labels?.[id] ?? id}</option>)}
                 </SettingsSelect>
-                <button type="button" className="button secondary" disabled={!presets.items[preset]}
-                  onClick={() => replaceIfConfirmed(() => {
+                {issues.message("preset")}
+                <button type="button" className="button secondary"
+                  onClick={() => {
                     const example = presets.items[preset];
-                    setForm((current) => ({ ...current, qa_title_fallback: example.qa_title_fallback }));
-                    setTerms((current) => ({
-                      ...current,
-                      role_keywords: example.role_keywords.join(", "),
-                      source_queries: example.source_queries.join(", "),
-                      focus_qa_keywords: example.focus_qa_keywords.join(", "),
-                      skill_keywords: example.skill_keywords.join(", "),
-                    }));
-                    setCriteriaNotice(`Шаблон применён к черновику · ${presets.labels?.[preset] ?? preset}`);
-                  })}>
+                    if (!example) { issues.show({ preset: "Выберите шаблон поиска." }); return; }
+                    replaceIfConfirmed(() => {
+                      setForm((current) => ({ ...current, qa_title_fallback: example.qa_title_fallback }));
+                      setTerms((current) => ({
+                        ...current,
+                        role_keywords: example.role_keywords.join(", "),
+                        source_queries: example.source_queries.join(", "),
+                        focus_qa_keywords: example.focus_qa_keywords.join(", "),
+                        skill_keywords: example.skill_keywords.join(", "),
+                      }));
+                      issues.show({});
+                      setCriteriaNotice(`Шаблон применён к черновику · ${presets.labels?.[preset] ?? preset}`);
+                    });
+                  }}>
                   Применить шаблон
                 </button>
               </fieldset>
-              <form ref={criteriaForm}
+              <form ref={criteriaForm} noValidate
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.nativeEvent.isComposing && event.target instanceof HTMLInputElement
                     && ["text", "number", "time"].includes(event.target.type)) event.preventDefault();
@@ -668,16 +714,17 @@ export function SearchSettings({
                   ).map(([field, label, hint]) => (
                     <CriteriaInput key={field} label={label} hint={hint} name={field} issue={fieldErrors[field]}
                       required={field === "role_keywords"} value={terms[field] ?? ""}
-                      onChange={(event) => setTerms({ ...terms, [field]: event.target.value })} />
+                      onChange={(event) => { setTerms({ ...terms, [field]: event.target.value }); issues.clear(field); }} />
                   ))}
                   <details>
                     <summary>Дополнительные настройки</summary>
                     <CriteriaInput label={fields[1][1]} hint={fields[1][2]} name="source_queries" issue={fieldErrors.source_queries}
                       value={terms.source_queries ?? ""}
-                      onChange={(event) => setTerms({ ...terms, source_queries: event.target.value })} />
+                      onChange={(event) => { setTerms({ ...terms, source_queries: event.target.value }); issues.clear("source_queries"); }} />
                   </details>
-                  <fieldset>
+                  <fieldset {...issues.props("workplace_types")} tabIndex={-1}>
                     <legend>Формат работы по локациям</legend>
+                    {issues.message("workplace_types")}
                     <p className="muted">Укажите места для нужных форматов. Выбор места включает формат. Например, удалённо из ЕС, а в офисе в Тбилиси.</p>
                     <div className="workplace-options">
                       {workplace.map(([mode, label, hint, field, placeLabel, kinds]) => {
@@ -688,6 +735,7 @@ export function SearchSettings({
                             <CriteriaInput label={label} hint={hint} type="checkbox" checked={enabled}
                               onChange={(event) => {
                                 const checked = event.target.checked;
+                                issues.clear("workplace_types");
                                 setForm({
                                   ...form,
                                   workplace_types: checked
@@ -696,13 +744,18 @@ export function SearchSettings({
                                   [field]: checked && mode === "remote" ? null : [],
                                 });
                               }} />
-                            <PlacePicker label={placeLabel} kinds={kinds} values={places}
-                              onChange={(values) => setForm({
-                                ...form,
-                                [field]: mode === "remote" && !values.length ? null : values,
-                                workplace_types: values.length && !form.workplace_types.includes(mode)
-                                  ? [...form.workplace_types, mode] : form.workplace_types,
-                              })} />
+                            <PlacePicker key={placeRevision} label={placeLabel} kinds={kinds} values={places}
+                              field={field} issue={fieldErrors[field]}
+                              onQueryChange={(query) => { placeQueries.current[field] = query; issues.clear(field); }}
+                              onChange={(values) => {
+                                issues.clear(field); issues.clear("workplace_types");
+                                setForm({
+                                  ...form,
+                                  [field]: mode === "remote" && !values.length ? null : values,
+                                  workplace_types: values.length && !form.workplace_types.includes(mode)
+                                    ? [...form.workplace_types, mode] : form.workplace_types,
+                                });
+                              }} />
                           </div>
                         );
                       })}
@@ -711,8 +764,13 @@ export function SearchSettings({
                   <fieldset>
                     <legend>География вакансии и рабочие часы</legend>
                     {geographicFields.map(([field, label, kinds]) => (
-                      <PlacePicker key={field} label={label} kinds={kinds} values={form[field] ?? []}
-                        onChange={(values) => setForm({ ...form, [field]: values })} />
+                      <PlacePicker key={`${field}-${placeRevision}`} label={label} kinds={kinds} values={form[field] ?? []}
+                        field={field} issue={fieldErrors[field]}
+                        onQueryChange={(query) => { placeQueries.current[field] = query; issues.clear(field); }}
+                        onChange={(values) => {
+                          issues.clear(field); issues.clear("excluded_place_ids");
+                          setForm({ ...form, [field]: values });
+                        }} />
                     ))}
                     {fields.slice(-4).some(([field]) => terms[field]) && (
                       <details>
@@ -744,13 +802,22 @@ export function SearchSettings({
                         <>
                           <CriteriaInput label="Часовой пояс" hint="например, Europe/Belgrade"
                             value={form.availability.zone} required name="availability.zone" issue={fieldErrors["availability.zone"]}
-                            onChange={(event) => form.availability && setForm({ ...form, availability: { ...form.availability, zone: event.target.value } })} />
+                            onChange={(event) => {
+                              issues.clear("availability.zone");
+                              if (form.availability) setForm({ ...form, availability: { ...form.availability, zone: event.target.value } });
+                            }} />
                           <CriteriaInput label="Доступен с" hint="местное время" type="time" required
-                            value={form.availability.start}
-                            onChange={(event) => form.availability && setForm({ ...form, availability: { ...form.availability, start: event.target.value } })} />
+                            value={form.availability.start} name="availability.start" issue={fieldErrors["availability.start"]}
+                            onChange={(event) => {
+                              issues.clear("availability.start");
+                              if (form.availability) setForm({ ...form, availability: { ...form.availability, start: event.target.value } });
+                            }} />
                           <CriteriaInput label="Доступен до" hint="местное время" type="time" required
-                            value={form.availability.end}
-                            onChange={(event) => form.availability && setForm({ ...form, availability: { ...form.availability, end: event.target.value } })} />
+                            value={form.availability.end} name="availability.end" issue={fieldErrors["availability.end"]}
+                            onChange={(event) => {
+                              issues.clear("availability.end");
+                              if (form.availability) setForm({ ...form, availability: { ...form.availability, end: event.target.value } });
+                            }} />
                         </>
                       )}
                     </details>
@@ -806,10 +873,8 @@ export function SearchSettings({
                     min="0"
                     max="100"
                     required
-                    value={form.min_score}
-                    onChange={(event) =>
-                      setForm({ ...form, min_score: Number(event.target.value) })
-                    }
+                    value={score}
+                    onChange={(event) => { setScore(event.target.value); issues.clear("min_score"); }}
                   />
                   <div className="criteria-save-bar">
                     <div className={criteriaNotice ? "criteria-save-notice" : "sr-only"}>
@@ -822,7 +887,7 @@ export function SearchSettings({
                     </div>
                     {dirty && <span role="status">Есть несохранённые изменения</span>}
                     <button className="button primary" type="submit">Сохранить</button>
-                    <button className="button secondary" type="button" onClick={() => setShowNew(true)}>
+                    <button className="button secondary" type="button" onClick={() => { if (buildProfile()) setShowNew(true); }}>
                       Сохранить как новую версию
                     </button>
                   </div>

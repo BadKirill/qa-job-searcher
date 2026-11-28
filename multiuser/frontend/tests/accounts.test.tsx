@@ -562,3 +562,24 @@ it("ignores an older session response after another account has been confirmed",
   });
   expect(screen.getByLabelText("Личный аккаунт")).toHaveTextContent("M");
 });
+
+it("keeps validation beside the account form that contains the invalid field", async () => {
+  const backend = accountServer();
+  render(<Account user={admin} onLogout={vi.fn()} />);
+  const set = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  set("Отображаемое имя", "   ");
+  click("Сохранить имя");
+  expect(screen.getByLabelText("Отображаемое имя")).toHaveAccessibleDescription("Введите имя.");
+  set("Новый пароль", "abc");
+  click("Изменить пароль");
+  expect(screen.getByLabelText("Текущий пароль")).toHaveAccessibleDescription("Введите текущий пароль.");
+  expect(screen.getByLabelText("Новый пароль")).toHaveAccessibleDescription("Минимум 12 символов.");
+  set("Имя пользователя", " ");
+  set("Логин нового пользователя", "audit user");
+  click("Создать приглашение");
+  expect(screen.getByLabelText("Логин нового пользователя"))
+    .toHaveAccessibleDescription("Логин: 3–100 букв, цифр или символов . @ + - _.");
+  expect(screen.getByLabelText("Имя пользователя")).toHaveAccessibleDescription("Введите имя.");
+  expect(backend.calls.filter((call) => call.body)).toHaveLength(0);
+});

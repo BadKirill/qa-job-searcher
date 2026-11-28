@@ -4,6 +4,7 @@ from urllib.parse import urlunsplit
 from fastapi import Request
 from pydantic import Field
 
+from qa_job_bot.form_validation import field_error
 from qa_job_bot.posting_details import (
     MAX_DESCRIPTION,
     MIN_DESCRIPTION,
@@ -14,7 +15,6 @@ from qa_job_bot.preferences_routes import PersonalStore
 from qa_job_bot.search_models import StrictInput
 from qa_job_bot.source_http import SourceClient
 from qa_job_bot.source_links import https_parts, posting_link
-from qa_job_bot.web_store import StoreError
 
 
 class PostingPreview(StrictInput):
@@ -35,10 +35,16 @@ class ManualContent(StrictInput):
             if key in {"title", "company", "location"}
         }
         data["description"] = description_text(self.description)
-        if not all(data[key] for key in ("title", "company")):
-            raise StoreError("Укажите название вакансии и компанию.", 422)
+        for key, message in (
+            ("title", "Введите название вакансии."),
+            ("company", "Введите название компании."),
+        ):
+            if not data[key]:
+                raise field_error(key, message)
+        if not data["description"]:
+            raise field_error("description", "Введите описание вакансии.")
         if len(data["description"]) < MIN_DESCRIPTION:
-            raise StoreError("Добавьте описание задач и требований вакансии.", 422)
+            raise field_error("description", f"Минимум {MIN_DESCRIPTION} символов.")
         data["url"] = ""
         if self.url.strip():
             try:
@@ -50,7 +56,7 @@ class ManualContent(StrictInput):
                     else urlunsplit(("https", url.hostname, url.path or "/", url.query, ""))
                 )
             except ValueError as error:
-                raise StoreError(str(error), 422) from None
+                raise field_error("url", str(error)) from None
         data["description_quality"] = "provided"
         return data
 
@@ -78,8 +84,15 @@ def source_factory(request):
 def register_posting_routes(app):
     @app.post("/api/manual-jobs/preview")
     async def preview_job(data: PostingPreview, request: Request, store: PersonalStore):
+        url = data.url.strip()
+        if not url:
+            raise field_error("url", "Введите ссылку.")
+        try:
+            https_parts(url)
+        except ValueError as error:
+            raise field_error("url", str(error)) from None
         store.reserve_posting_preview()
-        result = await fetch_posting(data.url.strip(), source_factory(request))
+        result = await fetch_posting(url, source_factory(request))
         return {"posting": result.public_status(), "job": result.job}
 
     @app.post("/api/manual-jobs", status_code=201)

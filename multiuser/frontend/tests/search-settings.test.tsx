@@ -260,7 +260,8 @@ test("examples fill a draft and history loads a saved revision without writing",
   const user = userEvent.setup();
   const { unmount } = render(<SearchSettings />);
   await ready();
-  expect(screen.getByRole("button", { name: "Применить шаблон" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Применить шаблон" }));
+  expect(screen.getByLabelText("Шаблон поиска")).toHaveAccessibleDescription(/Выберите шаблон поиска\./);
   await user.selectOptions(screen.getByLabelText("Шаблон поиска"), "designer");
   await user.click(screen.getByRole("button", { name: "Применить шаблон" }));
   expect(screen.getByLabelText("Названия ролей и синонимы")).toHaveValue("product designer, ux designer");
@@ -650,4 +651,41 @@ test("a second example offers to keep the dirty editor and replaces it only afte
       allow_unknown_remote_location: true,
     },
   });
+});
+
+test("search checks criteria, score and incomplete place picks without saving them", async () => {
+  const backend = preferencesServer();
+  render(<SearchSettings />);
+  await ready();
+  const save = screen.getByRole("button", { name: "Сохранить" });
+  const fill = (name: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(name), { target: { value } });
+  fireEvent.click(screen.getByText("Дополнительные настройки", { exact: true }));
+  for (const name of ["Названия ролей и синонимы", "Исключения в названиях", "Предпочтительные уровни", "Приоритетные направления", "Отрасли", "Навыки и инструменты"]) {
+    fill(name, "а".repeat(121));
+  }
+  fill("Запросы для сайтов вакансий", "один,два,три,четыре,пять,шесть,семь,восемь,девять");
+  fill("Порог совпадения с критериями", "");
+  fireEvent.click(save);
+  expect(screen.getAllByText(/Каждое значение: от 1 до 120/)).toHaveLength(6);
+  expect(screen.getByLabelText("Запросы для сайтов вакансий")).toHaveAccessibleDescription(/Максимум 8 значений/);
+  expect(screen.getByLabelText("Порог совпадения с критериями")).toHaveAccessibleDescription(/Введите целое число от 0 до 100/);
+  expect(screen.getByLabelText("Порог совпадения с критериями")).toHaveValue(null);
+
+  fireEvent.click(screen.getByText("Часы доступности", { exact: true }));
+  fireEvent.click(screen.getByLabelText("Учитывать часы доступности"));
+  fill("Часовой пояс", "Europe/Invalid");
+  fill("Доступен с", "");
+  fill("Доступен до", "");
+  fireEvent.click(screen.getByLabelText("Удалённо", { exact: true }));
+  const place = screen.getByRole("combobox", { name: "Предпочтения по локации вакансии" });
+  fireEvent.change(place, { target: { value: "Вымышленноград" } });
+  fireEvent.click(save);
+  expect(screen.getByLabelText("Часовой пояс")).toHaveAccessibleDescription(/Укажите часовой пояс, например Europe\/Belgrade/);
+  for (const name of ["Доступен с", "Доступен до"]) {
+    expect(screen.getByLabelText(name)).toHaveAccessibleDescription(/Укажите время в формате ЧЧ:ММ/);
+  }
+  expect(screen.getByText("Выберите хотя бы один формат работы.")).toBeVisible();
+  expect(place).toHaveAccessibleDescription("Выберите локацию из подсказок.");
+  expect(backend.calls.filter((item) => item.path === "/api/search-profile" && item.body)).toHaveLength(0);
 });

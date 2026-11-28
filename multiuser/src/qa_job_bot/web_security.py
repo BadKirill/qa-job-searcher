@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from qa_job_bot.form_validation import field_error
 from qa_job_bot.pg_store import PostgresStore
 from qa_job_bot.web_store import StoreError, WebStore
 
@@ -57,7 +58,7 @@ class Security:
     def setup(self, token: str, password: str) -> None:
         expected = self.setup_file.read_text().strip() if self.setup_file.exists() else ""
         if not expected or not hmac.compare_digest(token.encode(), expected.encode()):
-            raise StoreError("Неверный код первоначальной настройки.", 403)
+            raise field_error("token", "Неверный код первоначальной настройки.", 403)
         self.store.set_initial_password(password_hash(password))
         self.setup_file.unlink(missing_ok=True)
 
@@ -67,7 +68,7 @@ class Security:
         if not saved or not hmac.compare_digest(
             password_hash(password, saved.split(":")[0]), saved
         ):
-            raise StoreError("Неверный пароль.", 401)
+            raise field_error("password", "Неверный пароль.", 401, code="invalid_credentials")
         self.store.clear_login_attempts(ip)
 
     def new_session(self) -> tuple[str, str]:

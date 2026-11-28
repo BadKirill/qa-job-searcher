@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { errorMessage, request, withCredentialChange } from "./api";
 import { Brand, Icon, Notice } from "./components";
+import { collect, textIssue, unreadableAccessLink, useIssues } from "./formValidation";
 import type { Session } from "./types";
 
 export function Login({
@@ -41,11 +42,21 @@ export function Login({
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const issues = useIssues();
+  const setup = session.setup_required && !link.kind;
+  const namedLogin = session.account_mode && !session.setup_required && !link.kind;
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (busy) return;
-    setBusy(true);
     setError("");
+    const form = event.currentTarget as HTMLFormElement;
+    const local = collect({
+      token: setup ? textIssue(token.trim(), 256, "Укажите код первоначальной настройки.") : "",
+      login: namedLogin ? textIssue(login.trim(), 100, "Введите логин.") : "",
+      password: textIssue(password, 256, "Введите пароль.", setup || link.kind ? 12 : 1),
+    });
+    if (issues.show(local, form)) return;
+    setBusy(true);
     try {
       onLogin(
         await withCredentialChange(() =>
@@ -71,7 +82,7 @@ export function Login({
         ),
       );
     } catch (failure) {
-      setError(errorMessage(failure));
+      if (!issues.capture(failure, ["token", "login", "password"], form)) setError(errorMessage(failure));
     } finally {
       setBusy(false);
     }
@@ -87,7 +98,7 @@ export function Login({
         </div>
       </div>
       <div className="login-form-wrap">
-        <form className="login-form" onSubmit={submit}>
+        <form noValidate className="login-form" onSubmit={submit}>
           <h1>
             {link.kind === "invite"
               ? "Принять приглашение"
@@ -112,37 +123,35 @@ export function Login({
               <Notice>{error}</Notice>
             </div>
           )}
-          {link.kind && !link.token && (
-            <Notice>
-              Одноразовая ссылка неполная. Попросите администратора выдать
-              новую.
-            </Notice>
-          )}
+          {link.kind && !link.token && <Notice>{unreadableAccessLink}</Notice>}
+          {link.kind && issues.message("token")}
           {session.setup_required && !link.kind && (
             <label>
               Код первоначальной настройки
               <input
                 value={token}
-                onChange={(event) => setToken(event.target.value)}
+                onChange={(event) => { setToken(event.target.value); issues.clear("token"); }}
+                {...issues.props("token", `${errorId}-setup-hint`)}
+                aria-label="Код первоначальной настройки"
                 autoComplete="off"
                 required
                 type="password"
               />
-              <small>Код хранится в локальном файле настройки сервиса.</small>
+              <small id={`${errorId}-setup-hint`}>Код хранится в локальном файле настройки сервиса.</small>
+              {issues.message("token")}
             </label>
           )}
           {session.account_mode && !session.setup_required && !link.kind && (
             <label>
               Логин
-              <input
+              <input aria-label="Логин"
                 value={login}
-                onChange={(event) => setLogin(event.target.value)}
+                onChange={(event) => { setLogin(event.target.value); issues.clear("login"); }}
+                {...issues.props("login")}
                 autoComplete="username"
                 required
-                maxLength={100}
-                aria-invalid={!!error}
-                aria-describedby={error ? errorId : undefined}
               />
+              {issues.message("login")}
             </label>
           )}
           <label>
@@ -151,7 +160,8 @@ export function Login({
               aria-label="Пароль"
               type="password"
               value={password}
-              onChange={(event) => setPassword(event.target.value)}
+              onChange={(event) => { setPassword(event.target.value); issues.clear("password"); }}
+              {...issues.props("password", setup || link.kind ? `${errorId}-hint` : undefined)}
               autoComplete={
                 session.setup_required || link.kind
                   ? "new-password"
@@ -159,19 +169,11 @@ export function Login({
               }
               required
               minLength={session.setup_required || link.kind ? 12 : 1}
-              maxLength={256}
-              aria-invalid={!!error}
-              aria-describedby={
-                error
-                  ? errorId
-                  : session.setup_required || link.kind
-                    ? `${errorId}-hint`
-                    : undefined
-              }
             />
             {(session.setup_required || link.kind) && (
               <small id={`${errorId}-hint`}>Не менее 12 символов.</small>
             )}
+            {issues.message("password")}
           </label>
           <button
             className="button primary wide"
@@ -196,6 +198,7 @@ export function Login({
               onClick={() => {
                 setLink({ kind: "", token: "" });
                 setPassword("");
+                issues.show({});
                 setError("");
                 onCancelAccess?.();
               }}

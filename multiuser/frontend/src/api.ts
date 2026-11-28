@@ -57,14 +57,15 @@ export async function request<T>(
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     const fallback: Record<number, string> = {
-      401: "Сессия закончилась. Войдите снова.",
+      401: path === "/login" ? "Неверный логин или пароль." : "Сессия закончилась. Войдите снова.",
       413: path === "/template-drafts" ? "Максимальный размер шаблона — 10 МБ." : "Запрос слишком большой.",
       422: "Проверьте заполненные данные.",
       429: "Достигнут лимит запросов. Подождите и повторите.",
       502: "Сервис временно недоступен. Попробуйте позже.",
       503: "Сервис временно недоступен. Попробуйте позже.",
     };
-    const detail = response.status === 401 || (response.status === 413 && path === "/template-drafts")
+    const expiredSession = response.status === 401 && path !== "/login" && data?.code !== "invalid_credentials";
+    const detail = expiredSession
       ? fallback[response.status]
       : typeof data?.detail === "string" ? data.detail
       : fallback[response.status] ?? "Запрос не выполнен. Попробуйте ещё раз.";
@@ -75,7 +76,7 @@ export async function request<T>(
     )
       window.dispatchEvent(new Event("maintenance-started"));
     if (
-      response.status === 401 &&
+      expiredSession &&
       path !== "/session" &&
       !options.signal?.aborted
     )

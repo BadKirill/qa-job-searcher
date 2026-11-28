@@ -22,7 +22,9 @@ test("manual job takes an ATS preview, preserves user edits and uses the same re
   render(<ManualJob onSave={onSave} onClose={vi.fn()} />);
   const dialog = screen.getByRole("dialog", { name: "Добавить вакансию" });
   const get = (label: string) => within(dialog).getByLabelText(label);
-  expect(within(dialog).getByRole("button", { name: "Получить предпросмотр" })).toBeDisabled();
+  await user.click(within(dialog).getByRole("button", { name: "Получить предпросмотр" }));
+  expect(get("Ссылка на вакансию")).toHaveAccessibleDescription("Введите ссылку.");
+  expect(fetcher).not.toHaveBeenCalled();
   await user.type(get("Ссылка на вакансию"), original.url);
   await user.type(get("Компания"), "Название от пользователя");
   await user.click(within(dialog).getByRole("button", { name: "Получить предпросмотр" }));

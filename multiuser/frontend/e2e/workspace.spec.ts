@@ -143,14 +143,8 @@ test("template setup, persistent web conversation, confirmed facts and downloada
   await expect(
     page.getByRole("heading", { name: "Факты из вашего CV" }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Сохранить эталон", exact: true }),
-  ).toBeDisabled();
-  const disabledSave = page.getByRole("button", { name: "Сохранить эталон", exact: true });
-  const disabledFill = await disabledSave.evaluate((element) => getComputedStyle(element).backgroundColor);
-  await disabledSave.hover();
-  await expect(disabledSave).toBeDisabled();
-  await expect(disabledSave).toHaveCSS("background-color", disabledFill);
+  await page.getByRole("button", { name: "Сохранить эталон", exact: true }).click();
+  await expect(page.getByRole("checkbox")).toHaveAccessibleDescription("Подтвердите достоверность фактов.");
   await expectReadableColors(page);
   await page
     .getByRole("textbox", { name: "Сообщение агенту" })
@@ -170,9 +164,22 @@ test("template setup, persistent web conversation, confirmed facts and downloada
     page.getByText("Please keep dates and company names unchanged."),
   ).toBeVisible();
   await page.getByRole("checkbox").check();
-  await page
-    .getByRole("button", { name: "Сохранить эталон", exact: true })
-    .click();
+  let resume = () => {};
+  const pending = new Promise<void>((resolve) => { resume = resolve; });
+  await page.route("**/api/template-drafts/*/activate", async (route) => {
+    await pending;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await page.getByRole("button", { name: "Сохранить эталон", exact: true }).click();
+    const disabledSave = page.getByRole("button", { name: "Сохраняем…", exact: true });
+    await expect(disabledSave).toBeDisabled();
+    const fill = await disabledSave.evaluate((element) => getComputedStyle(element).backgroundColor);
+    await disabledSave.hover();
+    await expect(disabledSave).toHaveCSS("background-color", fill);
+  } finally {
+    resume();
+  }
   await expect(page.getByText("Активный эталон")).toBeVisible();
   await expect(
     page
@@ -506,9 +513,8 @@ test("PDF references preserve paragraphs, show original pages and require confir
     .getByRole("textbox", { name: `Факт ${summaryIndex + 1}`, exact: true })
     .fill(`${draft.facts[summaryIndex].text} Comfortable working remotely.`);
   await expect(page.getByRole("checkbox")).not.toBeChecked();
-  await expect(
-    page.getByRole("button", { name: "Сохранить эталон", exact: true }),
-  ).toBeDisabled();
+  await page.getByRole("button", { name: "Сохранить эталон", exact: true }).click();
+  await expect(page.getByRole("checkbox")).toHaveAccessibleDescription("Подтвердите достоверность фактов.");
   await page
     .getByRole("button", { name: "Сохранить черновик", exact: true })
     .click();
@@ -546,9 +552,8 @@ test("PDF references preserve paragraphs, show original pages and require confir
     page.getByText("PDF прочитан заново.", { exact: false }),
   ).toBeVisible();
   await expect(page.getByRole("checkbox")).not.toBeChecked();
-  await expect(
-    page.getByRole("button", { name: "Сохранить эталон", exact: true }),
-  ).toBeDisabled();
+  await page.getByRole("button", { name: "Сохранить эталон", exact: true }).click();
+  await expect(page.getByRole("checkbox")).toHaveAccessibleDescription("Подтвердите достоверность фактов.");
   expect(
     (await (await page.request.get("/api/profile")).json()).active.id,
   ).toBe(draft.id);

@@ -3,7 +3,8 @@ from typing import Annotated, Any, Literal
 from fastapi import Depends, File, Query, Request, UploadFile
 from pydantic import Field
 
-from qa_job_bot.geography import find_places
+from qa_job_bot.form_validation import field_error
+from qa_job_bot.geography import exact_places, find_places, place_label
 from qa_job_bot.models import utcnow
 from qa_job_bot.search_models import (
     AGGREGATORS,
@@ -63,10 +64,19 @@ class SourceBatch(StrictInput):
 def profile_name(value):
     if value is None:
         return None
+    if not value.strip():
+        raise field_error("name", "Введите имя варианта.")
     try:
         return clean_text(value)
-    except ValueError as error:
-        raise StoreError(str(error), 422) from None
+    except ValueError:
+        raise field_error("name", "Имя: максимум 120 символов без управляющих знаков.") from None
+
+
+def source_rows(raw, store, field):
+    try:
+        return csv_rows(raw, store.source_import_identities())
+    except StoreError as error:
+        raise field_error(field, str(error), error.status) from None
 
 
 def register_preferences_routes(app):
@@ -80,6 +90,8 @@ def register_preferences_routes(app):
 
     @app.put("/api/search-profile")
     def save_profile(data: ProfileChange, store: PersonalStore):
+        if data.create and data.name is None:
+            raise field_error("name", "Введите имя варианта.")
         return store.save_search_profile(
             data.profile,
             data.expected_version,
@@ -93,7 +105,7 @@ def register_preferences_routes(app):
     def update_profile_variant(version: int, data: VariantChange, store: PersonalStore):
         name = profile_name(data.name)
         if data.action == "rename" and not name:
-            raise StoreError("Укажите имя варианта.", 422)
+            raise field_error("name", "Введите имя варианта.")
         return store.change_profile_variant(
             version, data.action, data.expected_editor_version, name
         )
@@ -104,8 +116,6 @@ def register_preferences_routes(app):
 
     @app.get("/api/places/legacy")
     def legacy_places(value: Annotated[list[str], Query(max_length=200)]):
-        from qa_job_bot.geography import exact_places, place_label
-
         return {
             text: [{"id": key, "label": place_label(key)} for key in sorted(exact_places(text))]
             for text in value
@@ -137,10 +147,12 @@ def register_preferences_routes(app):
 
     @app.post("/api/sources/resolve")
     def resolve_source(data: SourceLink, store: PersonalStore):
+        if not data.url.strip():
+            raise field_error("url", "Введите ссылку.")
         try:
             spec = link_spec(data.url.strip())
         except ValueError as error:
-            raise StoreError(str(error), 422) from None
+            raise field_error("url", str(error)) from None
         key = source_identity(spec.kind, spec.normalized())
         existing = next(
             (
@@ -158,10 +170,12 @@ def register_preferences_routes(app):
         file: Annotated[UploadFile, File()],
     ):
         try:
+            if not (file.filename or "").casefold().endswith(".csv"):
+                raise field_error("file", "Выберите файл CSV.")
             raw = await file.read(MAX_CSV_BYTES + 1)
         finally:
             await file.close()
-        return {"items": csv_rows(raw, store.source_import_identities())}
+        return {"items": source_rows(raw, store, "file")}
 
     @app.post("/api/sources/import/link")
     async def preview_source_link(data: SourceLink, request: Request, store: PersonalStore):
@@ -170,8 +184,13 @@ def register_preferences_routes(app):
             "source_client_factory",
             lambda: SourceClient(max_requests=3, max_response=MAX_CSV_BYTES),
         )
-        raw = await sheets_csv(data.url.strip(), factory)
-        return {"items": csv_rows(raw, store.source_import_identities())}
+        if not data.url.strip():
+            raise field_error("url", "Введите ссылку.")
+        try:
+            raw = await sheets_csv(data.url.strip(), factory)
+        except StoreError as error:
+            raise field_error("url", str(error), error.status) from None
+        return {"items": source_rows(raw, store, "url")}
 
     @app.post("/api/sources/import")
     def confirm_source_import(data: SourceBatch, store: PersonalStore):

@@ -1,3 +1,4 @@
+import { collect, textIssue, useIssues } from "./formValidation";
 import { useEffect, useRef, useId, useState } from "react";
 import { errorMessage, forgetOperation, operationKey, request } from "./api";
 import { Icon, Loading, Notice } from "./components";
@@ -82,9 +83,13 @@ export function Chat({
     };
   }, [conversationId, revision, refresh]);
   const operations = useRef(new Map<string, string>());
+  const issues = useIssues();
   async function send(event: React.FormEvent) {
     event.preventDefault();
-    if (!text.trim() || sending) return;
+    if (!conversationId || sending) return;
+    const form = event.currentTarget as HTMLFormElement;
+    setError("");
+    if (issues.show(collect({ text: textIssue(text, 6000) || textIssue(text.trim(), 6000, "Введите сообщение.") }), form)) return;
     const key = `chat:${conversationId}:${text.trim()}`;
     setSending(true);
     setError("");
@@ -101,7 +106,7 @@ export function Chat({
       setRefresh((value) => value + 1);
     } catch (failure) {
       forgetOperation(operations.current, key, failure);
-      setError(errorMessage(failure));
+      if (!issues.capture(failure, ["text"], form)) setError(errorMessage(failure));
     } finally {
       setSending(false);
     }
@@ -188,24 +193,25 @@ export function Chat({
           ))
         )}
       </div>
-      <form className="chat-form" onSubmit={send}>
+      <form noValidate className="chat-form" onSubmit={send}>
         <label htmlFor={messageInputId}>
           Сообщение агенту
         </label>
         <textarea
           id={messageInputId}
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => { setText(event.target.value); issues.clear("text"); }}
+          {...issues.props("text")}
           placeholder="Написать сообщение…"
           rows={3}
-          maxLength={6000}
           disabled={!conversationId}
         />
+        {issues.message("text")}
         <div className="chat-form-bottom">
-          <span>{text.length}/6000</span>
+          <span>{[...text].length}/6000</span>
           <button
             className="button primary"
-            disabled={!conversationId || !text.trim() || sending}
+            disabled={!conversationId || sending}
           >
             {sending ? "Отправляем…" : "Отправить"}
             <Icon name="send" size={16} />

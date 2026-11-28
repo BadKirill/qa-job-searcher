@@ -15,12 +15,13 @@ import uvicorn
 from fastapi import Body, Depends, FastAPI, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from qa_job_bot.account_routes import register_account_routes
 from qa_job_bot.accounts import Accounts, account_changes
 from qa_job_bot.document_files import MAX_UPLOAD_BYTES, DocumentFileError, parse_template
 from qa_job_bot.document_policy import content_hash
+from qa_job_bot.form_validation import error_fields, field_error, validation_issue
 from qa_job_bot.maintenance import active as maintenance_active
 from qa_job_bot.operations import ready
 from qa_job_bot.personal_files import allowed_file, checked_path, owner_root, private_directory
@@ -114,6 +115,13 @@ class Fact(Input):
     source: Annotated[str, Field(min_length=1, max_length=400)]
     kind: Literal["body", "bullet", "entry", "role", "contact", "heading", "title"] = "body"
 
+    @field_validator("text")
+    @classmethod
+    def nonblank_text(cls, value):
+        if not value.strip():
+            raise validation_issue("Введите факт или удалите строку.")
+        return value
+
 
 class TemplateChange(Input):
     facts: Annotated[list[Fact], Field(min_length=1, max_length=500)]
@@ -123,8 +131,6 @@ class TemplateChange(Input):
     def unique_facts(self):
         if len({fact.id for fact in self.facts}) != len(self.facts):
             raise ValueError("Duplicate fact identifiers")
-        if any(not fact.text.strip() for fact in self.facts):
-            raise ValueError("Fact text cannot be blank")
         return self
 
 
@@ -275,28 +281,18 @@ def create_app(
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, error: RequestValidationError):
-        fields = {}
-        for issue in error.errors():
-            loc = [str(part) for part in issue["loc"][1:] if not isinstance(part, int)]
-            if loc[:1] == ["profile"]:
-                loc = loc[1:]
-            if not loc:
-                continue
-            message = {
-                "missing": "Заполните это поле.",
-                "too_long": "Сократите число значений.",
-                "too_short": "Добавьте хотя бы одно значение.",
-                "greater_than_equal": "Значение ниже допустимого.",
-                "less_than_equal": "Значение выше допустимого.",
-                "string_pattern_mismatch": "Проверьте формат значения.",
-                "value_error": "Проверьте введённые значения.",
-            }.get(issue["type"], "Недопустимое значение.")
-            fields[".".join(loc)] = message
-        return api_error(422, "Проверьте поля запроса.", fields)
+        fields = error_fields(
+            error.errors(),
+            access_link=request.url.path
+            in {"/api/invitations/accept", "/api/password-resets/accept"},
+        )
+        detail = next(iter(fields.values())) if len(fields) == 1 else "Проверьте поля запроса."
+        return api_error(422, detail, fields)
 
     @app.exception_handler(DocumentFileError)
     async def document_error(request: Request, error: DocumentFileError):
-        return api_error(422, str(error), {"file": str(error)}, "invalid_document")
+        message = "Не удалось прочитать файл. Загрузите исправный PDF или DOCX."
+        return api_error(422, message, {"file": message}, "invalid_document")
 
     @app.middleware("http")
     async def protect(request: Request, call_next):
@@ -412,17 +408,23 @@ def create_app(
 
     @app.post("/api/setup")
     def setup(data: Setup, request: Request):
+        if not data.token.strip():
+            raise field_error("token", "Укажите код первоначальной настройки.")
         if accounts:
             issued = accounts.setup(
-                data.token, data.password, request.client.host if request.client else "unknown"
+                data.token.strip(),
+                data.password,
+                request.client.host if request.client else "unknown",
             )
             return session_response(request, issued)
-        security.setup(data.token, data.password)
+        security.setup(data.token.strip(), data.password)
         return session_response(request)
 
     @app.post("/api/login")
     def login(data: Login, request: Request):
         if accounts:
+            if not data.login.strip():
+                raise field_error("login", "Введите логин.")
             issued = accounts.login(
                 data.login, data.password, request.client.host if request.client else "unknown"
             )
@@ -566,12 +568,14 @@ def create_app(
         finally:
             await file.close()
         if len(content) > MAX_UPLOAD_BYTES:
-            raise StoreError("Максимальный размер шаблона — 10 МБ.", 413)
+            raise field_error("file", "Максимальный размер шаблона — 10 МБ.", 413)
         filename = Path(file.filename or "template").name
         if not content:
-            raise StoreError("Файл пуст. Выберите PDF или DOCX с текстом.", 422, code="empty_file")
+            raise field_error(
+                "file", "Файл пуст. Выберите PDF или DOCX с текстом.", code="empty_file"
+            )
         if Path(filename).suffix.casefold() not in {".pdf", ".docx"}:
-            raise StoreError("Выберите файл PDF или DOCX.", 422, code="unsupported_file")
+            raise field_error("file", "Выберите файл PDF или DOCX.", code="unsupported_file")
         parsed = await asyncio.to_thread(parse_template, content, filename)
         directory = private_directory(settings, "templates", getattr(store, "user_id", None))
         path = directory / f"{uuid4()}{Path(filename).suffix.lower()}"
@@ -664,7 +668,7 @@ def create_app(
     @app.post("/api/conversations/{conversation_id}/messages", status_code=202)
     def message(conversation_id: str, data: Message, store: ScopedStore):
         if not data.text.strip():
-            raise StoreError("Введите сообщение.", 422)
+            raise field_error("text", "Введите сообщение.")
         if isinstance(store, PostgresStore):
             return store.enqueue_personal_message(
                 conversation_id, data.text.strip(), data.request_id

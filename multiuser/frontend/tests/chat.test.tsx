@@ -23,10 +23,11 @@ it("sends only nonempty messages, preserves history and renders untrusted text s
   const { rerender } = render(<Chat templateId="template-1" revision={0} />);
   await screen.findByText("<script>stealCV()</script>");
   expect(document.querySelector("script")).toBeNull();
-  expect(screen.getByRole("button", { name: "Отправить" })).toBeDisabled();
   fireEvent.submit(
     screen.getByRole("button", { name: "Отправить" }).closest("form")!,
   );
+  expect(screen.getByRole("textbox", { name: "Сообщение агенту" }))
+    .toHaveAccessibleDescription("Введите сообщение.");
   expect(
     backend.calls.filter(
       (call) => call.path.endsWith("/messages") && call.method === "POST",

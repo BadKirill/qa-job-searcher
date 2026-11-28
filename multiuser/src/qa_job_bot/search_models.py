@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from qa_job_bot.config import SearchProfile
+from qa_job_bot.form_validation import field_error, validation_issue
 from qa_job_bot.geography import PLACES, preference_covers
 
 KINDS = (
@@ -63,13 +64,13 @@ class Availability(StrictInput):
         try:
             ZoneInfo(value)
         except (ValueError, ZoneInfoNotFoundError):
-            raise ValueError("Выберите часовой пояс IANA") from None
+            raise validation_issue("Укажите часовой пояс, например Europe/Belgrade.") from None
         return value
 
     @model_validator(mode="after")
     def nonempty_window(self):
         if self.start == self.end:
-            raise ValueError("Начало и конец доступности должны различаться")
+            raise validation_issue("Начало и конец доступности должны различаться.", "end")
         return self
 
 
@@ -117,7 +118,12 @@ class SearchSpec(StrictInput):
     )
     @classmethod
     def terms(cls, values):
-        return list(dict.fromkeys(clean_text(item).casefold() for item in values))
+        try:
+            return list(dict.fromkeys(clean_text(item).casefold() for item in values))
+        except ValueError:
+            raise validation_issue(
+                "Каждое значение: от 1 до 120 символов без управляющих знаков."
+            ) from None
 
     @field_validator(
         "remote_place_ids",
@@ -132,13 +138,13 @@ class SearchSpec(StrictInput):
             return None
         for value in values:
             if value not in PLACES:
-                raise ValueError("Выберите локацию из подсказок")
+                raise validation_issue("Выберите локацию из подсказок.")
             if info.field_name in {"hybrid_place_ids", "office_place_ids"} and (
                 PLACES[value].kind not in {"city", "country"}
             ):
-                raise ValueError("Выберите город или страну")
+                raise validation_issue("Выберите город или страну.")
             if info.field_name == "remote_place_ids" and value == "region:world":
-                raise ValueError("Выберите фактическую локацию")
+                raise validation_issue("Выберите фактическую локацию.")
         return list(dict.fromkeys(values))
 
     @model_validator(mode="after")
@@ -148,7 +154,7 @@ class SearchSpec(StrictInput):
             for excluded in self.excluded_place_ids
             for preferred in self.preferred_place_ids
         ):
-            raise ValueError("Предпочтения и исключения по географии пересекаются")
+            raise validation_issue("Локация уже включена в предпочтения.", "excluded_place_ids")
         return self
 
     @field_validator("workplace_types")
@@ -184,35 +190,58 @@ class SourceSpec(StrictInput):
             return {}
         if self.kind == "telegram":
             if "handle" not in value or set(value) - {"handle", "tags"}:
-                raise ValueError("Укажите только handle публичного канала")
-            handle = clean_text(value["handle"]).removeprefix("@")
+                raise ValueError("Укажите имя публичного канала Telegram.")
+            handle = source_text(value["handle"], "handle", "Введите имя канала Telegram.")
+            handle = handle.removeprefix("@")
             if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", handle):
-                raise ValueError("Нужен handle канала, а не URL")
+                raise field_error(
+                    "config.handle", "Имя канала: 5–32 латинских букв, цифр или подчёркиваний."
+                )
             result = {"handle": handle}
             if "tags" in value:
                 result["tags"] = source_tags(value)
             return result
         if set(value) - {"name", "token", "region", "tags"} or "token" not in value:
             raise ValueError("Недопустимые параметры доски")
-        token = clean_text(value["token"])
+        token = source_text(value["token"], "token", "Введите идентификатор доски.")
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", token):
-            raise ValueError("Нужен идентификатор доски, а не URL")
+            raise field_error(
+                "config.token",
+                "До 80 латинских букв, цифр, дефисов или подчёркиваний.",
+            )
         region = value.get("region", "global")
         if region not in ({"global", "eu"} if self.kind == "lever" else {"global"}):
-            raise ValueError("Недопустимый регион API")
+            raise field_error("config.region", "Выберите регион источника из списка.")
         return {
-            "name": clean_text(value.get("name", token)),
+            "name": source_text(value.get("name") or token, "name", "Введите название компании."),
             "token": token,
             "region": region,
             "tags": source_tags(value),
         }
 
 
+def source_text(value, field, empty_message):
+    if isinstance(value, str) and not value.strip():
+        raise field_error(f"config.{field}", empty_message)
+    try:
+        return clean_text(value)
+    except ValueError:
+        message = {
+            "name": "Название компании: максимум 120 символов без управляющих знаков.",
+            "token": "До 80 латинских букв, цифр, дефисов или подчёркиваний.",
+            "handle": "Имя канала: 5–32 латинских букв, цифр или подчёркиваний.",
+            "tags": "Каждый тег: от 1 до 120 символов без управляющих знаков.",
+        }[field]
+        raise field_error(f"config.{field}", message) from None
+
+
 def source_tags(value):
     tags = value.get("tags", [])
     if not isinstance(tags, list) or len(tags) > 12:
-        raise ValueError("Не более 12 тегов")
-    return list(dict.fromkeys(clean_text(tag) for tag in tags))
+        raise field_error("config.tags", "Укажите не более 12 тегов.")
+    return list(
+        dict.fromkeys(source_text(tag, "tags", "Введите тег или удалите его.") for tag in tags)
+    )
 
 
 def source_identity(kind, config):
