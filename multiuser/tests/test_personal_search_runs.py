@@ -128,17 +128,25 @@ def test_two_users_have_independent_scores_cards_errors_revisions_and_states(pg_
 
 def test_working_language_filters_fresh_and_retained_jobs_with_saved_profile(pg_store):
     configure(pg_store)
+    pg_store.add_source(SourceSpec(kind="himalayas"))
     russian = job(1, description="Our working language is Russian.")
     english = job(2, description="Рабочий язык в команде — английский.")
     unknown = job(3, description="Python, SQL")
     russian_company = job(4, description="Our company was founded in Russia.")
     jobs = [russian, english, unknown, russian_company]
-    first = complete(pg_store, jobs)
+    first_run = started(pg_store)
+    assert pg_store.complete_search(
+        first_run, "worker", [batch(first_run, jobs), batch(first_run, index=1)]
+    )
+    first = first_run["id"]
     assert pg_store.list_jobs("active", 1)["total"] == 4
 
     roles = {"role_keywords": ["backend engineer"]}
     pg_store.save_search_profile(SearchSpec(**roles, working_languages=["ru"]), 1)
-    complete(pg_store, error="http_error")
+    partial = started(pg_store)
+    assert pg_store.complete_search(
+        partial, "worker", [batch(partial, error="http_error"), batch(partial, index=1)]
+    )
     items = pg_store.list_jobs("active", 1)["items"]
     assert {(row["description"], row["freshness"], row["russian_company"]) for row in items} == {
         (russian.description, "retained", False),
@@ -146,7 +154,10 @@ def test_working_language_filters_fresh_and_retained_jobs_with_saved_profile(pg_
     }
 
     pg_store.save_search_profile(SearchSpec(**roles, working_languages=["en", "ru"]), 2)
-    complete(pg_store, jobs)
+    current = started(pg_store)
+    assert pg_store.complete_search(
+        current, "worker", [batch(current, jobs), batch(current, index=1)]
+    )
     items = pg_store.list_jobs("active", 1)["items"]
     assert {row["description"] for row in items} == {
         russian.description,
@@ -256,37 +267,66 @@ def test_completion_rolls_back_catalog_matches_run_and_settings_together(pg_stor
     assert pg_store.search_run(task["id"])["state"] == "running"
 
 
-def test_failed_source_keeps_only_own_previous_matches_and_actual_fetch_time(pg_store):
+def test_all_sources_failed_preserves_current_run_date_and_original_cards(pg_store):
     configure(pg_store)
     other = personal_store(pg_store.database, "other-retention")
     configure(other)
-    complete(pg_store, [job()])
+    first = complete(pg_store, [job()])
     complete(other, [job(2)])
-    own = pg_store.list_jobs("active", 1)["items"][0]
+    previous = pg_store.list_jobs("active", 1)
+    own = previous["items"][0]
     failed = complete(pg_store, error="ReadTimeout", fetched_at="2026-11-03T00:00:00+00:00")
     rows = pg_store.list_jobs("active", 1)
     assert [row["id"] for row in rows["items"]] == [own["id"]]
-    assert rows["items"][0]["freshness"] == "retained"
-    assert rows["items"][0]["fetched_at"] == FETCHED
-    assert rows["search_run"]["errors"] == ["Remotive: ReadTimeout"]
-    assert pg_store.search_run(failed)["sources"][0]["fetched_at"] != FETCHED
+    assert rows["items"] == previous["items"]
+    assert rows["search_run"]["id"] == first
+    assert rows["last_search_at"] == previous["last_search_at"]
+    run = pg_store.search_run(failed)
+    assert (run["state"], run["outcome"], run["task_status"], run["published"]) == (
+        "failed",
+        "failed",
+        "failed",
+        False,
+    )
+    assert run["errors"] == ["Remotive: ReadTimeout"]
+    assert run["sources"][0]["fetched_at"] != FETCHED
+    assert pg_store.get_setting("search_errors") == []
     assert other.get_setting("search_errors") == []
     complete(pg_store, [])
     assert pg_store.list_jobs("active", 1)["items"][0]["freshness"] == "unconfirmed"
     assert pg_store.get_job(own["id"])["fetched_at"] == FETCHED
 
 
+def test_first_total_failure_has_no_published_date_and_empty_success_has_one(pg_store):
+    configure(pg_store)
+    failed = complete(pg_store, error="HTTP_503")
+    listing = pg_store.list_jobs("active", 1)
+    assert listing["search_run"] is None and listing["last_search_at"] is None
+    assert pg_store.task(failed)["result"]["outcome"] == "failed"
+    assert pg_store.search_runs()["items"][0]["errors"] == ["Remotive: HTTP_503"]
+    empty = complete(pg_store, [])
+    listing = pg_store.list_jobs("active", 1)
+    assert listing["total"] == 0 and listing["last_search_at"]
+    assert listing["search_run"]["id"] == empty
+    assert pg_store.task(empty)["result"]["outcome"] == "empty"
+
+
 def test_retention_rechecks_profile_and_disabled_sources(pg_store):
     source = configure(pg_store)
-    first = complete(pg_store, [job()])
+    pg_store.add_source(SourceSpec(kind="himalayas"))
+    run = started(pg_store)
+    assert pg_store.complete_search(run, "worker", [batch(run, [job()]), batch(run, index=1)])
+    first = run["id"]
     pg_store.save_search_profile(SearchSpec(role_keywords=["product designer"]), 1)
-    complete(pg_store, error="ReadTimeout")
+    run = started(pg_store)
+    assert pg_store.complete_search(
+        run, "worker", [batch(run, error="ReadTimeout"), batch(run, index=1)]
+    )
     assert pg_store.list_jobs("active", 1)["total"] == 0
     assert pg_store.list_jobs("active", 1, run_id=first)["total"] == 1
     assert pg_store.get_job(job().fingerprint)["title"] == job().title
     pg_store.update_source(source["id"], 1, enabled=False)
-    pg_store.add_source(SourceSpec(kind="himalayas"))
-    complete(pg_store, error="ReadTimeout")
+    complete(pg_store, [])
     assert pg_store.list_jobs("active", 1)["total"] == 0
 
 
@@ -309,6 +349,7 @@ def test_partial_failure_retains_failed_source_and_ingests_other_sources(pg_stor
         "retained",
         "unconfirmed",
     }
+    assert pg_store.task(task["id"])["result"]["outcome"] == "partial"
 
 
 @pytest.mark.parametrize("count", [0, 1, 10, 11, 21])
@@ -385,6 +426,15 @@ def test_api_history_is_personal_and_idempotent_and_rejects_forgery(api_world):
     assert admin.get("/api/jobs?run_id=" + task["id"]).status_code == 404
     member.patch("/api/jobs/" + job().fingerprint + "/state", json={"archived": True})
     assert member.get("/api/jobs?tab=archive").json()["total"] == 1
+    previous = member.get("/api/jobs").json()
+    failed = member.post("/api/search-runs", json={"request_id": "retry"}).json()
+    task = store.claim("worker")
+    assert store.complete_search(task, "worker", [batch(task, error="HTTP_503")])
+    assert member.get("/api/tasks/" + failed["id"]).json()["status"] == "failed"
+    assert member.get("/api/search-runs").json()["items"][0]["outcome"] == "failed"
+    after = member.get("/api/jobs").json()
+    assert after["latest_run_id"] == previous["latest_run_id"]
+    assert after["last_search_at"] == previous["last_search_at"]
 
 
 def test_upgrade_five_freezes_existing_cards_and_snapshots(pg_store):

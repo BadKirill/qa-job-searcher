@@ -32,11 +32,13 @@ export type Template = {
 };
 export type Profile = { active: Template | null; drafts: Template[] };
 export type Artifact = { id: string; format: string; filename: string };
+type SearchOutcome = "success" | "empty" | "partial" | "failed";
 export type Task = {
   id: string;
   kind: string;
   status: string;
   error?: string | null;
+  result?: { outcome?: SearchOutcome; published?: boolean };
   job_id?: string;
   artifacts: Artifact[];
   created_at: string;
@@ -145,6 +147,7 @@ export type SearchRun = {
   completed_at: string | null;
   profile_version?: string | null;
   state?: string;
+  outcome?: SearchOutcome;
   published?: boolean;
   task_status: string;
   task_error?: string | null;

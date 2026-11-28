@@ -179,33 +179,8 @@ export function JobCard({
   const postingPending = postingTask ? isPending(postingTask.status) : false;
   const posting = job.posting ?? postingNotice;
   const workTime = job.work_time;
-  return (
-    <article
-      className={`job-card${job.applied_at ? " job-applied" : ""}`}
-      aria-label={job.title}
-    >
-      <div className="job-topline">
-        <div className="company-line">
-          <span className="company-avatar">
-            {job.company.slice(0, 1).toUpperCase() || "Q"}
-          </span>
-          <div className="company-details">
-            <span>{job.company || "Компания не указана"}</span>
-            {job.location && <span className="job-location">{job.location}</span>}
-            {job.russian_company && <span className="job-location">Компания из России</span>}
-          </div>
-        </div>
-        {job.applied_at && (
-          <span className="applied-badge">
-            <Icon name="check" size={14} />
-            Отклик отправлен
-          </span>
-        )}
-      </div>
-      <div className="job-title-row">
-        <h2>{job.title}</h2>
-        {job.salary && <span className="salary">{job.salary}</span>}
-      </div>
+  const vacancyDetails = (
+    <>
       {!job.manual_version && <div className="job-match" aria-label="Причины подбора">
         <strong>{job.score}/100</strong>
         <span>Рейтинг по фильтрам</span>
@@ -319,6 +294,52 @@ export function JobCard({
           </button>
         </div>
       )}
+    </>
+  );
+  return (
+    <article
+      className={`job-card${personal ? " job-card-compact" : ""}${job.applied_at ? " job-applied" : ""}`}
+      aria-label={job.title}
+    >
+      <div className="job-topline">
+        <div className="company-line">
+          <span className="company-avatar">
+            {job.company.slice(0, 1).toUpperCase() || "Q"}
+          </span>
+          <div className="company-details">
+            <span>{job.company || "Компания не указана"}</span>
+            {job.location && <span className="job-location">{job.location}</span>}
+            {job.russian_company && <span className="job-location">Компания из России</span>}
+          </div>
+        </div>
+        {job.applied_at && (
+          <span className="applied-badge">
+            <Icon name="check" size={14} />
+            Отклик отправлен
+          </span>
+        )}
+      </div>
+      <div className="job-title-row">
+        <h2>{job.title}</h2>
+        {job.salary && <span className="salary">{job.salary}</span>}
+      </div>
+      {job.freshness && job.freshness !== "legacy" && (
+        <p className="job-freshness">
+          {job.freshness === "retained"
+            ? "Сохранённая вакансия: источник недоступен"
+            : job.freshness === "unconfirmed"
+              ? "Не подтверждена в последнем ограниченном фиде; закрытие не установлено"
+            : job.source ? `Источник · ${job.source}` : "Получена из источника"}
+          {job.fetched_at && ` · ${formatCreatedAt(job.fetched_at)}`}
+          {job.location_status === "unknown" && " · Географию нужно проверить"}
+        </p>
+      )}
+      {personal ? (
+        <details className="job-card-details">
+          <summary>Подробнее о вакансии</summary>
+          {vacancyDetails}
+        </details>
+      ) : vacancyDetails}
       {needsTemplate && (
         <Notice tone="info">
           Для документов нужен подтверждённый шаблон CV. Вакансия сохранена в разделе «Добавленные вручную».
@@ -334,17 +355,6 @@ export function JobCard({
         <Notice>
           Историческая вакансия без описания. Обновите её перед генерацией.
         </Notice>
-      )}
-      {job.freshness && job.freshness !== "legacy" && (
-        <p className="job-freshness">
-          {job.freshness === "retained"
-            ? "Сохранённая вакансия: источник недоступен"
-            : job.freshness === "unconfirmed"
-              ? "Не подтверждена в последнем ограниченном фиде; закрытие не установлено"
-            : job.source ? `Источник · ${job.source}` : "Получена из источника"}
-          {job.fetched_at && ` · ${formatCreatedAt(job.fetched_at)}`}
-          {job.location_status === "unknown" && " · Географию нужно проверить"}
-        </p>
       )}
       {error && <Notice>{error}</Notice>}
       <div className="job-actions">
@@ -494,6 +504,8 @@ export function Jobs({
   tab,
   onManual,
   onBrowse,
+  listingPage,
+  onPageChange,
   revision,
   tasks,
   hasTemplate,
@@ -504,13 +516,20 @@ export function Jobs({
   tab: "active" | "applied" | "archive" | "manual";
   onManual?: () => void;
   onBrowse?: () => void;
+  listingPage?: number;
+  onPageChange?: (page: number, replace?: boolean) => void;
   revision: number;
   tasks: Task[];
   hasTemplate: boolean;
   onProfile: () => void;
   onTask: () => void;
 }) {
-  const [page, setPage] = useState(1);
+  const [localPage, setLocalPage] = useState(1);
+  const page = listingPage ?? localPage;
+  const setPage = useCallback((next: number, replace?: boolean) => {
+    if (onPageChange) onPageChange(next, replace);
+    else setLocalPage(next);
+  }, [onPageChange]);
   const [run, setRun] = useState("");
   const snapshot = useRef("");
   const [result, setResult] = useState<JobPage | null>(null);
@@ -545,7 +564,7 @@ export function Jobs({
       if (signal.aborted) return;
       setError("");
       if (data.pages > 0 && page > data.pages) {
-        setPage(data.pages);
+        setPage(data.pages, true);
         return;
       }
       setResult(data);
@@ -555,7 +574,7 @@ export function Jobs({
     } finally {
       if (!signal.aborted) setLoading(false);
     }
-  }, [tab, page, run, refresh]);
+  }, [tab, page, run, refresh, setPage]);
   useRefreshEffect(loadJobs, revision);
 
   async function search() {
@@ -591,6 +610,8 @@ export function Jobs({
   const previousProblem = personal && latestSearch && ["failed", "cancelled"].includes(latestSearch.status)
     && latestSearch.id !== dismissedSearchId ? latestSearch : null;
   const currentSearch = tasks.find((task) => task.id === startedSearch?.id) ?? startedSearch ?? previousProblem;
+  const searchResult = currentSearch?.result;
+  const unpublished = searchResult?.published === false;
   const searchTask = tasks.find(
     (task) => task.kind === "search" && isPending(task.status),
   ) ?? (currentSearch && isPending(currentSearch.status) ? currentSearch : null);
@@ -711,6 +732,12 @@ export function Jobs({
       {tab === "active" && currentSearch?.status === "failed" && (
         <Notice onClose={() => dismissSearch(currentSearch)}>
           {currentSearch.error || "Не удалось завершить поиск. Попробуйте запустить его ещё раз."}
+          {searchResult?.outcome === "failed" && result?.last_search_at && " Показана предыдущая выдача."}
+          {searchResult?.outcome === "failed" && (
+            <button className="text-button" disabled={searching || !!searchTask} onClick={() => void search()}>
+              Повторить поиск
+            </button>
+          )}
         </Notice>
       )}
       {tab === "active" && currentSearch?.status === "cancelled" && (
@@ -719,12 +746,16 @@ export function Jobs({
       {tab === "active" && currentSearch &&
         (isPending(currentSearch.status) || currentSearch.status === "ready") && (
         <Notice tone="info">
-          {currentSearch.status === "ready"
-            ? "Поиск завершён."
-            : "Поиск запущен. Новые результаты появятся после завершения."}
-          <button className="text-button" onClick={fresh}>
-            Показать свежую выдачу <span aria-hidden="true">→</span>
-          </button>
+          {currentSearch.status !== "ready" ? "Поиск запущен. Новые результаты появятся после завершения."
+            : unpublished ? "Настройки изменились во время поиска. Результаты сохранены в истории."
+              : searchResult?.outcome === "partial" ? "Поиск завершён частично. Доступные результаты сохранены."
+                : searchResult?.outcome === "empty" ? "Поиск завершён. Совпадений по вашим критериям нет."
+                  : "Поиск завершён."}
+          {(!personal || (currentSearch.status === "ready" && !unpublished)) && (
+            <button className="text-button" onClick={fresh}>
+              Показать свежую выдачу <span aria-hidden="true">→</span>
+            </button>
+          )}
         </Notice>
       )}
       {undo && (
@@ -750,14 +781,16 @@ export function Jobs({
           </div>
           <h2>
             {tab === "active"
-              ? result.last_search_at ? "Подходящих вакансий пока нет" : "Начните поиск"
+              ? searchResult?.outcome === "failed" && !result.last_search_at ? "Выдача пока недоступна"
+                : result.last_search_at ? "Подходящих вакансий пока нет" : "Начните поиск"
               : tab === "applied"
                 ? "Откликов пока нет"
                 : tab === "manual" ? "Добавленных вручную вакансий пока нет" : "В архиве пока пусто"}
           </h2>
           <p>
             {tab === "active"
-              ? result.last_search_at ? "Обновите поиск или измените критерии в настройках." : "Запустите поиск, чтобы получить актуальные вакансии."
+              ? searchResult?.outcome === "failed" && !result.last_search_at ? "Повторите поиск, чтобы загрузить вакансии."
+                : result.last_search_at ? "Обновите поиск или измените критерии в настройках." : "Запустите поиск, чтобы получить актуальные вакансии."
               : tab === "applied"
                 ? "После подтверждения отклика вакансия появится здесь."
                 : tab === "manual" ? "Добавьте вакансию по ссылке или вставьте её описание."
@@ -809,7 +842,7 @@ export function Jobs({
                   <button
                     className="page-button"
                     disabled={page === 1 || loading}
-                    onClick={() => setPage((value) => value - 1)}
+                    onClick={() => setPage(page - 1)}
                     aria-label="Предыдущая страница"
                   >
                     ←
@@ -840,7 +873,7 @@ export function Jobs({
                   <button
                     className="page-button"
                     disabled={page === result.pages || loading}
-                    onClick={() => setPage((value) => value + 1)}
+                    onClick={() => setPage(page + 1)}
                     aria-label="Следующая страница"
                   >
                     →

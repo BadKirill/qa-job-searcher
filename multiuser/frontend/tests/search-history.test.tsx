@@ -6,8 +6,8 @@ import {
   SearchRunSummary,
   sourceErrorMessage,
 } from "../src/SearchHistory";
-import type { SearchRun } from "../src/types";
-import { makeJob, server } from "./fixtures";
+import type { SearchRun, Task } from "../src/types";
+import { makeJob, makeTask, server } from "./fixtures";
 
 const run: SearchRun = {
   id: "run-first-12345",
@@ -233,6 +233,33 @@ test("historical run selection changes only this listing and can return to curre
     screen.getByRole("button", { name: "Показать текущую выдачу" }),
   );
   expect(screen.getByRole("article")).toBeVisible();
+});
+
+test.each([
+  ["partial", true, "Поиск завершён частично. Доступные результаты сохранены."],
+  ["empty", true, "Поиск завершён. Совпадений по вашим критериям нет."],
+  ["success", false, "Настройки изменились во время поиска. Результаты сохранены в истории."],
+] as const)("shows the %s outcome of the search beside its controls", async (outcome, published, message) => {
+  const backend = server();
+  const view = render(<Jobs personal tab="active" {...props} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Обновить поиск" }));
+  const refresh = () => screen.queryByRole("button", { name: /Показать свежую выдачу/ });
+  expect(refresh()).not.toBeInTheDocument();
+  const task: Task = { ...backend.state.tasks[0], status: "ready", result: { outcome, published } };
+  view.rerender(<Jobs personal tab="active" {...props} tasks={[task]} />);
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(!!refresh()).toBe(published);
+});
+
+test("a failed source run retains the current cards and can be started again", async () => {
+  const backend = server();
+  const task = makeTask({ kind: "search", status: "failed", result: { outcome: "failed", published: false } });
+  render(<Jobs personal tab="active" {...props} tasks={[task]} />);
+  await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(10));
+  expect(screen.getByRole("alert")).toHaveTextContent("Показана предыдущая выдача.");
+  await userEvent.click(screen.getByRole("button", { name: "Повторить поиск" }));
+  expect(await screen.findByText(/Поиск запущен/)).toBeVisible();
+  expect(backend.calls.some((call) => call.path === "/search-runs" && call.method === "POST")).toBe(true);
 });
 
 test("aborted history reads do not replace a newly selected account", async () => {

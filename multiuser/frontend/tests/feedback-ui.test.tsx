@@ -122,6 +122,9 @@ test("posting evidence, hours and languages retain their separate sources and qu
   const fetcher = vi.fn().mockResolvedValueOnce(json({ task }));
   vi.stubGlobal("fetch", fetcher);
   const { rerender } = render(<JobCard {...props} job={job} tasks={[]} />);
+  expect(screen.getByText(/Обязательные часы · 09:00–17:00/)).not.toBeVisible();
+  expect(screen.getByRole("button", { name: "Сделать CV" })).toBeVisible();
+  await userEvent.click(screen.getByText("Подробнее о вакансии"));
   expect(screen.getByText(/Обязательные часы · 09:00–17:00/)).toHaveTextContent("ваше время 15:00–23:00");
   expect(screen.getByText(/Требуются · английский и русский или de/)).toBeVisible();
   expect(screen.getByText("Язык команды · русский")).toBeVisible();
@@ -137,6 +140,8 @@ test("posting evidence, hours and languages retain their separate sources and qu
   expect(screen.getByText("Полное описание")).toBeVisible();
   rerender(<JobCard {...props} job={job} tasks={[{ ...task, status: "failed", error: "Фоновая проверка прервалась" }]} />);
   expect(screen.getByRole("status")).toHaveTextContent("Фоновая проверка прервалась");
+  await userEvent.click(screen.getByText("Подробнее о вакансии"));
+  expect(screen.getByText("Фоновая проверка прервалась")).not.toBeVisible();
 });
 
 test("a personal card offers its profile link, edits a saved description and reports a cached check", async () => {
@@ -152,6 +157,7 @@ test("a personal card offers its profile link, edits a saved description and rep
   await user.click(screen.getByRole("button", { name: "Сделать CV" }));
   await user.click(screen.getByRole("button", { name: "Открыть профиль" }));
   expect(props.onProfile).toHaveBeenCalledOnce();
+  await user.click(screen.getByText("Подробнее о вакансии"));
   await user.click(screen.getByRole("button", { name: "Проверить объявление" }));
   await screen.findByText("Не удалось подтвердить оригинал");
   await user.click(screen.getByRole("button", { name: "Изменить вакансию" }));
@@ -168,6 +174,7 @@ test("a failed posting queue request permits another check, and uncertain work h
     work_time: { evidence: "You can start at 3 PM", zone: null, start: null, end: null, mandatory: false, needs_review: true },
   });
   render(<JobCard {...props} job={job} tasks={[]} />);
+  await userEvent.click(screen.getByText("Подробнее о вакансии"));
   expect(screen.getByText(/Проверьте рабочие часы · You can start at 3 PM/)).toBeVisible();
   const button = screen.getByRole("button", { name: "Найти полное описание" });
   await userEvent.click(button);
@@ -233,6 +240,7 @@ test("a check keeps its idempotency key across a failed network response", async
   vi.stubGlobal("fetch", fetcher);
   const job = makeJob("existing", { description_quality: "full" });
   render(<JobCard {...props} job={job} tasks={[]} />);
+  await userEvent.click(screen.getByText("Подробнее о вакансии"));
   const check = screen.getByRole("button", { name: "Проверить объявление" });
   await userEvent.click(check);
   await waitFor(() => expect(check).toBeEnabled());

@@ -38,12 +38,13 @@ function summary(overrides: Partial<WorkspaceSummary> = {}): WorkspaceSummary {
 afterEach(() => window.history.replaceState(null, "", "/"));
 
 it("guides a new account through personal criteria, sources and CV while showing real queue counts", async () => {
+  let data = summary();
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response(JSON.stringify(summary()))),
+    vi.fn(async () => new Response(JSON.stringify(data))),
   );
   const navigate = vi.fn();
-  render(<WorkspaceStatus revision={0} onNavigate={navigate} />);
+  const { rerender } = render(<WorkspaceStatus revision={0} onNavigate={navigate} />);
   await screen.findByRole("heading", { name: "Подготовьте личный кабинет" });
   expect(screen.getByLabelText("Личная очередь")).toHaveTextContent(
     "Заданий в очереди: 2Заданий выполняется: 1Требуют внимания: 1",
@@ -51,18 +52,23 @@ it("guides a new account through personal criteria, sources and CV while showing
   expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
   expect(screen.getByText(/Личный лимит OpenAI исчерпан/)).toBeInTheDocument();
   expect(screen.getByText(/OpenAI запросил паузу/)).toBeInTheDocument();
-  for (const [label, target] of [
-    ["Настроить критерии", "criteria"],
-    ["Подключить источники", "sources"],
-    ["Открыть эталон CV", "profile"],
-    ["OpenAI за сутки: 0 из 0", "usage"],
-  ]) {
-    await userEvent.click(screen.getByRole("button", { name: label }));
-    expect(navigate).toHaveBeenLastCalledWith(target);
-  }
+  const guide = screen.getByRole("region", { name: "Подготовьте личный кабинет" });
+  expect(guide.querySelectorAll("button")).toHaveLength(1);
+  await userEvent.click(screen.getByRole("button", { name: "Настроить критерии" }));
+  expect(navigate).toHaveBeenLastCalledWith("criteria");
+  data = { ...data, setup: { ...data.setup, search_configured: true } };
+  rerender(<WorkspaceStatus revision={1} onNavigate={navigate} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Подключить источники" }));
+  expect(navigate).toHaveBeenLastCalledWith("sources");
+  data = { ...data, setup: { ...data.setup, enabled_sources: 1, valid_sources: 1 } };
+  rerender(<WorkspaceStatus revision={2} onNavigate={navigate} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Открыть эталон CV" }));
+  expect(navigate).toHaveBeenLastCalledWith("profile");
+  await userEvent.click(screen.getByRole("button", { name: "OpenAI за сутки: 0 из 0" }));
+  expect(navigate).toHaveBeenLastCalledWith("usage");
 });
 
-it("shows invalid sources and confirmed CV until setup is complete, then removes the setup guide", async () => {
+it("shows the invalid-source step until setup is complete, then removes the setup guide", async () => {
   let data = summary();
   data.setup = {
     ...data.setup,
@@ -81,11 +87,8 @@ it("shows invalid sources and confirmed CV until setup is complete, then removes
   const { rerender } = render(
     <WorkspaceStatus revision={0} onNavigate={vi.fn()} />,
   );
-  await screen.findByText("Исправьте параметры включённых источников");
-  expect(
-    screen.getByText("Эталон подтверждён: Own CV.docx"),
-  ).toBeInTheDocument();
-  expect(screen.getByText("Критерии поиска сохранены")).toBeInTheDocument();
+  await screen.findByText("Исправьте параметры включённых источников.");
+  expect(screen.queryByRole("button", { name: "Открыть эталон CV" })).not.toBeInTheDocument();
   data = { ...data, setup: { ...data.setup, valid_sources: 2 } };
   rerender(<WorkspaceStatus revision={1} onNavigate={vi.fn()} />);
   await waitFor(() =>

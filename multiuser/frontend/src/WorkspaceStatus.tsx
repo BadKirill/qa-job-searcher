@@ -51,8 +51,15 @@ export function WorkspaceStatus({
     !!setup &&
     setup.enabled_sources > 0 &&
     setup.enabled_sources === setup.valid_sources;
-  const complete =
-    setup?.search_configured && sourcesReady && setup.template_ready;
+  const nextStep = !setup?.search_configured
+    ? { page: "criteria", label: "Настроить критерии", text: "Укажите, какую работу вы ищете." } as const
+    : !sourcesReady
+      ? { page: "sources", label: "Подключить источники", text: setup.enabled_sources
+        ? "Исправьте параметры включённых источников."
+        : "Подключите хотя бы один источник вакансий." } as const
+      : !setup.template_ready
+        ? { page: "profile", label: "Открыть эталон CV", text: "Загрузите CV и подтвердите факты для подготовки документов." } as const
+        : null;
   return (
     <section
       className="workspace-status"
@@ -100,56 +107,15 @@ export function WorkspaceStatus({
               OpenAI запросил паузу. Задания ожидают доступности API.
             </Notice>
           )}
-          {showSetup && !complete && (
+          {showSetup && nextStep && (
             <section className="setup-guide" aria-labelledby="setup-heading">
-              <h2 id="setup-heading">Подготовьте личный кабинет</h2>
-              <p>
-                Укажите, что ищете, и подключите источники. Эталон CV нужен для
-                создания документов; поиск можно начать без него.
-              </p>
-              <ol>
-                <li>
-                  <span>
-                    {setup?.search_configured
-                      ? "Критерии поиска сохранены"
-                      : "Укажите желаемую работу"}
-                  </span>
-                  <button
-                    className="button secondary"
-                    onClick={() => onNavigate("criteria")}
-                  >
-                    Настроить критерии
-                  </button>
-                </li>
-                <li>
-                  <span>
-                    {sourcesReady
-                      ? `Источники готовы: ${setup?.enabled_sources}`
-                      : setup?.enabled_sources
-                        ? "Исправьте параметры включённых источников"
-                        : "Подключите хотя бы один источник"}
-                  </span>
-                  <button
-                    className="button secondary"
-                    onClick={() => onNavigate("sources")}
-                  >
-                    Подключить источники
-                  </button>
-                </li>
-                <li>
-                  <span>
-                    {setup?.template_ready
-                      ? `Эталон подтверждён: ${setup.template_name}`
-                      : "Загрузите CV и подтвердите факты"}
-                  </span>
-                  <button
-                    className="button secondary"
-                    onClick={() => onNavigate("profile")}
-                  >
-                    Открыть эталон CV
-                  </button>
-                </li>
-              </ol>
+              <div>
+                <h2 id="setup-heading">Подготовьте личный кабинет</h2>
+                <p>{nextStep.text}</p>
+              </div>
+              <button className="button secondary" onClick={() => onNavigate(nextStep.page)}>
+                {nextStep.label}
+              </button>
             </section>
           )}
         </>

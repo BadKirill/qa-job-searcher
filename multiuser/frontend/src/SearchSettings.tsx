@@ -299,18 +299,20 @@ function ProfileHistory({ onLoad, onAction }: {
 
 export function SearchSettings({
   section = "all",
+  visible = true,
   onSection,
   onChange,
 }: {
   section?: "all" | "criteria" | "sources";
+  visible?: boolean;
   onSection?: (page: "search_settings" | "criteria" | "sources") => void;
   onChange?: () => void;
 }) {
-  const [page, setPage] = useState(section);
-  useEffect(() => setPage(section), [section]);
+  const [localPage, setLocalPage] = useState(section);
+  const page = onSection ? section : localPage;
   const choosePage = (value: "all" | "criteria" | "sources") => {
-    setPage(value);
-    onSection?.(value === "all" ? "search_settings" : value);
+    if (onSection) onSection(value === "all" ? "search_settings" : value);
+    else setLocalPage(value);
   };
   const [state, setState] = useState<Preferences | null>(null);
   const [types, setTypes] = useState<SourceType[]>([]);
@@ -347,6 +349,12 @@ export function SearchSettings({
   const preset = presetChoice ?? "";
   const draft = JSON.stringify([form, terms, score]);
   const dirty = !!baseline && baseline !== draft;
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
   function loadDraft(profile: SearchSpec, markSaved: boolean) {
     const updatedTerms = Object.fromEntries(fields.map(([field]) => [field, profile[field]?.join(", ") ?? ""]));
     setForm(profile);
@@ -366,9 +374,9 @@ export function SearchSettings({
     loadDraft(active.profile ?? emptySearch, true);
   }
   useEffect(() => {
-    if (showNew || rename || replaceDraft || removing) dialog.current?.showModal();
+    if (visible && (showNew || rename || replaceDraft || removing)) dialog.current?.showModal();
     else dialog.current?.close();
-  }, [showNew, rename, replaceDraft, removing]);
+  }, [visible, showNew, rename, replaceDraft, removing]);
   function closeDialog() {
     setShowNew(false); setRename(null); setReplaceDraft(null); setRemoving(null); setSaveName("");
     nameIssues.show({});
@@ -887,7 +895,7 @@ export function SearchSettings({
               </form>
             </>
           )}
-          {page !== "criteria" && (
+          {visible && page !== "criteria" && (
             <SearchSources sources={state.sources} types={types}
               onChange={(sources) => {
                 setState((previous) => previous && { ...previous, sources });
