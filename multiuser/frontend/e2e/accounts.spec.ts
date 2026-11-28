@@ -128,7 +128,7 @@ test("search templates update a named draft, and only the bottom save records a 
   try {
     const member = await context.newPage();
     await accept(member, invitation.token);
-    const openCriteria = () => member.getByRole("button", { name: "Настройки поиска" }).click();
+    const openCriteria = () => member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
     await openCriteria();
     const examples = member.getByLabel("Шаблон поиска", { exact: true });
     const roles = member.getByLabel("Названия ролей и синонимы");
@@ -301,7 +301,7 @@ test("two professions generate independent documents, revise their own chats and
     for (const [index, person] of people.entries()) {
       await accept(person.page, invitations[index].token);
       await person.page
-        .getByRole("button", { name: "Настройки поиска" })
+        .getByRole("button", { name: "Настройки поиска", exact: true })
         .click();
       await applyExample(person.page, person.preset);
       await activatePersonalCV(person.page, person.name, person.experience);
@@ -464,7 +464,7 @@ test("two invited accounts keep independent workspaces, files and sessions on on
       [developer, "developer"],
     ] as const) {
       await memberPage
-        .getByRole("button", { name: "Настройки поиска" })
+        .getByRole("button", { name: "Настройки поиска", exact: true })
         .click();
       await applyExample(memberPage, preset);
       await memberPage
@@ -750,7 +750,7 @@ test("personal settings drive real source adapters and matching, persist version
     await accept(junior, first.token);
     await accept(office, second.token);
     for (const member of [junior, office]) {
-      await member.getByRole("button", { name: "Настройки поиска" }).click();
+      await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
       await expect(
         member.getByText("Источники пока не добавлены."),
       ).toBeVisible();
@@ -786,7 +786,7 @@ test("personal settings drive real source adapters and matching, persist version
     }
     const stale = await contexts[0].newPage();
     await stale.goto(origin);
-    await stale.getByRole("button", { name: "Настройки поиска" }).click();
+    await stale.getByRole("button", { name: "Настройки поиска", exact: true }).click();
     await expect(stale.getByLabel("Названия ролей и синонимы")).toHaveValue(
       "backend engineer",
     );
@@ -854,7 +854,7 @@ test("personal settings drive real source adapters and matching, persist version
         member.getByRole("article", { name: title, exact: true }),
       ).toBeVisible();
     }
-    await junior.getByRole("button", { name: "Настройки поиска" }).click();
+    await junior.getByRole("button", { name: "Настройки поиска", exact: true }).click();
     await junior.getByRole("button", { name: "Изменить Личная доска" }).click();
     const edit = junior.getByRole("dialog", { name: "Изменить подключение" });
     await edit.getByLabel("Идентификатор доски").fill("../private");
@@ -907,7 +907,7 @@ test("personal settings drive real source adapters and matching, persist version
       junior.getByText("Источник ответил. Пробная выборка пуста."),
     ).toBeVisible();
     await junior.reload();
-    await junior.getByRole("button", { name: "Настройки поиска" }).click();
+    await junior.getByRole("button", { name: "Настройки поиска", exact: true }).click();
     await expect(
       junior.getByRole("heading", { name: "Telegram · @public_jobs" }),
     ).toBeVisible();
@@ -916,12 +916,13 @@ test("personal settings drive real source adapters and matching, persist version
   }
 });
 
-async function configureSearch(page: Page, token: string) {
-  await page.getByRole("button", { name: "Настройки поиска" }).click();
+async function configureSearch(page: Page, token: string, extraToken?: string) {
+  await page.getByRole("button", { name: "Настройки поиска", exact: true }).click();
   await page.getByLabel("Названия ролей и синонимы").fill("backend engineer");
   await page.getByRole("button", { name: "Сохранить", exact: true }).click();
   await expect(page.getByText(/^Сохранено ·/) ).toBeVisible();
   await addBoard(page, token);
+  if (extraToken) await addBoard(page, extraToken);
   await page
     .getByRole("button", { name: /Вакансии/ })
     .first()
@@ -965,7 +966,7 @@ test("working language choices persist and filter searches by declared or inferr
     const jobCards = member.getByRole("article");
     const russian = member.getByRole("checkbox", { name: "Русскоязычные" });
     const english = member.getByRole("checkbox", { name: "Англоязычные" });
-    const openCriteria = () => member.getByRole("button", { name: "Настройки поиска" }).click();
+    const openCriteria = () => member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
     const search = async () => {
       await launchSearch(member);
       await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
@@ -1143,7 +1144,7 @@ test("frozen pages, partial source failures, missing feeds and personal run hist
       "Historical Example",
       "Backend Engineer with confirmed Python experience.",
     );
-    await configureSearch(member, "stage5-history");
+    await configureSearch(member, "stage5-history", "stage5-empty");
     const first = await launchSearch(member);
     await member
       .getByRole("button", { name: /Показать свежую выдачу/ })
@@ -1157,6 +1158,9 @@ test("frozen pages, partial source failures, missing feeds and personal run hist
     await member
       .getByRole("button", { name: "Страница 2", exact: true })
       .click();
+    await expect(member.getByText("Страница 2 из 3")).toBeVisible();
+    await expect(member).toHaveURL(/\?page=2$/);
+    await member.reload();
     await expect(member.getByText("Страница 2 из 3")).toBeVisible();
     const firstPage = await (
       await member.request.get(`${origin}/api/jobs?run_id=${first}&page=2`)
@@ -1174,6 +1178,7 @@ test("frozen pages, partial source failures, missing feeds and personal run hist
     await expect(
       member.getByText(/Сохранённая вакансия: источник недоступен/),
     ).toHaveCount(0);
+    await expect(member.getByText(/Поиск завершён частично/)).toBeVisible();
     await member
       .getByRole("button", { name: /Показать свежую выдачу/ })
       .click();
@@ -1193,11 +1198,11 @@ test("frozen pages, partial source failures, missing feeds and personal run hist
       .click();
     await expect(member.getByText(/закрытие не установлено/)).toHaveCount(10);
     const fourth = await launchSearch(member);
+    await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
+    const currentCard = member.getByRole("article").first();
+    await currentCard.getByText("Подробнее о вакансии", { exact: true }).click();
     await expect(
-      member
-        .getByRole("article")
-        .first()
-        .getByText("Changed requirements.", { exact: true }),
+      currentCard.getByText("Changed requirements.", { exact: true }),
     ).toHaveText("Changed requirements.");
     await member.getByText("История поиска", { exact: true }).click();
     await member
@@ -1205,6 +1210,8 @@ test("frozen pages, partial source failures, missing feeds and personal run hist
         name: `Открыть выдачу запуска ${first.slice(0, 8)}`,
       })
       .click();
+    await expect(member.locator(".job-list")).toHaveAttribute("aria-busy", "false");
+    await member.getByRole("article").first().getByText("Подробнее о вакансии", { exact: true }).click();
     await expect(
       member
         .getByRole("article")
@@ -1257,9 +1264,48 @@ test("frozen pages, partial source failures, missing feeds and personal run hist
       .click();
     await member.getByRole("button", { name: "Архив", exact: true }).click();
     await expect(member.getByRole("article")).toHaveCount(1);
+    await expect(member).toHaveURL(/\?view=archive$/);
     await member.reload();
-    await member.getByRole("button", { name: "Архив", exact: true }).click();
+    await expect(member.getByRole("heading", { name: "Архив вакансий" })).toBeVisible();
     await expect(member.getByRole("article")).toHaveCount(1);
+  } finally {
+    await context.close();
+  }
+});
+
+test("full source failure keeps the last published results distinct from an empty success", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "stage5-browser-total-failure");
+  const context = await browser.newContext();
+  try {
+    const member = await context.newPage();
+    await accept(member, invitation.token);
+    await configureSearch(member, "stage5-total-failure");
+    const failed = await launchSearch(member, false);
+    await expect(member.getByRole("alert")).toContainText("Ни один источник не удалось загрузить");
+    await expect(member.getByRole("heading", { name: "Выдача пока недоступна" })).toBeVisible();
+    const before = await (await member.request.get("/api/jobs")).json();
+    expect(before.last_search_at).toBeNull();
+
+    await member.getByRole("button", { name: "Повторить поиск", exact: true }).click();
+    await expect(member.getByText("Поиск завершён. Совпадений по вашим критериям нет.")).toBeVisible();
+    await expect(member.getByRole("heading", { name: "Подходящих вакансий пока нет" })).toBeVisible();
+    await launchSearch(member);
+    const card = member.getByRole("article", { name: "Backend Engineer 00" });
+    await expect(card).toBeVisible();
+    const published = await (await member.request.get("/api/jobs")).json();
+
+    await launchSearch(member, false);
+    await expect(member.getByRole("alert")).toContainText("Показана предыдущая выдача.");
+    await expect(card).toBeVisible();
+    const retained = await (await member.request.get("/api/jobs")).json();
+    expect(retained.last_search_at).toBe(published.last_search_at);
+    expect(retained.latest_run_id).toBe(published.latest_run_id);
+    await member.getByText("История поиска", { exact: true }).click();
+    await expect(member.getByText("Совпадений нет", { exact: false })).toBeVisible();
+    await expect(member.getByRole("button", { name: `Открыть выдачу запуска ${failed.slice(0, 8)}` })).toHaveCount(0);
+    await member.reload();
+    await expect(member.getByRole("alert")).toContainText("Показана предыдущая выдача.");
   } finally {
     await context.close();
   }
@@ -1284,7 +1330,7 @@ test("a run with changed settings is saved as superseded without publishing its 
             .status,
       )
       .toBe("running");
-    await member.getByRole("button", { name: "Настройки поиска" }).click();
+    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
     await member
       .getByLabel("Названия ролей и синонимы")
       .fill("product designer");
@@ -1350,6 +1396,7 @@ test("a new mobile member configures separate pages with keyboard, gets a first 
     await expect(
       setup.getByRole("heading", { name: "Подготовьте личный кабинет" }),
     ).toBeVisible();
+    await expect(setup.getByRole("region", { name: "Подготовьте личный кабинет" }).getByRole("button")).toHaveCount(1);
     const criteria = setup.getByRole("button", { name: "Настроить критерии" });
     await criteria.focus();
     await member.keyboard.press("Enter");
@@ -1409,6 +1456,11 @@ test("a new mobile member configures separate pages with keyboard, gets a first 
     await expect(member.getByLabel("Названия ролей и синонимы")).toHaveValue(
       "product designer, UX designer",
     );
+    await member.getByRole("button", { name: "Вакансии", exact: true }).click();
+    await expect(member.getByRole("heading", { name: "Подходящие вакансии" })).toBeVisible();
+    await member.goBack();
+    await expect(member).toHaveURL(/\?view=criteria$/);
+    await expect(member.getByLabel("Названия ролей и синонимы")).toHaveValue("product designer, UX designer");
     await member
       .getByRole("button", { name: "Сохранить", exact: true })
       .click();
@@ -1427,6 +1479,13 @@ test("a new mobile member configures separate pages with keyboard, gets a first 
     });
     await expect(card).toBeVisible();
     await expect(card).not.toContainText("Manual");
+    await member.evaluate(() => window.scrollTo(0, 0));
+    expect((await card.boundingBox())!.y).toBeLessThan(844);
+    const details = card.getByText("Подробнее о вакансии", { exact: true });
+    await expect(card.getByText("Рейтинг по фильтрам", { exact: true })).toBeHidden();
+    await details.focus();
+    await member.keyboard.press("Enter");
+    await expect(card.getByText("Рейтинг по фильтрам", { exact: true })).toBeVisible();
     await member.getByRole("button", { name: "Открыть эталон CV" }).click();
     await activatePersonalCV(
       member,
@@ -1689,20 +1748,13 @@ test("layout stays aligned across workspace pages and viewport sizes", async ({ 
       await expect.poll(() => submit.evaluate((element) => getComputedStyle(element).backgroundColor)).not.toBe(restingFill);
       await expectReadableColors(login);
       await passwordField.hover();
-      const actions = member.locator(".setup-guide .button");
-      expect(await actions.count()).toBe(3);
-      const boxes = await Promise.all((await actions.all()).map((action) => action.boundingBox()));
-      for (const box of boxes) expect(box!.height).toBeGreaterThanOrEqual(44);
-      if (width > 1024) {
-        expect(Math.max(...boxes.map((box) => box!.y)) - Math.min(...boxes.map((box) => box!.y))).toBeLessThan(2);
-        expect(Math.max(...boxes.map((box) => box!.width)) - Math.min(...boxes.map((box) => box!.width))).toBeLessThan(2);
-      } else {
-        expect(Math.max(...boxes.map((box) => box!.x)) - Math.min(...boxes.map((box) => box!.x))).toBeLessThan(2);
-        expect(Math.max(...boxes.map((box) => box!.width)) - Math.min(...boxes.map((box) => box!.width))).toBeLessThan(2);
-        for (let index = 1; index < boxes.length; index++) {
-          expect(boxes[index]!.y).toBeGreaterThan(boxes[index - 1]!.y + boxes[index - 1]!.height);
-        }
-      }
+      const guide = member.getByRole("region", { name: "Подготовьте личный кабинет" });
+      const action = guide.getByRole("button", { name: "Настроить критерии" });
+      await expect(guide.getByRole("button")).toHaveCount(1);
+      const buttonBox = (await action.boundingBox())!;
+      const copyBox = (await guide.locator(":scope > div").boundingBox())!;
+      expect(buttonBox.height).toBeGreaterThanOrEqual(44);
+      expect(Math.max(buttonBox.x - copyBox.x - copyBox.width, buttonBox.y - copyBox.y - copyBox.height)).toBeGreaterThanOrEqual(8);
       await member.screenshot({ path: `test-results/design-setup-${width}.png`, fullPage: true });
       await login.screenshot({ path: `test-results/design-login-${width}.png`, fullPage: true });
     }
@@ -1822,6 +1874,7 @@ test("layout stays aligned across workspace pages and viewport sizes", async ({ 
     });
     expect(renamed.ok()).toBe(true);
     await member.reload();
+    await member.getByRole("button", { name: "Вакансии", exact: true }).click();
     await expect(member.getByRole("heading", { name: "Подходящие вакансии", exact: true })).toBeVisible();
     await expect(member.getByRole("status").filter({ hasText: /Загружаем|Подбираем/ })).toHaveCount(0);
     await expect(member.getByRole("article").first()).toBeVisible();
@@ -1881,8 +1934,9 @@ test("manual vacancy preview saves privately and both documents use the checked 
     await dialog.getByLabel("Компания").fill("Example Company");
     await dialog.getByLabel("Описание вакансии").fill("Build reliable software with Python and test releases before deploying them.");
     await dialog.getByRole("button", { name: "Сохранить вакансию" }).click();
+    await expect(member.getByRole("article", { name: "Platform Specialist by text" })).toBeVisible();
     await member.reload();
-    await member.getByRole("button", { name: "Добавленные вручную" }).click();
+    await expect(member.getByRole("heading", { name: "Добавленные вручную" })).toBeVisible();
     await expect(member.getByRole("article", { name: "Platform Specialist by text" })).toBeVisible();
     await expect(member.getByRole("link", { name: "Скачать PDF" })).toHaveCount(2);
   } finally {
@@ -1897,7 +1951,7 @@ test("CSV preview allows partial confirmation and a second import reports its du
   try {
     const member = await context.newPage();
     await accept(member, invitation.token);
-    await member.getByRole("button", { name: "Настройки поиска" }).click();
+    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
     await member.getByText("Импортировать компании и источники", { exact: true }).click();
     await member.getByLabel("Файл CSV").setInputFiles({
       name: "sources.csv",
@@ -1929,7 +1983,7 @@ test("geography and required hours filter the actual search with keyboard select
     const member = await context.newPage();
     await accept(member, invitation.token);
     await configureSearch(member, "stage-feedback-geography");
-    await member.getByRole("button", { name: "Настройки поиска" }).click();
+    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
     const input = member.getByRole("combobox", { name: "Откуда могу работать удалённо" });
     await input.fill("Tbilsi");
     await expect(member.getByText("Возможно, вы имели в виду", { exact: true })).toBeVisible();
@@ -1973,7 +2027,7 @@ test("office in Tbilisi and remote work in the EU use independent locations", as
     const member = await context.newPage();
     await accept(member, invitation.token);
     await configureSearch(member, "stage-workplace-places");
-    await member.getByRole("button", { name: "Настройки поиска" }).click();
+    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
     await choosePlace(member, "Откуда могу работать удалённо", "ес", /^Европейский союз/);
     await choosePlace(member, "Где готов работать в офисе", "тбил", "Тбилиси, Грузия");
     await expect(member.getByRole("checkbox", { name: "В офисе", exact: true })).toBeChecked();
@@ -1981,7 +2035,7 @@ test("office in Tbilisi and remote work in the EU use independent locations", as
     await save.click();
     await expect(member.getByText(/^Сохранено ·/)).toBeVisible();
     await member.reload();
-    await member.getByRole("button", { name: "Настройки поиска" }).click();
+    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
     await expect(member.getByRole("button", { name: /^Убрать Европейский союз/ })).toBeVisible();
     await expect(member.getByRole("button", { name: "Убрать Тбилиси, Грузия" })).toBeVisible();
     await member.getByRole("button", { name: "Вакансии", exact: true }).click();
@@ -1989,7 +2043,7 @@ test("office in Tbilisi and remote work in the EU use independent locations", as
     const card = (name: string) => member.getByRole("article", { name: `Backend Engineer · ${name}`, exact: true });
     for (const name of ["EU remote", "Germany remote", "Tbilisi office"]) await expect(card(name)).toBeVisible();
     await expect(member.getByRole("article")).toHaveCount(3);
-    await member.getByRole("button", { name: "Настройки поиска" }).click();
+    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
     await member.getByRole("checkbox", { name: "В офисе", exact: true }).uncheck();
     await expect(member.getByRole("button", { name: "Убрать Тбилиси, Грузия" })).toHaveCount(0);
     await choosePlace(member, "Где готов ездить в офис при гибриде", "берлин", "Берлин, Германия");
@@ -2014,7 +2068,7 @@ test("automatic ATS checks enrich a fragment and hide a confirmed closure", asyn
   try {
     const member = await context.newPage();
     await accept(member, invitation.token);
-    await member.getByRole("button", { name: "Настройки поиска" }).click();
+    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
     await member.getByLabel("Названия ролей и синонимы").fill("platform specialist");
     await member.getByRole("button", { name: "Сохранить", exact: true }).click();
     await expect(member.getByText(/^Сохранено ·/)).toBeVisible();
@@ -2023,12 +2077,14 @@ test("automatic ATS checks enrich a fragment and hide a confirmed closure", asyn
     await member.getByRole("button", { name: /Вакансии/ }).first().click();
     await launchSearch(member);
     const open = member.getByRole("article", { name: "Platform Specialist · Open" });
+    await open.getByText("Подробнее о вакансии", { exact: true }).click();
     await expect(open.getByRole("list", { name: "Кратко о вакансии" })).toContainText("fintech");
     await expect(open.getByText(/100 employees/).first()).toBeVisible();
     await expect(open.getByText(/Часовой пояс · UTC\+01:00/)).toBeVisible();
     await expect(open.getByText(/Требуются · английский и русский/)).toBeVisible();
     await expect(open.getByText("Вакансия открыта", { exact: true })).toBeVisible();
     const unknown = member.getByRole("article", { name: "Platform Specialist · Unknown" });
+    await unknown.getByText("Подробнее о вакансии", { exact: true }).click();
     await expect(unknown.getByText("Не удалось подтвердить оригинал", { exact: true })).toBeVisible();
     await expect(unknown.getByText("Фрагмент описания", { exact: false })).toBeVisible();
     const closed = member.getByRole("article", { name: "Platform Specialist · Closed" });

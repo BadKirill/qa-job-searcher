@@ -199,11 +199,13 @@ function source(overrides: Partial<Source> = {}): Source {
   };
 }
 
-test("fresh personal workspace has no inherited settings and saves a universal profile", async () => {
+test("fresh personal workspace protects a changed draft and saves a universal profile", async () => {
   const api = preferencesServer();
   const user = userEvent.setup();
   render(<SearchSettings />);
   await ready();
+  const unload = () => fireEvent(window, new Event("beforeunload", { cancelable: true }));
+  expect(unload()).toBe(true);
   expect(screen.getByText("Источники пока не добавлены.")).toBeVisible();
   expect(screen.getByLabelText("Названия ролей и синонимы")).toHaveValue("");
   expect(
@@ -213,6 +215,7 @@ test("fresh personal workspace has no inherited settings and saves a universal p
     screen.getByLabelText("Названия ролей и синонимы"),
     "Backend Engineer, software engineer",
   );
+  expect(unload()).toBe(false);
   await user.click(screen.getByText("Дополнительные настройки"));
   await user.type(
     screen.getByLabelText("Запросы для сайтов вакансий"),
@@ -238,6 +241,7 @@ test("fresh personal workspace has no inherited settings and saves a universal p
     screen.getByRole("button", { name: /^Сохранить$/ }),
   );
   expect(await screen.findByText(/^Сохранено ·/)).toBeVisible();
+  expect(unload()).toBe(true);
   expect(api.state.search_profile.profile).toMatchObject({
     role_keywords: ["Backend Engineer", "software engineer"],
     source_queries: ["python"],
