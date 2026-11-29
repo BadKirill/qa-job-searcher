@@ -18,6 +18,13 @@ const summaryLabels: Record<string, string> = {
   founded: "Год основания", role_focus: "Фокус роли", experience: "Опыт",
   responsibilities: "Задачи", requirements: "Требования", stack: "Стек", benefits: "Условия",
 };
+
+const languageEvidenceLabels: Record<string, string> = {
+  required: "Требуются",
+  preferred: "Будет плюсом",
+  team: "Язык команды",
+  company_inferred: "Предположение по компании",
+};
 const languageNames: Record<string, string> = { ru: "русский", en: "английский" };
 const postingLabels = { open: "Вакансия открыта", closed: "Вакансия закрыта", unconfirmed: "Не удалось подтвердить оригинал" };
 const vacancyPlural = new Intl.PluralRules("ru");
@@ -181,6 +188,13 @@ export function JobCard({
   const workTime = job.work_time;
   const vacancyDetails = (
     <>
+      {(job.published_at || job.updated_at) && (
+        <p className="small">
+          {job.published_at && `Опубликовано · ${formatCreatedAt(job.published_at)}`}
+          {job.published_at && job.updated_at && " · "}
+          {job.updated_at && `Обновлено · ${formatCreatedAt(job.updated_at)}`}
+        </p>
+      )}
       {!job.manual_version && <div className="job-match" aria-label="Причины подбора">
         <strong>{job.score}/100</strong>
         <span>Рейтинг по фильтрам</span>
@@ -204,11 +218,12 @@ export function JobCard({
       )}
       {job.language_evidence?.map((item, index) => (
         <p className="small" key={`${item.kind}-${index}`} title={item.evidence}>
-          {item.kind === "required" ? "Требуются" : item.kind === "team" ? "Язык команды" : item.kind === "company_inferred" ? "Предположение по компании" : "Язык публикации, предположение"}
+          {languageEvidenceLabels[item.kind] ?? "Язык публикации, предположение"}
           {" · "}
           {item.alternatives?.length
             ? item.alternatives.map((group) => group.map((language) => languageNames[language] ?? language).join(" и ")).join(" или ")
             : item.languages.map((language) => languageNames[language] ?? language).join(", ")}
+          {item.level && ` · ${item.level}`}
         </p>
       ))}
       {workTime && (
@@ -241,7 +256,7 @@ export function JobCard({
           ))}
         </div>
       )}
-      {(job.details.responsibilities.length > 0 || job.details.requirements.length > 0) && (
+      {(job.details.responsibilities.length > 0 || job.details.requirements.length > 0 || !!job.details.preferred_requirements?.length) && (
         <details className="job-description">
           <summary>Обязанности и требования</summary>
           <div className="job-sections">
@@ -260,6 +275,16 @@ export function JobCard({
                 <h3>Что понадобится</h3>
                 <ul>
                   {job.details.requirements.map((item, index) => (
+                    <li key={index}>{item}</li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {!!job.details.preferred_requirements?.length && (
+              <section>
+                <h3>Будет плюсом</h3>
+                <ul>
+                  {job.details.preferred_requirements.map((item, index) => (
                     <li key={index}>{item}</li>
                   ))}
                 </ul>

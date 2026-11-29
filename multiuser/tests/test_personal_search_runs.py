@@ -15,6 +15,7 @@ from test_accounts import api_world as api_world
 
 from qa_job_bot import pg_schema as s
 from qa_job_bot.models import Job, utcnow
+from qa_job_bot.pg_jobs import PublicJobRepository
 from qa_job_bot.search_models import SearchSpec, SourceSpec
 from qa_job_bot.search_pipeline import PersonalSearchPipeline, SourceBatch, load_job, source_key
 from qa_job_bot.source_http import SourceClient
@@ -592,6 +593,55 @@ def test_duplicate_public_jobs_and_local_tags_produce_one_personal_result(pg_sto
     with pg_store.read() as connection:
         assert len(connection.execute(select(s.source_fetch_jobs)).all()) == 1
         assert connection.execute(select(s.jobs.c.payload)).scalar()["tags"] == []
+
+
+def test_telegram_copy_uses_confirmed_board_identity_but_other_roles_stay_distinct(pg_store):
+    pg_store.save_search_profile(SearchSpec(role_keywords=["backend engineer"]), 0)
+    pg_store.add_source(SourceSpec(kind="telegram", config={"handle": "audit_feed"}))
+    pg_store.add_source(SourceSpec(kind="greenhouse", config={"token": "acme"}))
+    task = started(pg_store)
+    sources = task["payload"]["search_inputs"]["sources"]
+    board_url = "https://job-boards.greenhouse.io/acme/jobs/42"
+    original = job(
+        company="Acme", source="Greenhouse · acme", source_id="42", url=board_url + "?via=board"
+    )
+    other_ats = replace(original, source_id="43", url=board_url.removesuffix("42") + "43")
+    copy = replace(
+        original,
+        source="Telegram · @audit_feed",
+        source_id="audit_feed/1",
+        url="https://t.me/audit_feed/1",
+        original_url=board_url,
+    )
+    unrelated = replace(
+        copy, source_id="audit_feed/2", url="https://t.me/audit_feed/2", company="Other Company"
+    )
+    jobs = {"greenhouse": [original, other_ats], "telegram": [copy, unrelated]}
+    assert pg_store.complete_search(
+        task,
+        "worker",
+        [batch(task, jobs[source["kind"]], index=index) for index, source in enumerate(sources)],
+    )
+    cards = pg_store.list_jobs("active", 1)["items"]
+    assert {card["source_id"] for card in cards} == {"42", "43", "audit_feed/2"}
+    with pg_store.read() as connection:
+        assert len(connection.execute(select(s.jobs)).all()) == 3
+        assert len(connection.execute(select(s.source_fetch_jobs)).all()) == 4
+    edited = replace(copy, original_url="", company="Edited Telegram Company")
+    channel = next(source for source in sources if source["kind"] == "telegram")
+    repo = PublicJobRepository(pg_store.database)
+    with pg_store.write() as connection:
+        repo.save(connection, [edited], canonical_source=channel)
+        canonical = connection.execute(
+            select(s.jobs.c.company).where(s.jobs.c.source_id == "42")
+        ).scalar_one()
+        assert canonical == "Acme"
+        assert (
+            connection.execute(
+                select(s.jobs.c.company).where(s.jobs.c.id == edited.fingerprint)
+            ).scalar_one()
+            == "Edited Telegram Company"
+        )
 
 
 def test_history_pagination_and_snapshot_run_mismatch(pg_store):

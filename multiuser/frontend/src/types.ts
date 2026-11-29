@@ -81,7 +81,7 @@ export type Job = {
   description_quality?: string;
   posting?: PostingStatus | null;
   summary?: { field: string; value: string; evidence: string; url: string }[];
-  language_evidence?: { kind: string; languages: string[]; evidence: string; alternatives?: string[][] }[];
+  language_evidence?: { kind: string; languages: string[]; evidence: string; alternatives?: string[][]; level?: string }[];
   work_time?: {
     evidence: string;
     zone: string | null;
@@ -104,6 +104,7 @@ export type Job = {
   score: number;
   match_reasons: string[];
   published_at: string | null;
+  updated_at?: string | null;
   last_seen_at?: string | null;
   fetched_at?: string | null;
   freshness?: string;
@@ -114,6 +115,7 @@ export type Job = {
     qa_types: string[];
     responsibilities: string[];
     requirements: string[];
+    preferred_requirements?: string[];
   };
   applied_at: string | null;
   archived_at: string | null;

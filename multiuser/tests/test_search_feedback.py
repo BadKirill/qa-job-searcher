@@ -216,6 +216,27 @@ def test_work_time_uses_reference_date_and_keeps_uncertain_evidence():
     assert display_work_time("Join our US-based team.", availability, date(2026, 3, 12)) is None
 
 
+@pytest.mark.parametrize(
+    ("hours", "accepted"),
+    [
+        ("Mandatory core hours 09:00–10:00 UTC and 18:00–19:00 UTC.", False),
+        ("Mandatory core hours 09:00–10:00 and 18:00–19:00 UTC.", False),
+        ("Required working hours: 09:00–10:00 UTC, 13:00–14:00 CET and 18:00–19:00 UTC.", False),
+        ("Mandatory core hours 09:00–10:00 UTC and 13:00–14:00 CET.", True),
+        ("Mandatory core hours 09:00–10:00 UTC or 18:00–19:00 UTC.", True),
+        ("Mandatory core hours 06:00–07:00 UTC or 18:00–19:00 UTC.", False),
+        ("Mandatory core hours 09:00–10:00 UTC and optionally 18:00–19:00 UTC.", True),
+        ("Mandatory core hours 06:00–07:00 UTC or 18:00–19:00 Unknown/Zone.", True),
+        ("Optional core hours 06:00–07:00 UTC and 18:00–19:00 UTC.", True),
+    ],
+)
+def test_all_required_work_windows_are_checked(hours, accepted):
+    profile = criteria(availability={"zone": "UTC", "start": "09:00", "end": "13:00"})
+    result = match_job(vacancy(description=hours), profile.runtime(), day=date(2026, 1, 15))
+    assert result.accepted is accepted
+    assert (result.location_code == "working_hours_conflict") is not accepted
+
+
 def test_language_requirement_preserves_joint_and_alternative_meanings():
     text = "Working languages: English.\nRequirements: Russian and English"
     evidence = language_display(text, "Example")
@@ -229,6 +250,64 @@ def test_language_requirement_preserves_joint_and_alternative_meanings():
         language_display("We are hiring to build more reliable features.", "Example")[0]["kind"]
         == "inferred"
     )
+
+
+def test_language_level_and_preference_do_not_replace_explicit_team_language():
+    text = "Команда общается на русском.\nEnglish B2 is a plus."
+    preferred = language_display(text, "Example")[1]
+    assert (preferred["kind"], preferred["languages"], preferred["level"]) == (
+        "preferred",
+        ["en"],
+        "B2",
+    )
+    assert matches_working_languages(text, "Example", ["ru"])
+    assert not matches_working_languages(text, "Example", ["en"])
+    russian_text = "Разрабатываем продукты. Английский B2 обязателен. Есть задачи тестирования."
+    assert matches_working_languages(russian_text, "Example", ["en"])
+
+
+@pytest.mark.parametrize(
+    ("role", "title", "description", "accepted"),
+    [
+        ("qa engineer", "Quality Assurance Specialist", "Run API testing for software.", True),
+        (
+            "qa engineer",
+            "Senior QA Engineer",
+            "We are looking for a professional to build reliable software products.",
+            True,
+        ),
+        (
+            "qa engineer",
+            "Quality Engineer",
+            "Factory audits and ISO 9001. No software testing.",
+            False,
+        ),
+        (
+            "qa engineer",
+            "QA Engineer",
+            "Develop secure web applications. Python is not required.",
+            False,
+        ),
+        ("backend engineer", "Software Engineer II", "Build backend APIs in Python.", True),
+        ("backend engineer", "Backend Engineer", "Frontend only. No backend development.", False),
+        ("designer", "Software Engineer II", "Build backend APIs in Python.", False),
+    ],
+)
+def test_search_uses_duties_to_confirm_or_disambiguate_the_role(role, title, description, accepted):
+    search = SearchSpec(role_keywords=[role], qa_title_fallback=role == "qa engineer")
+    assert (
+        match_job(vacancy(title=title, description=description), search.runtime()).accepted
+        is accepted
+    )
+
+
+def test_search_reasons_require_an_affirmative_skill():
+    search = criteria(skill_keywords=["python", "sql"])
+    result = match_job(
+        vacancy(description="Write SQL queries. Python is not required."), search.runtime()
+    )
+    assert "навыки: sql" in result.reasons
+    assert not any("python" in reason for reason in result.reasons)
 
 
 def test_named_revisions_are_immutable_and_activation_protects_against_aba(pg_store):
@@ -596,6 +675,12 @@ def test_summary_has_original_evidence_and_skips_missing_fields():
     }
     assert not any(item["field"] == "founded" for item in items)
     assert all(item["url"] == ORIGINAL and item["evidence"] in description for item in items)
+
+
+def test_summary_does_not_attribute_customer_fields_to_employer():
+    description = "We help a fintech company with 200 employees, founded in 2018."
+    items = posting_summary(description, extract_details(description), ORIGINAL)
+    assert {item["field"] for item in items} == {"company_focus"}
 
 
 def test_summary_extracts_company_and_role_from_prose_without_labelled_fields():

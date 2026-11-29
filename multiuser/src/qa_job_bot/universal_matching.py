@@ -22,7 +22,8 @@ from qa_job_bot.matching import (
     _restriction_contexts,
 )
 from qa_job_bot.models import utcnow
-from qa_job_bot.work_time import time_conflicts, work_times
+from qa_job_bot.work_time import time_conflicts, work_time_groups
+from qa_job_bot.workplace import infer_workplace
 
 
 def excludes_candidate(text, locations):
@@ -50,20 +51,12 @@ def workplace(job):
         return "on-site"
     if declared in {"remote", "hybrid"}:
         return declared
-    text = f"{job.location}\n{job.description}".casefold()
-    if re.search(r"\bhybrid\b|гибрид", text):
-        return "hybrid"
-    if (
-        job.remote is True
-        or _contains(job.location.casefold(), REMOTE_WORDS)
-        or re.search(
-            r"fully remote|remote role|remote position|remote-first|100% remote|"
-            r"work remotely|удал[её]н",
-            text,
-        )
-    ):
+    inferred = infer_workplace(job.location, job.description)
+    if inferred in {"remote", "hybrid"}:
+        return inferred
+    if job.remote is True or _contains(job.location.casefold(), REMOTE_WORDS):
         return "remote"
-    if job.remote is False or re.search(r"on[ -]?site|from our .*office|office work|офис", text):
+    if job.remote is False or inferred == "on-site":
         return "on-site"
     return "unknown"
 
@@ -380,9 +373,10 @@ def geography_decision(job, profile):
 
 def location_decision(job, profile, day=None):
     decision = geography_decision(job, profile)
+    reference_day = day or utcnow().date()
     if decision.status in {"allowed", "unknown"} and any(
-        time_conflicts(requirement, profile.availability, day or utcnow().date())
-        for requirement in work_times(job.description)
+        all(time_conflicts(window, profile.availability, reference_day) for window in group)
+        for group in work_time_groups(job.description)
     ):
         return GeographyDecision(
             "blocked", "working_hours_conflict", "Обязательные часы вне вашей доступности"

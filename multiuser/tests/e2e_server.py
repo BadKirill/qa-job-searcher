@@ -270,6 +270,26 @@ def fixture_source_client(include_qa=False, **kwargs):
                     ),
                 },
             )
+        if host.endswith("lever.co") and path_segment == "stage-feedback-hours":
+            windows = {
+                "Two incompatible windows": "09:00–10:00 UTC and 18:00–19:00 UTC",
+                "Both windows fit": "09:00–10:00 UTC and 12:00–13:00 UTC",
+                "Alternative window fits": "09:00–10:00 UTC or 18:00–19:00 UTC",
+            }
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": str(index),
+                        "text": f"Backend Engineer · {label}",
+                        "categories": {"location": "Worldwide"},
+                        "workplaceType": "remote",
+                        "hostedUrl": f"https://example.com/hours/{index}",
+                        "descriptionPlain": f"Mandatory core hours {hours}.",
+                    }
+                    for index, (label, hours) in enumerate(windows.items())
+                ],
+            )
         if host.endswith("lever.co") and path_segment == "stage-feedback-geography":
             cases = {
                 "Europe": ("Europe only", ""),

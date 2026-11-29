@@ -133,6 +133,43 @@ JUNIOR_LEVEL_PATTERN = re.compile(
     r"младш\w*|начинающ\w*|стаж[ёе]р\w*",
     re.IGNORECASE,
 )
+NEGATIVE_BEFORE = re.compile(
+    r"\b(?:no|without|(?:do(?:es)?\s+)?not(?!\s+only\b)(?:\s+\w+){0,2}|без)\s*$", re.I
+)
+NEGATIVE_AFTER = re.compile(
+    r"^\s+(?:(?:is|are)\s+)?(?:not\s+(?:required|used|needed)|не\s+(?:нуж\w*|требу\w*))\b",
+    re.I,
+)
+SOFTWARE_QA_TERMS = (
+    "software testing",
+    "software quality",
+    "manual testing",
+    "test automation",
+    "api testing",
+    "web testing",
+    "mobile testing",
+    "qa",
+    "test plans",
+    "тестирование",
+    "тестирования",
+)
+INDUSTRIAL_QUALITY = re.compile(r"\b(?:factory audits|iso\s*9001|manufacturing quality)\b", re.I)
+DEVELOPMENT_DUTIES = re.compile(
+    r"\b(?:develop|implement)\s+[^.;\n]{0,50}\b"
+    r"(?:web applications|frontend features|backend APIs)\b",
+    re.I,
+)
+FRONTEND_ONLY = re.compile(r"\b(?:front[ -]?end|ui)(?:\s+(?:work|development))?\s+only\b", re.I)
+GENERAL_ENGINEERING_TITLE = re.compile(
+    r"\b(?:software|full[ -]?stack)\s+(?:engineer|developer)\b", re.I
+)
+BACKEND_TERMS = (
+    "backend apis",
+    "back-end apis",
+    "backend services",
+    "back-end services",
+    "backend development",
+)
 
 STRUCTURED_JUNIOR_LEVEL_PATTERN = re.compile(
     r"(?:seniority|career level|experience level|job level|уровень|грейд)"
@@ -201,6 +238,18 @@ def _contains(text: str, terms: tuple[str, ...]) -> list[str]:
 
 def _contains_whole_term(text: str, terms: tuple[str, ...]) -> list[str]:
     return [term for term in terms if re.search(rf"(?<!\w){re.escape(term)}(?!\w)", text)]
+
+
+def affirmed_terms(text: str, terms: tuple[str, ...]) -> list[str]:
+    matches = []
+    for term in terms:
+        for match in re.finditer(rf"(?<!\w){re.escape(term)}(?!\w)", text):
+            before = text[max(0, match.start() - 64) : match.start()]
+            after = text[match.end() : match.end() + 40]
+            if not (NEGATIVE_BEFORE.search(before) or NEGATIVE_AFTER.search(after)):
+                matches.append(term)
+                break
+    return matches
 
 
 def _geo_segments(text: str) -> list[str]:
@@ -296,6 +345,37 @@ def _looks_like_qa_title(title: str, role_keywords: tuple[str, ...]) -> list[str
     return []
 
 
+def universal_role_matches(job, title, profile):
+    description = job.description.casefold()
+    matches = _contains_whole_term(title, profile.role_keywords)
+    qa_role = _looks_like_qa_title(title, ())
+    qa_alias = (
+        re.search(r"\b(?:software quality|quality assurance) (?:analyst|specialist)\b", title)
+        if profile.qa_title_fallback
+        else None
+    )
+    if profile.qa_title_fallback:
+        matches = matches or qa_role
+    if matches and qa_role or qa_alias:
+        software_evidence = affirmed_terms(description, SOFTWARE_QA_TERMS)
+        if not software_evidence and (
+            INDUSTRIAL_QUALITY.search(description) or DEVELOPMENT_DUTIES.search(description)
+        ):
+            return []
+        if qa_alias and software_evidence:
+            return matches or [qa_alias.group()]
+    wants_backend = any(re.search(r"\bback[ -]?end\b", term) for term in profile.role_keywords)
+    if (
+        wants_backend
+        and FRONTEND_ONLY.search(description)
+        and not affirmed_terms(description, BACKEND_TERMS)
+    ):
+        return [match for match in matches if not re.search(r"\bback[ -]?end\b", match)]
+    if not matches and wants_backend and GENERAL_ENGINEERING_TITLE.search(title):
+        return affirmed_terms(description, BACKEND_TERMS)[:1]
+    return matches
+
+
 def _has_junior_level(job: Job) -> bool:
     if JUNIOR_LEVEL_PATTERN.search(job.title):
         return True
@@ -387,11 +467,12 @@ def match_job(job: Job, profile: SearchProfile, *, day=None) -> MatchResult:
     ):
         return MatchResult(False, 0, ["исключённый уровень"], "unknown")
 
-    role_matches = (
-        _looks_like_qa_title(title, profile.role_keywords)
-        if profile.qa_title_fallback
-        else _contains_whole_term(title, profile.role_keywords)
-    )
+    if profile.matching_mode == "universal":
+        role_matches = universal_role_matches(job, title, profile)
+    elif profile.qa_title_fallback:
+        role_matches = _looks_like_qa_title(title, profile.role_keywords)
+    else:
+        role_matches = _contains_whole_term(title, profile.role_keywords)
     if not role_matches:
         return MatchResult(
             False,
@@ -445,17 +526,18 @@ def match_job(job: Job, profile: SearchProfile, *, day=None) -> MatchResult:
         score += 15
         reasons.append(f"уровень: {seniority[0]}")
 
-    focus = _contains(searchable, profile.focus_qa_keywords)
+    configured_terms = affirmed_terms if profile.matching_mode == "universal" else _contains
+    focus = configured_terms(searchable, profile.focus_qa_keywords)
     if focus:
         score += 20
         reasons.append(f"фокус: {', '.join(focus[:2])}")
 
-    domains = _contains(searchable, profile.domain_keywords)
+    domains = configured_terms(searchable, profile.domain_keywords)
     if domains:
         score += min(15, 5 * len(domains))
         reasons.append(f"домен: {', '.join(domains[:2])}")
 
-    skills = _contains(searchable, profile.skill_keywords)
+    skills = configured_terms(searchable, profile.skill_keywords)
     if skills:
         score += min(15, 3 * len(skills))
         reasons.append(f"навыки: {', '.join(skills[:3])}")

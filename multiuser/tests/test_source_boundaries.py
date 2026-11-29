@@ -203,7 +203,8 @@ async def test_greenhouse_full_board_uses_one_request_with_complete_descriptions
         jobs = await GreenhouseSource(Board("greenhouse", "A", "a")).fetch(client)
     assert len(jobs) == 300 and len(seen) == 1
     assert [job.workplace_type for job in jobs[:3]] == ["hybrid", "remote", ""]
-    assert jobs[0].published_at is not None and jobs[1].published_at is None
+    assert jobs[0].published_at is None and jobs[0].updated_at is not None
+    assert jobs[1].published_at is None and jobs[1].updated_at is None
     assert jobs[2].description == "Office role."
     assert "Germany" in jobs[-1].description
     assert not match_job(jobs[-1], SearchProfile()).accepted

@@ -54,6 +54,9 @@ Cover letter task:
   concise paragraphs connecting concrete confirmed experience to the employer's needs,
   a courteous closing and the candidate signature. Aim for one readable page.
 - Use normal body paragraphs, no CV headings, employment entries or achievement bullet lists.
+  Put the candidate name in the title and final signature. A contact paragraph contains
+  contact details only. Do not put the candidate name on another line in the header,
+  including when it appears beside contact details in the source CV.
   Do not copy claims from a sample letter; its content is not candidate evidence.
   Mentioning the target vacancy is application context, not a claim of having held that role.
   Neutral greetings, application intent and thanks are allowed; do not invent passion,
@@ -150,6 +153,8 @@ require a verbatim replica, identical section labels or the same page count.
 For a cover letter evaluate the supplied effective_document_style and letter structure:
 centered candidate name and compact contact header; left-aligned letter heading with a
 thin gray rule; readable regular gray paragraphs, greeting, closing and signature.
+The name in the title and the name in the closing signature are expected. Report a repeated
+name in the header only if it appears on a distinct visible line inside that header.
 Do not compare cover-letter body spacing/density to the CV or require CV employment sections.
 The style specification takes precedence over source colors and source paragraph overrides.
 

@@ -107,6 +107,24 @@ def _check_named_claims(paragraph: dict, evidence: str) -> None:
             raise PolicyViolation("Employer name is not supported by cited facts")
 
 
+def _check_cover_letter_header(draft: dict, normalized_title: str) -> None:
+    first_section = draft["sections"][0]
+    if first_section["heading"].strip():
+        return
+    for index, paragraph in enumerate(first_section["paragraphs"]):
+        is_contact = paragraph.get("kind") == "contact"
+        lines = [" ".join(line.casefold().split()) for line in paragraph["text"].splitlines()]
+        if (
+            is_contact or index == 0 and len(first_section["paragraphs"]) > 1
+        ) and normalized_title in lines:
+            raise PolicyViolation(
+                "Cover letter header repeats the candidate name. Keep it in the title and "
+                "the closing signature. Keep only contact information in contact paragraphs."
+            )
+        if not is_contact:
+            break
+
+
 def validate_draft(draft: dict, context: dict) -> dict:
     try:
         result = Draft.model_validate(draft).model_dump(exclude_defaults=True)
@@ -141,6 +159,8 @@ def validate_draft(draft: dict, context: dict) -> dict:
         for paragraph in section["paragraphs"]
     ):
         raise PolicyViolation("CV title must not be repeated in the document body")
+    if context.get("kind") == "cover_letter":
+        _check_cover_letter_header(result, normalized_title)
     for section in result["sections"]:
         if section["heading"]:
             _safe_text(section["heading"])

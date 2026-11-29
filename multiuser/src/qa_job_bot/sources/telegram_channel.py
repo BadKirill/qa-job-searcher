@@ -8,8 +8,10 @@ import httpx
 
 from qa_job_bot.config import EUROPE_CIS_LOCATION_TERMS
 from qa_job_bot.models import Job
+from qa_job_bot.source_links import known_posting_link
 from qa_job_bot.sources.base import JobSource, PartialSourceError
 from qa_job_bot.utils import parse_datetime
+from qa_job_bot.workplace import infer_workplace
 
 
 class _MessageTextParser(HTMLParser):
@@ -18,10 +20,13 @@ class _MessageTextParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.parts: list[str] = []
+        self.links: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in self.block_tags:
             self.parts.append("\n")
+        if tag == "a" and (href := dict(attrs).get("href")):
+            self.links.append(href)
 
     def handle_endtag(self, tag: str) -> None:
         if tag in self.block_tags:
@@ -41,7 +46,6 @@ class _MessageTextParser(HTMLParser):
 
 class TelegramChannelSource(JobSource):
     remote_pattern = re.compile(r"\bremote\b|удал[её]н|удал[её]нка|дистанцион", re.IGNORECASE)
-    hybrid_pattern = re.compile(r"\bhybrid\b|гибрид", re.IGNORECASE)
     location_labels = re.compile(
         r"location|локац|гео|формат|релокац|remote|удал[её]н|гибрид|hybrid",
         re.IGNORECASE,
@@ -122,26 +126,28 @@ class TelegramChannelSource(JobSource):
                 continue
             canonical_handle, message_id = post_match.groups()
             message_ids.append(int(message_id))
-            lines = self._html_lines(text_match.group(1))
+            parser = _MessageTextParser()
+            parser.feed(text_match.group(1))
+            lines = parser.lines()
             title = self._title(lines)
             if not title:
                 continue
             full_text = "\n".join(lines)
-            headline_text = full_text
             source_id = f"{canonical_handle}/{message_id}"
             datetime_match = re.search(r'<time[^>]+datetime="([^"]+)"', block)
-            workplace = ""
-            if self.hybrid_pattern.search(headline_text):
-                workplace = "hybrid"
-            elif self.remote_pattern.search(headline_text):
+            location = self._location(lines)
+            workplace = infer_workplace("", full_text)
+            if not workplace and self.remote_pattern.search(full_text):
                 workplace = "remote"
+            originals = {link.url for url in parser.links if (link := known_posting_link(url))}
             jobs[source_id] = Job(
                 source=self.name,
                 source_id=source_id,
                 title=title,
                 company=self._company(lines),
-                location=self._location(lines),
+                location=location,
                 url=f"https://t.me/{source_id}",
+                original_url=next(iter(originals)) if len(originals) == 1 else "",
                 description=full_text,
                 published_at=parse_datetime(datetime_match.group(1) if datetime_match else None),
                 remote=(workplace == "remote") if workplace else None,
@@ -150,12 +156,6 @@ class TelegramChannelSource(JobSource):
                 tags=("telegram",),
             )
         return jobs, min(message_ids, default=None)
-
-    @staticmethod
-    def _html_lines(value: str) -> list[str]:
-        parser = _MessageTextParser()
-        parser.feed(value)
-        return parser.lines()
 
     def _title(self, lines: list[str]) -> str:
         if lines and re.search(r"дайджест|digest", lines[0], re.I):
@@ -211,11 +211,12 @@ class TelegramChannelSource(JobSource):
         ]
         canonical = list(dict.fromkeys(canonical))
         if canonical:
+            workplace = infer_workplace("", "\n".join(candidates))
             prefix = (
                 "Hybrid"
-                if self.hybrid_pattern.search(text)
+                if workplace == "hybrid"
                 else "Remote"
-                if self.remote_pattern.search(text)
+                if workplace == "remote" or self.remote_pattern.search(text)
                 else "Location"
             )
             return f"{prefix} · {', '.join(canonical)} · {text}"

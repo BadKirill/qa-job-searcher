@@ -1,7 +1,6 @@
 import json
 import math
 import time
-from dataclasses import asdict
 from datetime import UTC, datetime
 from hashlib import sha256
 from uuid import uuid4
@@ -11,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from qa_job_bot import pg_schema as s
 from qa_job_bot.company_origin import is_russian_company
+from qa_job_bot.geography import mentioned_places
 from qa_job_bot.job_details import extract_details
 from qa_job_bot.job_language import language_display
 from qa_job_bot.models import canonical_text, utcnow
@@ -22,12 +22,13 @@ from qa_job_bot.posting_details import (
 )
 from qa_job_bot.posting_summary import posting_summary
 from qa_job_bot.repository import JobRepository
+from qa_job_bot.source_links import ATS_KINDS, known_posting_link
 from qa_job_bot.web_store import StoreError, digest
 from qa_job_bot.work_time import display_work_time
 
 
 def public_payload(job):
-    data = asdict(job)
+    data = job.snapshot_fields()
     for key in ("score", "match_reasons", "location_status", "resolved_fingerprint"):
         data.pop(key)
     return json.loads(json.dumps(data, default=str))
@@ -36,6 +37,53 @@ def public_payload(job):
 class PublicJobRepository:
     def __init__(self, database):
         self.database = database
+
+    def referenced_job(self, connection, job):
+        if not job.original_url:
+            return None
+        row = (
+            connection.execute(
+                select(s.jobs)
+                .join(s.identities, s.identities.c.job_id == s.jobs.c.id)
+                .where(s.identities.c.source_key == f"ats:{job.original_url}")
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if not row or any(
+            canonical_text(row[field]) != canonical_text(getattr(job, field))
+            for field in ("title", "company")
+        ):
+            return None
+        original_places = mentioned_places(row["location"])
+        repost_places = mentioned_places(job.location)
+        if original_places and repost_places and original_places.isdisjoint(repost_places):
+            return None
+        return row["id"]
+
+    def save_identity(self, connection, source_key, job_id):
+        connection.execute(
+            insert(s.identities)
+            .values(source_key=source_key, job_id=job_id)
+            .on_conflict_do_nothing(index_elements=["source_key"])
+        )
+
+    def identity_job(self, connection, source_key):
+        return connection.execute(
+            select(s.identities.c.job_id).where(s.identities.c.source_key == source_key)
+        ).scalar_one_or_none()
+
+    def has_ats_identity(self, connection, job_id):
+        return (
+            connection.execute(
+                select(s.identities.c.source_key)
+                .where(
+                    s.identities.c.job_id == job_id, s.identities.c.source_key.startswith("ats:")
+                )
+                .limit(1)
+            ).first()
+            is not None
+        )
 
     def save(self, connection, jobs, canonical_source=None, fetched_at=None):
         if not jobs:
@@ -48,9 +96,19 @@ class PublicJobRepository:
                 from qa_job_bot.search_pipeline import source_key as public_source_key
 
                 source_key = public_source_key(canonical_source) + ":" + (job.source_id or job.url)
-            job_id = connection.execute(
-                select(s.identities.c.job_id).where(s.identities.c.source_key == source_key)
-            ).scalar_one_or_none()
+            job_id = self.identity_job(connection, source_key)
+            kind = canonical_source["kind"] if canonical_source else None
+            if (
+                kind == "telegram"
+                and (original_id := self.referenced_job(connection, job))
+                and job_id in {None, original_id}
+            ):
+                self.save_identity(connection, source_key, original_id)
+                job.resolved_fingerprint = original_id
+                continue
+            if kind == "telegram" and job_id and self.has_ats_identity(connection, job_id):
+                source_key = f"{source_key}:changed-post"
+                job_id = self.identity_job(connection, source_key)
             if job_id is None and canonical_source and job.url:
                 job_id = connection.execute(
                     select(s.jobs.c.id)
@@ -114,11 +172,15 @@ class PublicJobRepository:
                 connection.execute(
                     statement.on_conflict_do_update(index_elements=["id"], set_=changes)
                 )
-            connection.execute(
-                insert(s.identities)
-                .values(source_key=source_key, job_id=job_id)
-                .on_conflict_do_nothing(index_elements=["source_key"])
-            )
+            self.save_identity(connection, source_key, job_id)
+            if (
+                kind in ATS_KINDS
+                and (link := known_posting_link(job.url))
+                and link.kind == kind
+                and link.board.casefold() == canonical_source["config"]["token"].casefold()
+                and link.posting == job.source_id.casefold()
+            ):
+                self.save_identity(connection, f"ats:{link.url}", job_id)
             job.resolved_fingerprint = job_id
         return inserted
 

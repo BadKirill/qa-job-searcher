@@ -40,9 +40,8 @@ def source_queries(profile):
 
 def load_job(data):
     values = {key: value for key, value in data.items() if key in Job.__dataclass_fields__}
-    values["published_at"] = (
-        datetime.fromisoformat(values["published_at"]) if values.get("published_at") else None
-    )
+    for name in ("published_at", "updated_at"):
+        values[name] = datetime.fromisoformat(values[name]) if values.get(name) else None
     return Job(**values)
 
 
@@ -57,6 +56,7 @@ def normalize_public_job(job):
         data.company,
         data.location,
         data.url,
+        data.original_url,
         data.description,
         data.workplace_type,
         data.employment_type,

@@ -53,8 +53,16 @@ async def test_greenhouse_parser() -> None:
                     "title": "SDET",
                     "location": {"name": "Remote - Europe"},
                     "absolute_url": "https://example.com/2",
-                    "content": "<p>Automation</p>",
-                }
+                    "content": "<p>Automation on hybrid cloud infrastructure</p>",
+                    "first_published": "2026-09-01T10:00:00Z",
+                    "updated_at": "2026-09-18T10:00:00Z",
+                },
+                {
+                    "id": 3,
+                    "location": {"name": "Remote"},
+                    "content": "<p>Fully remote. No hybrid work.</p>",
+                    "updated_at": "2026-09-18T10:00:00Z",
+                },
             ]
         }
     )
@@ -62,6 +70,9 @@ async def test_greenhouse_parser() -> None:
         jobs = await source.fetch(client)
     assert jobs[0].company == "Acme"
     assert jobs[0].remote is True
+    assert jobs[0].published_at.isoformat() == "2026-09-01T10:00:00+00:00"
+    assert jobs[0].updated_at.isoformat() == "2026-09-18T10:00:00+00:00"
+    assert jobs[1].published_at is None and jobs[1].workplace_type == "remote"
 
 
 async def test_lever_parser() -> None:
@@ -252,7 +263,8 @@ async def test_public_telegram_channel_parser() -> None:
           Компания: Acme<br>
           Формат: удалённо, Сербия<br>
           Playwright, Python, fintech<br>
-          Зарплата: 4 000–5 000 EUR
+          Зарплата: 4 000–5 000 EUR<br>
+          <a href="https://boards.greenhouse.io/acme/jobs/42?utm_source=telegram">Apply</a>
         </div>
         <a class="tgme_widget_message_date" href="https://t.me/qa_channel/42">
           <time datetime="2026-09-18T10:00:00+00:00"></time>
@@ -285,6 +297,8 @@ async def test_public_telegram_channel_parser() -> None:
     assert jobs[0].location == "Remote · Serbia · Формат: удалённо, Сербия"
     assert jobs[0].workplace_type == "remote"
     assert jobs[0].salary == "Зарплата: 4 000–5 000 EUR"
+    assert jobs[0].original_url == "https://job-boards.greenhouse.io/acme/jobs/42"
+    assert jobs[0].url == "https://t.me/qa_channel/42"
 
 
 async def test_we_work_remotely_parser() -> None:

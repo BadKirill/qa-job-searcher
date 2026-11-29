@@ -53,17 +53,28 @@ def test_responsibility_heading_variants(heading: str) -> None:
         "Требования",
         "Навыки",
         "Required Qualifications",
-        "PreferredQualifications",
         "Minimum qualifications:",
         "Technical requirements",
+    ],
+)
+def test_requirement_heading_variants(heading: str) -> None:
+    assert extract_details(f"{heading}\nAPI experience")["requirements"] == ["API experience"]
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "PreferredQualifications",
         "Nice to have",
         "Nice-to-Have:",
         "Хорошо, если есть",
         "Будет плюсом",
     ],
 )
-def test_requirement_heading_variants(heading: str) -> None:
-    assert extract_details(f"{heading}\nAPI experience")["requirements"] == ["API experience"]
+def test_preferred_heading_is_distinct_from_required(heading):
+    details = extract_details(f"{heading}\nAPI experience")
+    assert details["requirements"] == []
+    assert details["preferred_requirements"] == ["API experience"]
 
 
 def test_blank_line_and_other_section_terminate_collection() -> None:
@@ -132,7 +143,7 @@ def test_offer_salary_company_and_application_sections_are_not_requirements(head
     assert result["requirements"] == ["API experience"]
 
 
-def test_explicit_preferred_qualifications_continue_requirement_collection() -> None:
+def test_explicit_preferred_qualifications_are_separate() -> None:
     result = extract_details(
         "Key Responsibilities\nApply modern testing techniques\n"
         "What we offer:\nFlexible schedule\nRequired Qualifications\n"
@@ -140,4 +151,10 @@ def test_explicit_preferred_qualifications_continue_requirement_collection() -> 
         "Compensation\n5000 EUR per month"
     )
     assert result["responsibilities"] == ["Apply modern testing techniques"]
-    assert result["requirements"] == ["API experience", "Python experience"]
+    assert result["requirements"] == ["API experience"]
+    assert result["preferred_requirements"] == ["Python experience"]
+
+
+def test_go_in_navigation_is_not_a_programming_language():
+    assert extract_details("Go to our careers page.")["programming_languages"] == []
+    assert extract_details("Write tools in Go.")["programming_languages"] == ["Go"]

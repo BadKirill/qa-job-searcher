@@ -10,6 +10,7 @@ from qa_job_bot.models import canonical_text, utcnow
 from qa_job_bot.openai_transport import OpenAITransport, OpenAITransportError, RateLimited
 from qa_job_bot.source_http import SourceClient, SourceNetworkError
 from qa_job_bot.source_links import SOURCE_HOSTS, PostingLink, https_parts, posting_link
+from qa_job_bot.source_links import known_posting_link as known_posting_link
 from qa_job_bot.sources.lever import LeverSource
 from qa_job_bot.sources.remote_com import RemoteComSource
 from qa_job_bot.utils import html_to_text
@@ -151,7 +152,9 @@ async def fetch_posting(url, factory=SourceClient):
 
 
 def same_posting(public, original):
-    if canonical_text(public["title"]) != canonical_text(original["title"]):
+    public_title = sorted(canonical_text(public["title"]).split())
+    original_title = sorted(canonical_text(original["title"]).split())
+    if not public_title or public_title != original_title:
         return False
     if canonical_text(public["company"]) != canonical_text(original["company"]):
         return False
@@ -166,13 +169,6 @@ def same_posting(public, original):
     return len(published_text) >= 12 and len(published_text & original_text) >= max(
         12, len(published_text) * 0.7
     )
-
-
-def known_posting_link(url):
-    try:
-        return posting_link(url or "")
-    except ValueError:
-        return None
 
 
 def remote_com_posting_key(url):
