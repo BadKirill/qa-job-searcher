@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Task } from "../src/types";
-import { expectReadableColors } from "./visual-accessibility";
+import { expectFocusAtEdge, expectReadableColors } from "./visual-accessibility";
 import { expectLayoutIntegrity, expectSearchResultsOrder } from "./layout-integrity";
 
 const origin = "http://127.0.0.1:8014";
@@ -1693,6 +1693,57 @@ test("large board and partial Telegram search publish together with compact sour
   }
 });
 
+test("criteria disclosures respond to hover and focus follows the form field borders", async ({ page, browser }) => {
+  await signIn(page);
+  const issued = await invite(page, "criteria-focus");
+  const context = await browser.newContext();
+  try {
+    const member = await context.newPage();
+    await accept(member, issued.token);
+    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    const summary = member.locator("summary").filter({ hasText: "Дополнительные настройки" });
+    const queries = member.getByLabel("Запросы для сайтов вакансий");
+    const preset = member.getByRole("combobox", { name: "Шаблон поиска", exact: true });
+    const remote = member.getByRole("checkbox", { name: "Удалённо", exact: true });
+    for (const width of [320, 1440]) {
+      await member.setViewportSize({ width, height: 900 });
+      await expect(queries).toBeHidden();
+      await member.mouse.move(0, 0);
+      const restingFill = await summary.evaluate((element) => getComputedStyle(element).backgroundColor);
+      await summary.hover();
+      await expect(summary).toHaveCSS("cursor", "pointer");
+      await expect(summary).not.toHaveCSS("background-color", restingFill);
+      await summary.click();
+      await expect(queries).toBeVisible();
+      await summary.press("Enter");
+      await expect(queries).toBeHidden();
+      await expectFocusAtEdge(summary);
+
+      for (const name of ["Откуда могу работать удалённо", "Предпочтения по локации вакансии"]) {
+        const field = member.getByRole("combobox", { name, exact: true });
+        await field.click();
+        await expectFocusAtEdge(field);
+      }
+      await preset.focus();
+      await member.keyboard.press("Shift+Tab");
+      await member.keyboard.press("Tab");
+      await expectFocusAtEdge(preset);
+
+      await expect(remote).toBeChecked();
+      await remote.press("Space");
+      await expect(remote).not.toBeChecked();
+      await expectFocusAtEdge(remote);
+      const uncheckedColor = await remote.evaluate((element) => getComputedStyle(element).outlineColor);
+      await remote.press("Space");
+      await expect(remote).toBeChecked();
+      await expectFocusAtEdge(remote);
+      await expect(remote).not.toHaveCSS("outline-color", uncheckedColor);
+    }
+  } finally {
+    await context.close();
+  }
+});
+
 test("layout stays aligned across workspace pages and viewport sizes", async ({ page, browser }) => {
   test.setTimeout(180000);
   await signIn(page);
@@ -1763,14 +1814,7 @@ test("layout stays aligned across workspace pages and viewport sizes", async ({ 
       await passwordField.focus();
       await passwordField.press("Shift+Tab");
       await login.keyboard.press("Tab");
-      await expect(passwordField).toBeFocused();
-      const focus = await passwordField.evaluate((element) => {
-        const style = getComputedStyle(element);
-        return { visible: element.matches(":focus-visible"), width: parseFloat(style.outlineWidth), style: style.outlineStyle };
-      });
-      expect(focus.visible).toBe(true);
-      expect(focus.width).toBeGreaterThanOrEqual(3);
-      expect(focus.style).toBe("solid");
+      await expectFocusAtEdge(passwordField);
       const submit = login.locator(".primary");
       await login.mouse.move(0, 0);
       const restingFill = await submit.evaluate((element) => getComputedStyle(element).backgroundColor);
@@ -1808,7 +1852,9 @@ test("layout stays aligned across workspace pages and viewport sizes", async ({ 
       buffer: readFileSync(path.resolve("../tests/fixtures/candidate.docx")),
     });
     await expect(member.getByRole("heading", { name: "Факты из вашего CV" })).toBeVisible();
-    await member.getByRole("textbox", { name: "Сообщение агенту", exact: true }).fill(`Сохраните подтверждённые сведения. Обсудим пример: https://example.com/${"long-reference-".repeat(12)}`);
+    const message = member.getByRole("textbox", { name: "Сообщение агенту", exact: true });
+    await message.fill(`Сохраните подтверждённые сведения. Обсудим пример: https://example.com/${"long-reference-".repeat(12)}`);
+    await expectFocusAtEdge(message);
     await member.getByRole("button", { name: "Отправить", exact: true }).click();
     await expect(member.locator(".message-assistant")).toBeVisible();
     for (const width of widths) {

@@ -103,6 +103,14 @@ textarea:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 4px;
 }
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline-offset: -3px;
+}
+:is(input, select, textarea)[aria-invalid="true"]:focus-visible {
+  outline-color: var(--danger-text, #9b2525);
+}
 input,
 select,
 textarea {
@@ -2476,6 +2484,13 @@ input[type="checkbox"] {
   padding: 0;
   accent-color: var(--accent);
 }
+input[type="checkbox"]:focus-visible {
+  outline-width: 2px;
+  outline-offset: -2px;
+}
+input[type="checkbox"]:checked:focus-visible {
+  outline-color: var(--on-accent);
+}
 .source-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3309,6 +3324,23 @@ textarea::placeholder {
 
 .criteria-fields input {
   scroll-margin-block-end: 10rem;
+}
+
+.criteria-fields summary {
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  color: var(--accent-dark);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.criteria-fields summary:hover {
+  background: var(--surface-subtle);
+}
+
+.criteria-fields summary:focus-visible {
+  outline-offset: -3px;
 }
 
 .place-chips,
