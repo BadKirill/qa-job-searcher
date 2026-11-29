@@ -361,10 +361,14 @@ test("cancellation survives a late worker response and refresh preserves state",
   await card.getByRole("button", { name: "Отменить создание" }).click();
   await expect(card.getByText("Отменено", { exact: true })).toBeVisible();
   await expectReadableColors(page);
-  await page.getByRole("button", { name: "Обновить поиск" }).click();
-  await expect(
-    page.getByText("Поиск запущен.", { exact: false }),
-  ).toBeVisible();
+  const [search] = await Promise.all([
+    page.waitForResponse((response) =>
+      response.url().endsWith("/api/search-runs") && response.request().method() === "POST",
+    ),
+    page.getByRole("button", { name: "Обновить поиск" }).click(),
+  ]);
+  expect(search.status()).toBe(202);
+  await expect(page.getByText(/^Поиск завершён\./)).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Обновить поиск" }),
   ).toBeEnabled();
