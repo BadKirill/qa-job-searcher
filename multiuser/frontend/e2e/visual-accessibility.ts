@@ -1,4 +1,21 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+
+export async function expectFocusAtEdge(control: Locator) {
+  await expect(control).toBeFocused();
+  const focus = await control.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      visible: element.matches(":focus-visible"),
+      width: parseFloat(style.outlineWidth),
+      offset: parseFloat(style.outlineOffset),
+      style: style.outlineStyle,
+    };
+  });
+  expect(focus.visible).toBe(true);
+  expect(focus.style).toBe("solid");
+  expect(focus.width).toBeGreaterThanOrEqual(2);
+  expect(focus.offset + focus.width).toBe(0);
+}
 
 export async function expectReadableColors(page: Page) {
   const failures = await page.evaluate(() => {
