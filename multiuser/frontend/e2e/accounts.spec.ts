@@ -1503,6 +1503,7 @@ test("a new mobile member configures separate pages with keyboard, gets a first 
     await member
       .getByRole("button", { name: /Показать свежую выдачу/ })
       .click();
+    await expect(member.locator(".job-list")).toHaveAttribute("aria-busy", "false");
     const card = member.getByRole("article", {
       name: "Product Designer",
       exact: true,
@@ -1510,7 +1511,7 @@ test("a new mobile member configures separate pages with keyboard, gets a first 
     await expect(card).toBeVisible();
     await expect(card).not.toContainText("Manual");
     await member.evaluate(() => window.scrollTo(0, 0));
-    expect((await card.boundingBox())!.y).toBeLessThan(844);
+    await expect(card).toBeInViewport();
     const details = card.getByText("Подробнее о вакансии", { exact: true });
     await expect(card.getByText("Рейтинг по фильтрам", { exact: true })).toBeHidden();
     await details.focus();
