@@ -48,6 +48,33 @@ it("shows sparse vacancies honestly and renders external descriptions as text", 
   expect(document.querySelector("img")).toBeNull();
 });
 
+it("shows a preferred spoken language and preferred skills separately from requirements", async () => {
+  const base = makeJob("language-preference");
+  render(<JobCard
+    job={{
+      ...base,
+      published_at: "2026-11-01T12:00:00Z",
+      updated_at: "2026-11-28T12:00:00Z",
+      language_evidence: [
+        { kind: "team", languages: ["ru"], evidence: "Команда общается на русском" },
+        { kind: "preferred", languages: ["en"], evidence: "English B2 is a plus", level: "B2" },
+      ],
+      details: { ...base.details, requirements: ["SQL"], preferred_requirements: ["Kafka"] },
+    }}
+    tasks={[]}
+    hasTemplate={false}
+    onProfile={vi.fn()}
+    onState={vi.fn()}
+    onTask={vi.fn()}
+    revision={0}
+  />);
+  expect(screen.getByText(/Опубликовано · .* · Обновлено · /)).toBeInTheDocument();
+  expect(screen.getByText("Будет плюсом · английский · B2")).toBeInTheDocument();
+  await userEvent.click(screen.getByText("Обязанности и требования"));
+  expect(screen.getByRole("heading", { name: "Что понадобится" }).parentElement).toHaveTextContent("SQL");
+  expect(screen.getByRole("heading", { name: "Будет плюсом" }).parentElement).toHaveTextContent("Kafka");
+});
+
 it("shows stale search snapshots and handles missing freshness metadata", async () => {
   const backend = server();
   const props = {

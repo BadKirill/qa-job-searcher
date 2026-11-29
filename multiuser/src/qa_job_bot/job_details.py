@@ -16,10 +16,11 @@ def extract_details(description: str, title: str = "") -> dict[str, list[str]]:
         r"what you(?:'ll| will) do|your (?:tasks|role)|"
         r"обязанности|задачи|что (?:делать|предстоит делать))\s*[:：]?\s*$",
         "requirements": r"^(?:(?:(?:key|technical|essential)\s+)?requirements|"
-        r"(?:(?:required|preferred|minimum|basic|essential|desired)\s*)?qualifications|"
-        r"nice[ -]to[ -]have|хорошо,? если есть|будет плюсом|"
+        r"(?:(?:required|minimum|basic|essential)\s*)?qualifications|"
         r"what (?:we(?:'re| are) looking for|you bring)|"
         r"требования|что (?:нужно|ожидаем)|навыки)\s*[:：]?\s*$",
+        "preferred_requirements": r"^(?:nice[ -]to[ -]have|"
+        r"(?:preferred|desired)\s*qualifications|хорошо,? если есть|будет плюсом)\s*[:：]?\s*$",
     }
     current = ""
     for line in description.splitlines():
@@ -32,6 +33,7 @@ def extract_details(description: str, title: str = "") -> dict[str, list[str]]:
         )
         if heading:
             current = heading
+            details.setdefault(heading, [])
             continue
         if re.match(
             r"^(?:(?:benefits|culture(?:\s*(?:&|and)\s*benefits)?|"
@@ -54,6 +56,7 @@ def extract_details(description: str, title: str = "") -> dict[str, list[str]]:
         ):
             details["languages"].append(line[:350])
     text = f"{title}\n{description}"
+    stack_text = re.sub(r"\bgo\s+(?:to|through|ahead|back|on|live|into)\b", "", text, flags=re.I)
     for language in (
         "Python",
         "TypeScript",
@@ -65,7 +68,9 @@ def extract_details(description: str, title: str = "") -> dict[str, list[str]]:
         "Go",
         "SQL",
     ):
-        if re.search(rf"(?<!\w){re.escape(language)}(?!\w)", text):
+        if re.search(rf"(?<!\w){re.escape(language)}(?!\w)", stack_text) or (
+            language == "Go" and re.search(r"\bGolang\b", text, re.I)
+        ):
             details["programming_languages"].append(language)
     for label, pattern in {
         "Manual": r"\bmanual (?:qa|test(?:ing|er)?)\b|ручн\w* тестирован",

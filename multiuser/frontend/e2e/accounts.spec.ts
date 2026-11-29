@@ -2125,6 +2125,34 @@ test("geography and required hours filter the actual search with keyboard select
   }
 });
 
+test("a search checks every mandatory work window in the same sentence", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "feedback-work-hours");
+  const context = await browser.newContext();
+  try {
+    const member = await context.newPage();
+    await accept(member, invitation.token);
+    await configureSearch(member, "stage-feedback-hours");
+    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    await member.getByText("Часы доступности", { exact: true }).click();
+    await member.getByRole("checkbox", { name: "Учитывать часы доступности" }).check();
+    await member.getByLabel("Часовой пояс", { exact: true }).fill("UTC");
+    await member.getByLabel("Доступен с", { exact: true }).fill("09:00");
+    await member.getByLabel("Доступен до", { exact: true }).fill("13:00");
+    await member.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await expect(member.getByRole("status").filter({ hasText: /^Сохранено ·/ })).toBeVisible();
+    await member.getByRole("button", { name: /Вакансии/ }).first().click();
+    await launchSearch(member);
+    await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
+    await expect(member.getByRole("article")).toHaveCount(2);
+    await expect(member.getByRole("article", { name: /Two incompatible windows/ })).toHaveCount(0);
+    await expect(member.getByRole("article", { name: /Both windows fit/ })).toBeVisible();
+    await expect(member.getByRole("article", { name: /Alternative window fits/ })).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
 test("office in Tbilisi and remote work in the EU use independent locations", async ({ page, browser }) => {
   await signIn(page);
   const invitation = await invite(page, "workplace-by-location");

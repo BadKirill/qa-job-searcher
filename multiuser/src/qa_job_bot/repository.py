@@ -4,7 +4,6 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from dataclasses import asdict
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
@@ -148,7 +147,7 @@ class JobRepository:
         inserted: set[str] = set()
         with self._connect() as connection:
             for job in jobs:
-                data = asdict(job)
+                data = job.snapshot_fields()
                 data.pop("resolved_fingerprint")
                 payload = json.dumps(data, ensure_ascii=False, default=str)
                 cursor = connection.execute(

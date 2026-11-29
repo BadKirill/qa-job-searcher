@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import re
-from contextlib import suppress
-from datetime import UTC, datetime
-
 import httpx
 
 from qa_job_bot.config import Board
 from qa_job_bot.models import Job
 from qa_job_bot.sources.base import JobSource, finish_fetch
-from qa_job_bot.utils import html_to_text
+from qa_job_bot.utils import html_to_text, parse_datetime
+from qa_job_bot.workplace import infer_workplace
 
 
 class GreenhouseSource(JobSource):
@@ -35,25 +32,9 @@ class GreenhouseSource(JobSource):
                 continue
             location = str((item.get("location") or {}).get("name") or "Not specified")
             description = html_to_text(item.get("content"))
-            workplace_text = f"{location} {description}".casefold()
-            workplace_type = ""
-            if "hybrid" in workplace_text:
-                workplace_type = "hybrid"
-            elif (
-                re.search(
-                    r"\b(fully remote|remote role|remote position|remote-first|100% remote)\b",
-                    workplace_text,
-                )
-                or "remote" in location.casefold()
-            ):
-                workplace_type = "remote"
+            workplace_type = infer_workplace(location, description)
+            published_at = item.get("first_published")
             updated_at = item.get("updated_at")
-            published = None
-            if updated_at:
-                with suppress(ValueError):
-                    published = datetime.fromisoformat(
-                        updated_at.replace("Z", "+00:00")
-                    ).astimezone(UTC)
             jobs.append(
                 Job(
                     source=self.name,
@@ -64,7 +45,10 @@ class GreenhouseSource(JobSource):
                     url=str(item.get("absolute_url") or ""),
                     description_quality="full",
                     description=description,
-                    published_at=published,
+                    published_at=parse_datetime(published_at)
+                    if isinstance(published_at, str)
+                    else None,
+                    updated_at=parse_datetime(updated_at) if isinstance(updated_at, str) else None,
                     remote=workplace_type == "remote",
                     workplace_type=workplace_type,
                     tags=self.board.tags,

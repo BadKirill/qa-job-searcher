@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
 
@@ -36,6 +36,15 @@ class Job:
     location_status: str = "unknown"
     resolved_fingerprint: str | None = field(default=None, repr=False)
     description_quality: str = ""
+    updated_at: datetime | None = None
+    original_url: str = ""
+
+    def snapshot_fields(self) -> dict:
+        fields = asdict(self)
+        for key in ("updated_at", "original_url"):
+            if not fields[key]:
+                fields.pop(key)
+        return fields
 
     @property
     def fingerprint(self) -> str:

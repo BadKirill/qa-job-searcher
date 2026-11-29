@@ -73,7 +73,7 @@ REQUIRED_HEADING = re.compile(
 )
 REQUIRED_WORDS = re.compile(
     r"\brequir\w*\b|\bmust\b|\bfluency\b|\bfluent\b|\bproficiency\b|"
-    r"обязатель|требу|владение",
+    r"обязател\w*|требу|владение",
     re.I,
 )
 OPTIONAL_WORDS = re.compile(
@@ -81,23 +81,38 @@ OPTIONAL_WORDS = re.compile(
     re.I,
 )
 LANGUAGE_ALTERNATIVE = re.compile(r"\s+(?:or|или)\s+|\s*/\s*", re.I)
+LEVEL = re.compile(r"\b[ABC][12]\b", re.I)
+
+
+def language_codes(text):
+    return [
+        code
+        for code, pattern in (("en", ENGLISH_NAME), ("ru", RUSSIAN_NAME))
+        if pattern.search(text)
+    ]
 
 
 def language_evidence(description):
     lines = description[:20000].splitlines()
     evidence = []
     in_requirements = False
+    in_preferences = False
     for original in lines:
         line = original.strip(" \t•*-#")
         if not line:
             in_requirements = False
+            in_preferences = False
             continue
         heading = REQUIRED_HEADING.match(line)
         if heading:
             in_requirements = True
+            in_preferences = False
             line = heading[1] or ""
-        elif line.endswith(":") and not REQUIRED_WORDS.search(line):
+        elif line.endswith(":") or re.fullmatch(
+            r"nice.to.have|preferred qualifications|будет плюсом", line, re.I
+        ):
             in_requirements = False
+            in_preferences = bool(OPTIONAL_WORDS.search(line))
         normalized = line.casefold()
         declarations = WORK_LANGUAGE.findall(normalized) or SPEAKING_TEAM.findall(normalized)
         if declarations:
@@ -114,25 +129,23 @@ def language_evidence(description):
                 evidence.append(
                     {"kind": "team", "languages": languages, "evidence": original[:350]}
                 )
-        if (in_requirements or REQUIRED_WORDS.search(line)) and not OPTIONAL_WORDS.search(line):
-            alternatives = [
-                [
-                    code
-                    for code, pattern in (("en", ENGLISH_NAME), ("ru", RUSSIAN_NAME))
-                    if pattern.search(part)
-                ]
-                for part in LANGUAGE_ALTERNATIVE.split(normalized)
-            ]
+        preferred = in_preferences or bool(OPTIONAL_WORDS.search(line))
+        required = in_requirements or bool(REQUIRED_WORDS.search(line))
+        if preferred or required:
+            alternatives = [language_codes(part) for part in LANGUAGE_ALTERNATIVE.split(normalized)]
             alternatives = [item for item in alternatives if item]
-            if alternatives and (not declarations or REQUIRED_WORDS.search(line)):
-                evidence.append(
-                    {
-                        "kind": "required",
-                        "languages": sorted(set().union(*map(set, alternatives))),
-                        "alternatives": alternatives,
-                        "evidence": original[:350],
-                    }
-                )
+            if alternatives and (not declarations or preferred or REQUIRED_WORDS.search(line)):
+                codes = sorted(set().union(*map(set, alternatives)))
+                item = {
+                    "kind": "preferred" if preferred else "required",
+                    "languages": codes,
+                    "alternatives": alternatives,
+                    "evidence": original[:350],
+                }
+                levels = LEVEL.findall(line)
+                if len(codes) == len(levels) == 1:
+                    item["level"] = levels[0].upper()
+                evidence.append(item)
     return evidence
 
 
@@ -148,9 +161,11 @@ def matches_working_languages(description, company, selected):
 
 def language_display(description, company):
     evidence = language_evidence(description)
-    if evidence:
+    if any(item["kind"] in {"team", "required"} for item in evidence):
         return evidence
     if is_russian_company(description, company):
-        return [{"kind": "company_inferred", "languages": ["ru"], "evidence": ""}]
+        return [*evidence, {"kind": "company_inferred", "languages": ["ru"], "evidence": ""}]
     inferred = sorted(working_languages(description, ""))
-    return [{"kind": "inferred", "languages": inferred, "evidence": ""}] if inferred else []
+    if inferred:
+        evidence.append({"kind": "inferred", "languages": inferred, "evidence": ""})
+    return evidence

@@ -62,6 +62,30 @@ def test_valid_document_and_review():
     assert content_hash({"a": 1, "b": 2}) == content_hash({"b": 2, "a": 1})
 
 
+def test_cover_letter_rejects_a_duplicate_name_in_the_header_and_accepts_the_signature():
+    document = draft()
+    document["sections"] = [
+        {
+            "heading": "",
+            "paragraphs": [
+                {"text": "alex@example.com", "kind": "contact", "fact_ids": ["f1"]},
+            ],
+        },
+        {
+            "heading": "Cover Letter",
+            "paragraphs": [
+                {"text": "Dear team, I test software.", "fact_ids": ["f1"]},
+                {"text": "Alex", "fact_ids": ["f1"]},
+            ],
+        },
+    ]
+    letter = context() | {"kind": "cover_letter"}
+    assert canonical_text(validate_draft(document, letter)).endswith("\nAlex")
+    document["sections"][0]["paragraphs"][0]["text"] = "Alex\nalex@example.com"
+    with pytest.raises(PolicyViolation, match="repeats the candidate name"):
+        validate_draft(document, letter)
+
+
 def test_employer_name_cannot_be_substituted_with_valid_fact_id():
     source = context()
     source["template"]["facts"][0]["text"] = "Alex worked at Acme as QA Engineer."

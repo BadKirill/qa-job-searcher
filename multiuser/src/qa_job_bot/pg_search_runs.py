@@ -12,6 +12,7 @@ from qa_job_bot.pg_jobs import PublicJobRepository, public_payload
 from qa_job_bot.search_models import SearchSpec
 from qa_job_bot.search_pipeline import load_job, personal_match, source_key, source_queries
 from qa_job_bot.source_http import MAX_RUN_SOURCES
+from qa_job_bot.source_links import ATS_KINDS
 from qa_job_bot.web_store import StoreError
 from qa_job_bot.work_time import display_work_time
 
@@ -180,9 +181,10 @@ class PersonalSearchRuns(OwnedRepository):
                 source["id"] for source in inputs["sources"]
             ) or any(batch.source not in inputs["sources"] for batch in batches):
                 raise StoreError("Источники не соответствуют входу поиска.", 409)
-            matches, sources, seen = {}, [], set()
+            matches, sources, seen, ats_seen = {}, [], set(), set()
+            source_order = {batch.source["id"]: index for index, batch in enumerate(batches)}
             now = utcnow()
-            for batch in batches:
+            for batch in sorted(batches, key=lambda batch: batch.source["kind"] not in ATS_KINDS):
                 source = batch.source
                 fetch_id = str(uuid4())
                 info = {
@@ -223,6 +225,10 @@ class PersonalSearchRuns(OwnedRepository):
                         .on_conflict_do_nothing()
                     )
                     seen.add(job.fingerprint)
+                    if source["kind"] in ATS_KINDS:
+                        ats_seen.add(job.fingerprint)
+                    elif source["kind"] == "telegram" and job.fingerprint in ats_seen:
+                        continue
                     result = personal_match(job, source, profile, day=now.date())
                     if result.accepted:
                         card = {
@@ -243,6 +249,7 @@ class PersonalSearchRuns(OwnedRepository):
                             or result.score > matches[job.fingerprint]["score"]
                         ):
                             matches[job.fingerprint] = card
+            sources.sort(key=lambda source: source_order[source["id"]])
             previous = [] if all_sources_failed else self.setting(connection, "current_jobs", [])
             source_map = {source["id"]: source for source in inputs["sources"]}
             infos = {source["id"]: source for source in sources}

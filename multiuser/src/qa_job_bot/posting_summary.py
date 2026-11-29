@@ -37,6 +37,10 @@ FOUNDED = re.compile(
 )
 COMPANY_HEADING = re.compile(r"^(?:about (?:us|the company)|о компании)\s*[:：]?$", re.I)
 ROLE_HEADING = re.compile(r"^(?:about the role|role focus|о роли|фокус роли)\s*[:：]?$", re.I)
+CUSTOMER_CONTEXT = re.compile(
+    r"\b(?:help\w*|serve\w*|customers?|clients?|partners?)\b|\b(?:помога\w*|клиент\w*|заказчик\w*)\b",
+    re.I,
+)
 
 
 def posting_summary(description, details, url):
@@ -87,7 +91,10 @@ def posting_summary(description, details, url):
         if field in extracted:
             continue
         for line in company_context:
-            match = pattern.search(line)
+            evidence_for_entity = (
+                line if field == "company_focus" else CUSTOMER_CONTEXT.split(line, 1)[0]
+            )
+            match = pattern.search(evidence_for_entity)
             if field == "company_focus" or match:
                 value = (match[1] if match.lastindex else match[0]) if match else line
                 add(field, value, line)

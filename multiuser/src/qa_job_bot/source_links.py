@@ -16,6 +16,7 @@ SOURCE_HOSTS = {
     "t.me": "telegram",
     "telegram.me": "telegram",
 }
+ATS_KINDS = frozenset({"greenhouse", "lever", "ashby"})
 SLUG = re.compile(r"[A-Za-z0-9_-]{1,80}")
 POSTING_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
@@ -99,6 +100,13 @@ def posting_link(value):
             kind, path[0], path[1].lower(), region, f"https://{host}/{path[0]}/{path[1].lower()}"
         )
     return None
+
+
+def known_posting_link(url):
+    try:
+        return posting_link(url or "")
+    except ValueError:
+        return None
 
 
 def csv_export_url(value):
