@@ -1706,7 +1706,18 @@ test("criteria disclosures respond to hover and focus follows the form field bor
     const queries = member.getByLabel("Запросы для сайтов вакансий");
     const preset = member.getByRole("combobox", { name: "Шаблон поиска", exact: true });
     const remote = member.getByRole("checkbox", { name: "Удалённо", exact: true });
-    for (const width of [320, 1440]) {
+    const geography = member.getByRole("group", { name: "География вакансии и рабочие часы" });
+    const workplace = member.getByRole("group", { name: "Формат работы по локациям" });
+    async function layout() {
+      const [advanced, locations, formats] = await Promise.all([
+        summary.locator("..").boundingBox(), geography.boundingBox(), workplace.boundingBox(),
+      ]);
+      expect(advanced).not.toBeNull();
+      expect(locations).not.toBeNull();
+      expect(formats).not.toBeNull();
+      return { advanced: advanced!, locations: locations!, formats: formats! };
+    }
+    for (const width of [320, 800, 801, 1440]) {
       await member.setViewportSize({ width, height: 900 });
       await expect(queries).toBeHidden();
       await member.mouse.move(0, 0);
@@ -1714,11 +1725,28 @@ test("criteria disclosures respond to hover and focus follows the form field bor
       await summary.hover();
       await expect(summary).toHaveCSS("cursor", "pointer");
       await expect(summary).not.toHaveCSS("background-color", restingFill);
+      const closed = await layout();
+      const gap = closed.locations.y - closed.advanced.y - closed.advanced.height;
+      expect(closed.locations.x).toBeCloseTo(closed.advanced.x, 0);
+      expect(closed.locations.width).toBeCloseTo(closed.advanced.width, 0);
+      expect(gap).toBeCloseTo(20, 0);
       await summary.click();
       await expect(queries).toBeVisible();
+      const opened = await layout();
+      expect(opened.advanced.height).toBeGreaterThan(closed.advanced.height);
+      expect(opened.locations.y - opened.advanced.y - opened.advanced.height).toBeCloseTo(gap, 0);
+      if (width > 800) {
+        expect(opened.formats.x).toBeGreaterThan(opened.locations.x + opened.locations.width);
+        expect(opened.formats.y).toBeCloseTo(opened.advanced.y, 0);
+      } else {
+        expect(opened.formats.x).toBeCloseTo(opened.locations.x, 0);
+        expect(opened.formats.y).toBeGreaterThanOrEqual(opened.locations.y + opened.locations.height);
+      }
       await summary.press("Enter");
       await expect(queries).toBeHidden();
       await expectFocusAtEdge(summary);
+      const reclosed = await layout();
+      expect(reclosed.locations.y - reclosed.advanced.y).toBeCloseTo(closed.locations.y - closed.advanced.y, 0);
 
       for (const name of ["Откуда могу работать удалённо", "Предпочтения по локации вакансии"]) {
         const field = member.getByRole("combobox", { name, exact: true });

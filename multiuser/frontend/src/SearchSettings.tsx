@@ -742,13 +742,76 @@ export function SearchSettings({
                       required={field === "role_keywords"} value={terms[field] ?? ""}
                       onChange={(event) => { setTerms({ ...terms, [field]: event.target.value }); issues.clear(field); }} />
                   ))}
-                  <details>
-                    <summary>Дополнительные настройки</summary>
-                    <CriteriaInput label={fields[1][1]} hint={fields[1][2]} name="source_queries" issue={fieldErrors.source_queries}
-                      value={terms.source_queries ?? ""}
-                      onChange={(event) => { setTerms({ ...terms, source_queries: event.target.value }); issues.clear("source_queries"); }} />
-                  </details>
-                  <fieldset {...issues.props("workplace_types")} tabIndex={-1}>
+                  <div className="criteria-geography">
+                    <details>
+                      <summary>Дополнительные настройки</summary>
+                      <CriteriaInput label={fields[1][1]} hint={fields[1][2]} name="source_queries" issue={fieldErrors.source_queries}
+                        value={terms.source_queries ?? ""}
+                        onChange={(event) => { setTerms({ ...terms, source_queries: event.target.value }); issues.clear("source_queries"); }} />
+                    </details>
+                    <fieldset>
+                      <legend>География вакансии и рабочие часы</legend>
+                      {geographicFields.map(([field, label, kinds]) => (
+                        <PlacePicker key={`${field}-${placeRevision}`} label={label} kinds={kinds} values={form[field] ?? []}
+                          field={field} issue={fieldErrors[field]}
+                          onQueryChange={(query) => { placeQueries.current[field] = query; issues.clear(field); }}
+                          onChange={(values) => {
+                            issues.clear(field); issues.clear("excluded_place_ids");
+                            setForm({ ...form, [field]: values });
+                          }} />
+                      ))}
+                      {fields.slice(-4).some(([field]) => terms[field]) && (
+                        <details>
+                          <summary>География из прежнего профиля · проверьте перед заменой</summary>
+                          {fields.slice(-4).filter(([field]) => terms[field]).map(([field, label]) => (
+                            <p key={field}>{label} · {terms[field]}</p>
+                          ))}
+                          <button type="button" className="button secondary" onClick={() => void suggestLegacyPlaces()}>Сверить прежние локации</button>
+                          {legacyChoices && (
+                            <>
+                              <ul>{Object.entries(legacyChoices).map(([value, matches]) => (
+                                <li key={value}>{value} · {matches.length === 1 ? matches[0].label : "Требует уточнения"}</li>
+                              ))}</ul>
+                              <button type="button" className="button secondary" onClick={adoptLegacyPlaces}>Подставить распознанные локации</button>
+                            </>
+                          )}
+                          <button type="button" className="button secondary" onClick={() => replaceIfConfirmed(() => {
+                            setTerms({ ...terms, candidate_locations: "", hybrid_locations: "", allowed_locations: "", blocked_locations: "" });
+                          })}>Убрать прежние значения</button>
+                        </details>
+                      )}
+                      <details open={form.availability ? true : undefined}>
+                        <summary>Часы доступности</summary>
+                        <CriteriaInput label="Учитывать часы доступности" type="checkbox"
+                          hint="сравниваем с обязательными часами работодателя" checked={!!form.availability}
+                          onChange={(event) => setForm({ ...form, availability: event.target.checked
+                            ? { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, start: "09:00", end: "18:00" } : null })} />
+                        {form.availability && (
+                          <>
+                            <CriteriaInput label="Часовой пояс" hint="например, Europe/Belgrade"
+                              value={form.availability.zone} required name="availability.zone" issue={fieldErrors["availability.zone"]}
+                              onChange={(event) => {
+                                issues.clear("availability.zone");
+                                if (form.availability) setForm({ ...form, availability: { ...form.availability, zone: event.target.value } });
+                              }} />
+                            <CriteriaInput label="Доступен с" hint="местное время" type="time" required
+                              value={form.availability.start} name="availability.start" issue={fieldErrors["availability.start"]}
+                              onChange={(event) => {
+                                issues.clear("availability.start");
+                                if (form.availability) setForm({ ...form, availability: { ...form.availability, start: event.target.value } });
+                              }} />
+                            <CriteriaInput label="Доступен до" hint="местное время" type="time" required
+                              value={form.availability.end} name="availability.end" issue={fieldErrors["availability.end"]}
+                              onChange={(event) => {
+                                issues.clear("availability.end");
+                                if (form.availability) setForm({ ...form, availability: { ...form.availability, end: event.target.value } });
+                              }} />
+                          </>
+                        )}
+                      </details>
+                    </fieldset>
+                  </div>
+                  <fieldset className="criteria-workplace" {...issues.props("workplace_types")} tabIndex={-1}>
                     <legend>Формат работы по локациям</legend>
                     {issues.message("workplace_types")}
                     <p className="muted">Укажите места для нужных форматов. Выбор места включает формат. Например, удалённо из ЕС, а в офисе в Тбилиси.</p>
@@ -786,67 +849,6 @@ export function SearchSettings({
                         );
                       })}
                     </div>
-                  </fieldset>
-                  <fieldset>
-                    <legend>География вакансии и рабочие часы</legend>
-                    {geographicFields.map(([field, label, kinds]) => (
-                      <PlacePicker key={`${field}-${placeRevision}`} label={label} kinds={kinds} values={form[field] ?? []}
-                        field={field} issue={fieldErrors[field]}
-                        onQueryChange={(query) => { placeQueries.current[field] = query; issues.clear(field); }}
-                        onChange={(values) => {
-                          issues.clear(field); issues.clear("excluded_place_ids");
-                          setForm({ ...form, [field]: values });
-                        }} />
-                    ))}
-                    {fields.slice(-4).some(([field]) => terms[field]) && (
-                      <details>
-                        <summary>География из прежнего профиля · проверьте перед заменой</summary>
-                        {fields.slice(-4).filter(([field]) => terms[field]).map(([field, label]) => (
-                          <p key={field}>{label} · {terms[field]}</p>
-                        ))}
-                        <button type="button" className="button secondary" onClick={() => void suggestLegacyPlaces()}>Сверить прежние локации</button>
-                        {legacyChoices && (
-                          <>
-                            <ul>{Object.entries(legacyChoices).map(([value, matches]) => (
-                              <li key={value}>{value} · {matches.length === 1 ? matches[0].label : "Требует уточнения"}</li>
-                            ))}</ul>
-                            <button type="button" className="button secondary" onClick={adoptLegacyPlaces}>Подставить распознанные локации</button>
-                          </>
-                        )}
-                        <button type="button" className="button secondary" onClick={() => replaceIfConfirmed(() => {
-                          setTerms({ ...terms, candidate_locations: "", hybrid_locations: "", allowed_locations: "", blocked_locations: "" });
-                        })}>Убрать прежние значения</button>
-                      </details>
-                    )}
-                    <details open={form.availability ? true : undefined}>
-                      <summary>Часы доступности</summary>
-                      <CriteriaInput label="Учитывать часы доступности" type="checkbox"
-                        hint="сравниваем с обязательными часами работодателя" checked={!!form.availability}
-                        onChange={(event) => setForm({ ...form, availability: event.target.checked
-                          ? { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, start: "09:00", end: "18:00" } : null })} />
-                      {form.availability && (
-                        <>
-                          <CriteriaInput label="Часовой пояс" hint="например, Europe/Belgrade"
-                            value={form.availability.zone} required name="availability.zone" issue={fieldErrors["availability.zone"]}
-                            onChange={(event) => {
-                              issues.clear("availability.zone");
-                              if (form.availability) setForm({ ...form, availability: { ...form.availability, zone: event.target.value } });
-                            }} />
-                          <CriteriaInput label="Доступен с" hint="местное время" type="time" required
-                            value={form.availability.start} name="availability.start" issue={fieldErrors["availability.start"]}
-                            onChange={(event) => {
-                              issues.clear("availability.start");
-                              if (form.availability) setForm({ ...form, availability: { ...form.availability, start: event.target.value } });
-                            }} />
-                          <CriteriaInput label="Доступен до" hint="местное время" type="time" required
-                            value={form.availability.end} name="availability.end" issue={fieldErrors["availability.end"]}
-                            onChange={(event) => {
-                              issues.clear("availability.end");
-                              if (form.availability) setForm({ ...form, availability: { ...form.availability, end: event.target.value } });
-                            }} />
-                        </>
-                      )}
-                    </details>
                   </fieldset>
                   <p className="muted" id={`${historyId}-language`}>
                     Рабочий язык <small className="field-hint">(без выбора — любой. Когда язык команды не указан, учитываем язык публикации)</small>

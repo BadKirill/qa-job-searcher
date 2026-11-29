@@ -3326,6 +3326,17 @@ textarea::placeholder {
   scroll-margin-block-end: 10rem;
 }
 
+.criteria-geography,
+.criteria-workplace {
+  align-self: start;
+}
+
+.criteria-geography {
+  display: grid;
+  min-width: 0;
+  gap: inherit;
+}
+
 .criteria-fields summary {
   min-height: 44px;
   padding: 10px 12px;
