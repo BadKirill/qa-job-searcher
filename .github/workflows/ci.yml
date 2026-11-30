@@ -120,14 +120,14 @@ jobs:
             config: '{}'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934
         with:
           languages: ${{ matrix.language }}
           source-root: ${{ matrix.source }}
           config: ${{ matrix.config }}
           build-mode: none
           queries: security-and-quality
-      - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934
         with:
           output: ci/reports/codeql
           category: /language:${{ matrix.language }}/scope:${{ matrix.scope }}
@@ -194,7 +194,7 @@ jobs:
         with:
           name: production-release
           path: release
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5
         with:
           role-to-assume: arn:aws:iam::577331852274:role/qa-job-searcher-github-deploy
           role-session-name: github-${{ github.run_id }}
