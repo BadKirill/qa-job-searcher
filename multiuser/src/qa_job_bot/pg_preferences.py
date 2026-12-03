@@ -31,6 +31,8 @@ class PersonalPreferences(OwnedRepository):
                 in (
                     {"handle", "tags"}
                     if kind == "telegram"
+                    else {"name", "url", "tags"}
+                    if kind == "directory"
                     else {"name", "token", "region", "tags"}
                 )
             }

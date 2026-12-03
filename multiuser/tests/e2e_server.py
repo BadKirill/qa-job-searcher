@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import httpx
 import uvicorn
 from baseline_fixtures import seed_baseline_jobs
+from directory_fixtures import directory_response
 from pg_fixtures import drop_test_schema, personal_store, postgres_database
 
 from qa_job_bot import pg_schema as pg
@@ -236,6 +237,9 @@ def fixture_source_client(include_qa=False, **kwargs):
         return ["8.8.8.8"]
 
     async def response(request):
+        directory = directory_response(request)
+        if directory is not None:
+            return directory
         host = request.headers["host"]
         path_segment = request.url.path.rsplit("/", 1)[-1]
         if host == "talent-api.remote.com" and "/stage-feedback/" in request.url.path:

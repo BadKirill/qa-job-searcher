@@ -20,6 +20,11 @@ ATS_KINDS = frozenset({"greenhouse", "lever", "ashby"})
 SLUG = re.compile(r"[A-Za-z0-9_-]{1,80}")
 POSTING_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
+AIRTABLE_PATH = re.compile(
+    r"app[A-Za-z0-9]{14}/shr[A-Za-z0-9]{14}/tbl[A-Za-z0-9]{14}/viw[A-Za-z0-9]{14}"
+)
+WORKSPACE = re.compile(r"[A-Za-z0-9_-]{1,80}")
+
 
 @dataclass(frozen=True)
 class PostingLink:
@@ -57,6 +62,8 @@ def source_link(value):
         return "telegram", {"handle": value[1:]}
     url, path = https_parts(value)
     host = url.hostname.removeprefix("www.")
+    if host in {"docs.google.com", "airtable.com", "buildin.ai"}:
+        return "directory", {"url": directory_link(value)[1]}
     kind = SOURCE_HOSTS.get(host)
     if not kind:
         raise ValueError("Эта площадка не поддерживается.")
@@ -109,11 +116,13 @@ def known_posting_link(url):
         return None
 
 
-def csv_export_url(value):
+def sheets_parts(value):
     url, path = https_parts(value)
+    if len(path) > 3 and path[1] == "u" and re.fullmatch(r"[0-9]{1,3}", path[2]):
+        path = path[:1] + path[3:]
     if url.hostname != "docs.google.com" or path[:2] != ["spreadsheets", "d"]:
-        raise ValueError("Укажите публичную ссылку Google Sheets с доступным CSV-экспортом.")
-    published = len(path) == 5 and path[2] == "e" and path[4] == "pub"
+        raise ValueError("Укажите публичную ссылку Google Sheets.")
+    published = len(path) == 5 and path[2] == "e" and path[4] in {"pub", "pubhtml"}
     if not published and (len(path) not in (3, 4) or path[2] == "e"):
         raise ValueError("Не удалось определить таблицу Google Sheets.")
     key = path[3] if published else path[2]
@@ -121,8 +130,39 @@ def csv_export_url(value):
         raise ValueError("Некорректный идентификатор таблицы.")
     query = parse_qs(url.query)
     gid = (query.get("gid") or parse_qs(url.fragment).get("gid") or [""])[0]
-    params = {"output" if published else "format": "csv"}
-    if gid.isascii() and gid.isdecimal() and len(gid) <= 12:
-        params["gid"] = gid
+    gid = gid if re.fullmatch(r"-?[0-9]{1,12}", gid) else ""
     root = f"https://docs.google.com/spreadsheets/d/{'e/' if published else ''}{key}"
+    return root, published, gid
+
+
+def csv_export_url(value):
+    root, published, gid = sheets_parts(value)
+    params = {"output" if published else "format": "csv"}
+    if gid:
+        params["gid"] = gid
     return f"{root}/{'pub' if published else 'export'}?{urlencode(params)}"
+
+
+def directory_link(value):
+    if not isinstance(value, str) or len(value) > 2048:
+        raise ValueError("Укажите корректную публичную ссылку на каталог.")
+    url, path = https_parts(value)
+    host = url.hostname.removeprefix("www.")
+    if host == "docs.google.com":
+        root, published, gid = sheets_parts(value)
+        return "sheets", f"{root}/{'pubhtml' if published else 'htmlview'}" + (
+            f"?gid={gid}" if gid else ""
+        )
+    if host == "airtable.com" and AIRTABLE_PATH.fullmatch("/".join(path)):
+        return "airtable", "https://airtable.com/" + "/".join(path)
+    if (
+        host == "buildin.ai"
+        and len(path) in {2, 3}
+        and path[-2] in {"share", "s"}
+        and POSTING_ID.fullmatch(path[-1])
+        and (len(path) == 2 or WORKSPACE.fullmatch(path[0]))
+    ):
+        code = parse_qs(url.query).get("code", [""])[0]
+        query = "?" + urlencode({"code": code}) if code and WORKSPACE.fullmatch(code) else ""
+        return "buildin", f"https://buildin.ai/{'/'.join(path[:-1])}/{path[-1].lower()}{query}"
+    raise ValueError("Укажите публичную ссылку на каталог Google Sheets, Airtable или Buildin.")

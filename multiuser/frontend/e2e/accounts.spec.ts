@@ -2375,3 +2375,48 @@ test("validation stays next to fields and a corrected search profile can be save
     await context.close();
   }
 });
+
+test("public company directories are read by each search and produce vacancy cards", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "public-directory-search");
+  const context = await browser.newContext();
+  try {
+    const member = await context.newPage();
+    await accept(member, invitation.token);
+    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    await member.getByLabel("Названия ролей и синонимы").fill("qa engineer");
+    await member.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await expect(member.getByText(/^Сохранено ·/)).toBeVisible();
+
+    const input = member.getByLabel("Добавить по ссылке");
+    const resolve = member.getByRole("button", { name: "Определить источник" });
+    await input.fill("https://airtable.com/appPrivate");
+    await resolve.click();
+    await expect(input).toHaveAccessibleDescription(/Укажите публичную ссылку на каталог/);
+    for (const [title, link] of [
+      ["Google Sheets", "https://docs.google.com/spreadsheets/u/0/d/SyntheticSheet123/htmlview?pli=1"],
+      ["Airtable", "https://airtable.com/appABCDEFGHIJKLMN/shrABCDEFGHIJKLMN/tblABCDEFGHIJKLMN/viwABCDEFGHIJKLMN"],
+      ["Buildin", "https://buildin.ai/careers/share/10000000-0000-0000-0000-000000000000"],
+    ]) {
+      await input.fill(link);
+      await resolve.click();
+      await member.getByRole("button", { name: "Подключить источник", exact: true }).click();
+      const source = member.getByRole("listitem").filter({
+        has: member.getByRole("heading", { name: title, exact: true }),
+      });
+      await source.getByRole("button", { name: `Проверить ${title}`, exact: true }).click();
+      await expect(source.getByText(/Каталог доступен\. Карьерных ссылок: 1\./)).toBeVisible();
+    }
+    await member.getByRole("button", { name: /Вакансии/ }).first().click();
+    const id = await launchSearch(member);
+    const result = await (await member.request.get(`${origin}/api/search-runs/${id}`)).json();
+    expect(result.sources.map((source: { kind: string; count: number }) => [source.kind, source.count]))
+      .toEqual(Array(3).fill(["directory", 1]));
+    await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
+    for (const title of ["Sheets Employer", "Airtable Employer", "Buildin Employer"]) {
+      await expect(member.getByRole("article", { name: `QA Engineer · ${title}` })).toBeVisible();
+    }
+  } finally {
+    await context.close();
+  }
+});
