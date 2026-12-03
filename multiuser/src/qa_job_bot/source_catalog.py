@@ -15,6 +15,7 @@ from qa_job_bot.sources import (
     TelegramChannelSource,
     WeWorkRemotelySource,
 )
+from qa_job_bot.sources.directory import DirectorySource
 
 LABELS = dict(
     zip(
@@ -29,6 +30,7 @@ LABELS = dict(
             "Lever",
             "Ashby",
             "Публичный Telegram",
+            "Публичный каталог компаний",
         ),
         strict=True,
     )
@@ -45,6 +47,10 @@ LIMITATIONS = {
     "telegram": (
         "Две страницы публичного канала; это не полный архив "
         "и не подтверждение подлинности объявления."
+    ),
+    "directory": (
+        "Google Sheets, Airtable или Buildin. Вакансии с доступных карьерных страниц "
+        "и досок Greenhouse, Lever, Ashby. До 700 карьерных ссылок за запуск."
     ),
 }
 
@@ -98,6 +104,8 @@ def build_personal_sources(rows, profile):
                 ("qa", "sdet", "тестировщик") if profile.qa_title_fallback else ()
             )
             source = TelegramChannelSource(config["handle"], terms)
+        elif kind == "directory":
+            source = DirectorySource(config["url"])
         else:
             board = Board(
                 kind, config["name"], config["token"], config["region"], tuple(config["tags"])
@@ -159,11 +167,15 @@ def probe_count(kind, response):
 async def probe_source(spec, queries, client_factory=SourceClient):
     try:
         config = spec.normalized()
-        url, params = probe_request(spec.kind, config, queries)
-        async with client_factory(max_requests=1) as client:
-            response = await client.get(url, params=params)
-            response.raise_for_status()
-            count = probe_count(spec.kind, response)
+        directory = spec.kind == "directory"
+        async with client_factory(max_requests=3 if directory else 1) as client:
+            if directory:
+                count = len(await DirectorySource(config["url"]).rows(client))
+            else:
+                url, params = probe_request(spec.kind, config, queries)
+                response = await client.get(url, params=params)
+                response.raise_for_status()
+                count = probe_count(spec.kind, response)
         return {"status": "ok" if count else "empty", "items": count, "reason": None}
     except httpx.HTTPStatusError as error:
         reason = (

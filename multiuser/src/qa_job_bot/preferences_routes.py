@@ -18,6 +18,7 @@ from qa_job_bot.search_models import (
 from qa_job_bot.source_catalog import catalog, probe_source
 from qa_job_bot.source_http import SourceClient
 from qa_job_bot.source_import import MAX_CSV_BYTES, csv_rows, link_spec, sheets_csv
+from qa_job_bot.source_links import directory_link
 from qa_job_bot.web_store import StoreError
 
 
@@ -187,10 +188,33 @@ def register_preferences_routes(app):
         if not data.url.strip():
             raise field_error("url", "Введите ссылку.")
         try:
-            raw = await sheets_csv(data.url.strip(), factory)
-        except StoreError as error:
-            raise field_error("url", str(error), error.status) from None
-        return {"items": source_rows(raw, store, "url")}
+            provider, url = directory_link(data.url.strip())
+        except ValueError as error:
+            raise field_error("url", str(error)) from None
+        identities = store.source_import_identities()
+        if provider == "sheets":
+            try:
+                items = csv_rows(await sheets_csv(url, factory), identities)
+                if not items or any(item["status"] != "invalid" for item in items):
+                    return {"items": items}
+            except StoreError:
+                pass
+        spec = SourceSpec(kind="directory", config={"url": url})
+        config = spec.normalized()
+        duplicate = source_identity(spec.kind, config) in identities
+        return {
+            "items": [
+                {
+                    "row": 1,
+                    "status": "duplicate" if duplicate else "new",
+                    "name": config["name"],
+                    "spec": spec.model_dump(),
+                    "message": "Источник уже есть в списке."
+                    if duplicate
+                    else "Подключить каталог для поиска вакансий.",
+                }
+            ]
+        }
 
     @app.post("/api/sources/import")
     def confirm_source_import(data: SourceBatch, store: PersonalStore):

@@ -20,6 +20,7 @@ from qa_job_bot.sources.base import PartialSourceError
 from qa_job_bot.web_store import digest
 
 ADAPTER_VERSION = 2
+SOURCE_REQUEST_LIMITS = {"remote_com": 1024, "directory": 1024}
 
 
 def source_key(source, queries=None):
@@ -103,7 +104,7 @@ class PersonalSearchPipeline:
                 if bind is not None:
                     bind(
                         budget,
-                        1024 if source["kind"] == "remote_com" else 16,
+                        SOURCE_REQUEST_LIMITS.get(source["kind"], 16),
                         MAX_BOARD_RESPONSE if source["kind"] == "greenhouse" else MAX_RESPONSE,
                     )
                 public = copy.deepcopy(source)

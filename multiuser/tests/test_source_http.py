@@ -166,7 +166,7 @@ async def test_run_total_bytes_across_responses():
             await client.get("https://remotive.com")
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", [kind for kind in KINDS if kind != "directory"])
 async def test_each_supported_source_has_a_single_request_probe(kind):
     config = (
         {}

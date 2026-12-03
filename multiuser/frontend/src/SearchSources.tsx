@@ -47,8 +47,11 @@ export function SearchSources({
   const linkIssues = useIssues();
   const importIssues = useIssues();
   const sourceIssues = useIssues();
-  const tokenKey = kind === "telegram" ? "config.handle" : "config.token";
-  const tokenLabel = kind === "telegram" ? "Канал Telegram" : "Идентификатор доски";
+  const isTelegram = kind === "telegram";
+  const isDirectory = kind === "directory";
+  const tokenKey = isTelegram ? "config.handle" : isDirectory ? "config.url" : "config.token";
+  const tokenLabel = isTelegram ? "Канал Telegram" : isDirectory ? "Ссылка на каталог" : "Идентификатор доски";
+  const nameLabel = isDirectory ? "Название каталога" : "Название компании";
   useEffect(() => {
     if (action) dialog.current?.showModal();
     else dialog.current?.close();
@@ -86,7 +89,9 @@ export function SearchSources({
       });
       const feedback = data.stale
         ? "Настройки изменились во время проверки. Проверьте снова."
-        : data.status === "ok" ? `Источник доступен. Объявлений в пробном ответе: ${data.items}.`
+        : data.status === "ok" ? (source.kind === "directory"
+          ? `Каталог доступен. Карьерных ссылок: ${data.items}.`
+          : `Источник доступен. Объявлений в пробном ответе: ${data.items}.`)
         : data.status === "empty" ? "Источник ответил. Пробная выборка пуста."
         : data.reason === "rate_limited" ? "Источник ограничил запросы. Повторите позже."
         : data.reason === "redirect" ? "Источник перенаправляет запрос. Автоматический переход запрещён."
@@ -110,7 +115,7 @@ export function SearchSources({
     sourceIssues.show({});
     setEditing(source ?? null);
     setKind(source?.kind ?? ownTypes[0]?.kind ?? "greenhouse");
-    setToken(String(source?.config.token ?? source?.config.handle ?? ""));
+    setToken(String(source?.config.token ?? source?.config.handle ?? source?.config.url ?? ""));
     setName(String(source?.config.name ?? ""));
     setRegion(String(source?.config.region ?? "global"));
     setTags(Array.isArray(source?.config.tags) ? source.config.tags.join(", ") : "");
@@ -119,15 +124,15 @@ export function SearchSources({
   async function changeSource() {
     const extra = tags.split(",").map((value) => value.trim()).filter(Boolean);
     const normalized = token.normalize("NFKC").trim();
-    const isTelegram = kind === "telegram";
     if (action === "new" || action === "edit") {
       const validToken = isTelegram ? /^@?[A-Za-z0-9_]{5,32}$/.test(normalized) : /^[A-Za-z0-9_-]{1,80}$/.test(normalized);
       const local = collect({
         kind: ownTypes.some((type) => type.kind === kind) ? "" : "Выберите поддерживаемый тип источника.",
-        [tokenKey]: !normalized ? (isTelegram ? "Введите имя канала Telegram." : "Введите идентификатор доски.")
+        [tokenKey]: isDirectory ? httpsIssue(token.trim())
+          : !normalized ? (isTelegram ? "Введите имя канала Telegram." : "Введите идентификатор доски.")
           : validToken ? "" : isTelegram ? invalidTelegram : invalidBoard,
         "config.name": !isTelegram && ([...name.normalize("NFKC").trim()].length > 120 || /[\u0000-\u001f]/u.test(name.trim()))
-          ? "Название компании: максимум 120 символов без управляющих знаков." : "",
+          ? `${nameLabel}: максимум 120 символов без управляющих знаков.` : "",
         "config.tags": extra.length > 12 ? "Укажите не более 12 тегов."
           : extra.some((tag) => [...tag.normalize("NFKC")].length > 120 || /[\u0000-\u001f]/u.test(tag))
             ? "Каждый тег: от 1 до 120 символов без управляющих знаков." : "",
@@ -143,7 +148,8 @@ export function SearchSources({
       } else if (action === "delete" && editing) {
         await request(`/sources/${editing.id}`, { method: "DELETE", body: { expected_version: editing.version } });
       } else {
-        const config = kind === "telegram" ? { handle: token, ...(extra.length ? { tags: extra } : {}) }
+        const config = isTelegram ? { handle: token, ...(extra.length ? { tags: extra } : {}) }
+          : isDirectory ? { url: token.trim(), ...(name.trim() ? { name: name.trim() } : {}), tags: extra }
           : { token, name: name.trim() || token, region, tags: extra };
         if (editing) await request(`/sources/${editing.id}`, { method: "PATCH", body: { expected_version: editing.version, config } });
         else await request("/sources", { method: "POST", body: { kind, config } });
@@ -225,6 +231,7 @@ export function SearchSources({
         ))}
       </ul>
       <div className="source-connect">
+        <p>Поддерживаются публичные каталоги Google Sheets, Airtable и Buildin.</p>
         <form noValidate className="inline-form-fields" onSubmit={(event) => {
           event.preventDefault();
           const form = event.currentTarget;
@@ -252,7 +259,7 @@ export function SearchSources({
         </form>
         {preview && (
           <div>
-            <p>{specLabel(preview)} · {String(preview.config.token ?? preview.config.handle ?? "")}</p>
+            <p className="source-link-preview">{specLabel(preview)} · {String(preview.config.token ?? preview.config.handle ?? preview.config.url ?? "")}</p>
             <button type="button" className="button primary" disabled={busy} onClick={() => void perform(async () => {
               await request("/sources", { method: "POST", body: preview });
               await reload();
@@ -277,7 +284,7 @@ export function SearchSources({
           const local = file ? collect({ file: !/\.csv$/i.test(file.name) ? "Выберите файл CSV."
             : !file.size ? "Файл CSV пуст."
             : file.size > 256 * 1024 ? "Максимальный размер CSV — 256 КБ." : "" })
-            : collect(url ? { url: httpsIssue(url) } : { file: "Выберите файл CSV или вставьте ссылку Google Sheets." });
+            : collect(url ? { url: httpsIssue(url) } : { file: "Выберите файл CSV или вставьте ссылку на каталог." });
           if (importIssues.show(local, form)) return;
           void perform(async () => {
             let data: { items: ImportRow[] };
@@ -295,7 +302,7 @@ export function SearchSources({
           <label>Файл CSV<input aria-label="Файл CSV" type="file" accept=".csv,text/csv" {...importIssues.props("file")}
             onChange={(event) => { setCsvFile(event.target.files?.[0] ?? null); importIssues.show({}); setRows(null); }} />
             {importIssues.message("file")}</label>
-          <label>Или публичная ссылка Google Sheets<input aria-label="Или публичная ссылка Google Sheets" type="url" value={sheet} {...importIssues.props("url")}
+          <label>Или публичная ссылка на таблицу или каталог<input aria-label="Или публичная ссылка на таблицу или каталог" type="url" value={sheet} {...importIssues.props("url")}
             onChange={(event) => { setSheet(event.target.value); importIssues.show({}); setRows(null); }} disabled={!!csvFile} />
             {importIssues.message("url")}</label>
           <button type="submit" className="button secondary" disabled={busy}>Предпросмотр импорта</button>
@@ -353,7 +360,7 @@ export function SearchSources({
                 <input aria-label={tokenLabel} required value={token} {...sourceIssues.props(tokenKey)}
                   onChange={(event) => { setToken(event.target.value); sourceIssues.clear(tokenKey); }} />
                 {sourceIssues.message(tokenKey)}</label>
-              {kind !== "telegram" && <label>Название компании<input aria-label="Название компании" value={name} {...sourceIssues.props("config.name")}
+              {!isTelegram && <label>{nameLabel}<input aria-label={nameLabel} value={name} {...sourceIssues.props("config.name")}
                 onChange={(event) => { setName(event.target.value); sourceIssues.clear("config.name"); }} />
                 {sourceIssues.message("config.name")}</label>}
               {kind === "lever" && <label>Регион<select aria-label="Регион" value={region} {...sourceIssues.props("config.region")}

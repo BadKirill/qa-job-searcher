@@ -3499,6 +3499,9 @@ textarea::placeholder {
 .source-connect > .text-button {
   justify-self: start;
 }
+.source-link-preview {
+  overflow-wrap: anywhere;
+}
 .source-import > summary {
   font-weight: 650;
   color: var(--accent-dark);

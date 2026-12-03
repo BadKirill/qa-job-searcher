@@ -76,6 +76,7 @@ function preferencesServer(initial?: Partial<Preferences>) {
           "greenhouse",
           "ashby",
           "telegram",
+          "directory",
         ].map((kind) => ({
           kind,
           name: kind,
@@ -699,4 +700,34 @@ test("search checks criteria, score and incomplete place picks without saving th
   expect(screen.getByText("Выберите хотя бы один формат работы.")).toBeVisible();
   expect(place).toHaveAccessibleDescription("Выберите локацию из подсказок.");
   expect(backend.calls.filter((item) => item.path === "/api/search-profile" && item.body)).toHaveLength(0);
+});
+
+test("directory settings edit the public link and report the count of career links", async () => {
+  const url = "https://buildin.ai/team/share/10000000-0000-0000-0000-000000000000";
+  const updated = "https://buildin.ai/team/share/20000000-0000-0000-0000-000000000000";
+  const api = preferencesServer({
+    sources: { version: 1, items: [source({
+      kind: "directory", name: "Buildin", config: { url, name: "Buildin", tags: [] },
+    })] },
+  });
+  const user = userEvent.setup();
+  render(<SearchSettings />);
+  await ready();
+  await user.click(screen.getByRole("button", { name: "Проверить Buildin" }));
+  expect(await screen.findByText(/Каталог доступен. Карьерных ссылок: 2/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Изменить Buildin" }));
+  const dialog = screen.getByRole("dialog", { name: "Изменить подключение" });
+  const link = within(dialog).getByLabelText("Ссылка на каталог");
+  expect(link).toHaveValue(url);
+  await user.clear(link);
+  await user.click(link);
+  await user.paste(updated);
+  const name = within(dialog).getByLabelText("Название каталога");
+  await user.clear(name);
+  await user.type(name, "QA employers");
+  await user.click(within(dialog).getByRole("button", { name: /^Сохранить$/ }));
+  await screen.findByRole("heading", { name: "QA employers" });
+  expect(api.calls.find((call) => call.path === "/api/sources/mine")?.body).toMatchObject({
+    config: { url: updated, name: "QA employers", tags: [] },
+  });
 });

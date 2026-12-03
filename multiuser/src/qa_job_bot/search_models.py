@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from qa_job_bot.config import SearchProfile
 from qa_job_bot.form_validation import field_error, validation_issue
 from qa_job_bot.geography import PLACES, preference_covers
+from qa_job_bot.source_links import directory_link
 
 KINDS = (
     "remotive",
@@ -20,6 +21,7 @@ KINDS = (
     "lever",
     "ashby",
     "telegram",
+    "directory",
 )
 AGGREGATORS = KINDS[:5]
 Kind = Literal[
@@ -32,6 +34,7 @@ Kind = Literal[
     "lever",
     "ashby",
     "telegram",
+    "directory",
 ]
 Terms = Annotated[list[str], Field(max_length=40)]
 
@@ -201,6 +204,21 @@ class SourceSpec(StrictInput):
             if "tags" in value:
                 result["tags"] = source_tags(value)
             return result
+        if self.kind == "directory":
+            if set(value) - {"url", "name", "tags"}:
+                raise ValueError("Недопустимые параметры каталога.")
+            try:
+                provider, url = directory_link(value.get("url"))
+            except ValueError as error:
+                raise field_error("config.url", str(error)) from None
+            label = {"sheets": "Google Sheets", "airtable": "Airtable", "buildin": "Buildin"}[
+                provider
+            ]
+            return {
+                "url": url,
+                "name": source_text(value.get("name", label), "name", "Введите название каталога."),
+                "tags": source_tags(value),
+            }
         if set(value) - {"name", "token", "region", "tags"} or "token" not in value:
             raise ValueError("Недопустимые параметры доски")
         token = source_text(value["token"], "token", "Введите идентификатор доски.")
@@ -249,6 +267,8 @@ def source_identity(kind, config):
         return kind
     if kind == "telegram":
         return kind + ":" + config["handle"].casefold()
+    if kind == "directory":
+        return kind + ":" + config["url"]
     return f"{kind}:{config.get('region', 'global')}:{config['token'].casefold()}"
 
 

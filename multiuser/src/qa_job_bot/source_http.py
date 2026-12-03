@@ -19,6 +19,8 @@ HOSTS = frozenset(
         "api.ashbyhq.com",
         "t.me",
         "docs.google.com",
+        "airtable.com",
+        "buildin.ai",
     }
 )
 MAX_RESPONSE = 8 * 1024 * 1024
@@ -27,6 +29,9 @@ MAX_TOTAL = 64 * 1024 * 1024
 MAX_REQUESTS = 128
 MAX_RUN_REQUESTS = 2048
 MAX_RUN_SOURCES = 128
+CAREER_HOST = re.compile(
+    r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}"
+)
 
 
 class SourceNetworkError(ValueError):
@@ -65,6 +70,7 @@ def source_error_code(error):
             "blocked_resolution",
             "unsupported_encoding",
             "source_limit",
+            "directory_window",
         }:
             return reason
         return "SourceNetworkError"
@@ -112,6 +118,10 @@ class PinnedTransport(httpx.AsyncBaseTransport):
             or (
                 url.host not in HOSTS
                 and not re.fullmatch(r"doc-[a-z0-9-]+-sheets\.googleusercontent\.com", url.host)
+                and not (
+                    request.extensions.get("career_page") is True
+                    and CAREER_HOST.fullmatch(url.host)
+                )
             )
             or url.port not in {None, 443}
             or url.username

@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from baseline_fixtures import BASELINE, baseline_job, baseline_profile
+from directory_fixtures import AIR_URL, directory_response
 from pg_fixtures import personal_store
 from pydantic import ValidationError
 from test_accounts import api_world as api_world
@@ -25,6 +26,7 @@ from qa_job_bot.search_models import (
     universal_profile,
 )
 from qa_job_bot.source_catalog import build_personal_sources
+from qa_job_bot.source_http import SourceClient
 from qa_job_bot.universal_matching import workplace
 from qa_job_bot.web_store import StoreError
 from qa_job_bot.worker import Worker, build_search
@@ -118,18 +120,21 @@ def test_personal_factory_uses_only_enabled_sources_and_personal_queries():
             if index < 5
             else {"handle": "@test_channel"}
             if kind == "telegram"
+            else {"url": AIR_URL}
+            if kind == "directory"
             else {"token": "company"},
         }
         for index, kind in enumerate(KINDS)
     ]
     rows.append({"kind": "lever", "enabled": False, "config": {}})
     sources = build_personal_sources(rows, spec(source_queries=["engineer"]).runtime())
-    assert len(sources) == 9
+    assert len(sources) == len(KINDS)
     assert sources[1].queries == ("engineer",) and sources[3].queries == ("engineer",)
-    assert sources[-1].role_keywords == ("backend engineer",)
+    assert sources[-2].role_keywords == ("backend engineer",)
+    assert sources[-1].url == AIR_URL
     templates = search_examples()["items"]
     qa = build_personal_sources(rows, SearchSpec.model_validate(templates["qa"]).runtime())
-    assert "sdet" in qa[-1].role_keywords
+    assert "sdet" in qa[-2].role_keywords
     assert build_personal_sources([], spec().runtime()) == []
     assert build_personal_sources(rows, spec().runtime())[1].queries == ("backend engineer",)
     assert universal_profile(templates["developer"]) == templates["developer"]
@@ -377,7 +382,7 @@ def test_preferences_api_isolated_and_validated(api_world):
     admin, other, app, admin_id, _ = api_world
     assert other.get("/api/search-settings").json()["sources"]["items"] == []
     assert other.post("/api/search-runs").status_code == 409
-    assert len(other.get("/api/source-types").json()["items"]) == 9
+    assert {item["kind"] for item in other.get("/api/source-types").json()["items"]} == set(KINDS)
     catalog = other.get("/api/search-presets").json()
     assert len(catalog["items"]) == 14
     assert {"qa", "developer", "designer", "manual_qa", "qa_automation", "frontend"} <= set(
@@ -642,3 +647,31 @@ def test_telegram_titles_do_not_promote_role_mentions_into_job_titles():
         source._location(["Локация: Сербия", "Work from our office"])
         == "Location · Serbia · Локация: Сербия"
     )
+
+
+def test_shared_directory_preview_persists_owner_scope_and_checks_the_career_links(api_world):
+    admin, other, app, _, _ = api_world
+    app.state.source_client_factory = lambda **kwargs: SourceClient(
+        transport=httpx.MockTransport(directory_response), **kwargs
+    )
+    invalid = other.post("/api/sources/resolve", json={"url": "https://airtable.com/appPrivate"})
+    assert invalid.status_code == 422
+    preview = other.post("/api/sources/import/link", json={"url": AIR_URL})
+    assert preview.status_code == 200
+    (row,) = preview.json()["items"]
+    assert row["status"] == "new"
+    imported = other.post("/api/sources/import", json={"items": [row["spec"]]})
+    assert imported.status_code == 200
+    (source,) = imported.json()["items"]
+    assert source["name"] == "Airtable"
+    assert source["config"]["url"] == AIR_URL
+    assert (
+        other.post("/api/sources/import/link", json={"url": AIR_URL}).json()["items"][0]["status"]
+        == "duplicate"
+    )
+    assert admin.post("/api/sources/resolve", json={"url": AIR_URL}).json()["existing"] is None
+    check = other.post(
+        f"/api/sources/{source['id']}/check", json={"expected_version": source["version"]}
+    )
+    assert check.status_code == 200
+    assert check.json()["items"] == 1
