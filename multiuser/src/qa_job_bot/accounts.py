@@ -303,10 +303,10 @@ class Accounts:
         login, display_name = valid_identity(login, display_name)
         try:
             with self.database.transaction() as connection:
-                lock(connection)
+                pilot = lock(connection)
                 self.actor(connection, actor, admin=True)
-                guard_admission(connection)
                 user_id = str(uuid4())
+                guard_admission(connection, pilot, user_id, invited_by=actor.id)
                 connection.execute(
                     s.users.insert().values(id=user_id, login=login, display_name=display_name)
                 )
@@ -370,7 +370,7 @@ class Accounts:
         from qa_job_bot.pilot import guard_admission, lock
 
         with self.database.transaction() as connection:
-            lock(connection)
+            pilot = lock(connection)
             self.actor(connection, actor, admin=True)
             if user_id == actor.id:
                 raise StoreError("Нельзя отключить собственный аккаунт.", 409)
@@ -380,7 +380,7 @@ class Accounts:
             if target is None:
                 raise StoreError("Аккаунт не найден.", 404)
             if not disabled and target.disabled:
-                guard_admission(connection)
+                guard_admission(connection, pilot, user_id)
             connection.execute(
                 update(s.users).where(s.users.c.id == user_id).values(disabled=disabled)
             )

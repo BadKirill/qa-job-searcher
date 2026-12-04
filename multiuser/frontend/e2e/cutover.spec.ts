@@ -368,6 +368,31 @@ test("maintenance, verified import and two-account pilot preserve history and re
         ).json()
       ).items,
     ).toEqual(originalMessages.items);
+    await page.getByRole("button", { name: "Обновить состояние пилота" }).click();
+    await expect(page.getByText("Зарезервировано мест: 2 из 3.")).toBeVisible();
+    await page.getByLabel("Логин нового пользователя").fill("pilot-beta");
+    await page.getByLabel("Имя пользователя").fill("Pilot Beta Tester");
+    await page.getByRole("button", { name: "Создать приглашение" }).click();
+    const access = page.getByLabel("Одноразовая ссылка");
+    await expect(access).toHaveValue(/\/#invite=.+/);
+    const betaContext = await browser.newContext({ baseURL: origin });
+    try {
+      const beta = await betaContext.newPage();
+      await beta.goto(await access.inputValue());
+      await beta.getByLabel("Пароль", { exact: true }).fill(password);
+      await beta.getByRole("button", { name: "Принять приглашение", exact: true }).click();
+      await expect(beta.getByLabel("Текущий пользователь")).toHaveText("Pilot Beta Tester");
+      expect((await beta.request.get("/api/admin/pilot")).status()).toBe(403);
+      expect((await beta.request.get(`/api/artifacts/${originalArtifact.id}/download`)).status()).toBe(404);
+    } finally {
+      await betaContext.close();
+    }
+    await page.getByRole("button", { name: "Обновить состояние пилота" }).click();
+    await expect(page.getByText("Зарезервировано мест: 3 из 3.")).toBeVisible();
+    expect((await mutate(page, "/api/admin/invitations", {
+      login: "premature-fourth",
+      display_name: "Fourth",
+    })).status()).toBe(409);
     const checks = [
       "owner_history",
       "search_professions",
@@ -400,13 +425,13 @@ test("maintenance, verified import and two-account pilot preserve history and re
       .getByRole("button", { name: "Обновить состояние пилота" })
       .click();
     await expect(
-      page.getByText("Зарезервировано мест: 2 из 20."),
+      page.getByText("Зарезервировано мест: 3 из 20."),
     ).toBeVisible();
     expect(
       (
         await mutate(page, "/api/admin/invitations", {
-          login: "allowed-third",
-          display_name: "Third",
+          login: "allowed-fourth",
+          display_name: "Fourth",
         })
       ).status(),
     ).toBe(201);

@@ -26,7 +26,7 @@ export function PilotStatus() {
           !Number.isInteger(value.reserved) ||
           value.reserved < 0 ||
           typeof value.pair_verified !== "boolean" ||
-          (value.phase === "pair" && value.limit !== 2) ||
+          (value.phase === "pair" && value.limit !== 2 && value.limit !== 3) ||
           (value.phase === "cohort" &&
             (value.limit !== 20 || !value.pair_verified)) ||
           (value.phase === "not_started" && value.limit !== null)
@@ -54,7 +54,7 @@ export function PilotStatus() {
             </p>
             <p>
               {status.phase === "pair"
-                ? "Проверяются первые два аккаунта. Остальные приглашения откроются после завершения проверки."
+                ? "Проверяются первые два аккаунта. После их активации владелец может пригласить одного бета-тестера. Для дальнейших приглашений нужно завершить проверку."
                 : "Проверка двух аккаунтов завершена. Можно приглашать участников закрытого пилота."}
             </p>
             <p>Неиспользованное приглашение тоже резервирует место.</p>

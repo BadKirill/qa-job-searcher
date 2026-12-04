@@ -93,6 +93,42 @@ def test_pair_capacity_is_atomic_for_concurrent_invites_and_includes_pending_acc
     assert pilot.status()["reserved"] == 2
 
 
+def test_one_beta_seat_is_reserved_atomically_for_a_new_account(world):
+    report = evidence(world)
+    pilot, accounts, owner = world
+    assert pilot.status() == {"phase": "pair", "limit": 3, "reserved": 2, "pair_verified": False}
+    with pytest.raises(StoreError, match="Этот логин уже занят"):
+        accounts.invite(owner, "tester", "Already present")
+
+    def invite(index):
+        try:
+            return accounts.invite(owner, f"beta-{index}", "Synthetic Beta Tester")
+        except StoreError as error:
+            assert error.status == 409 and "Третье место закреплено" in str(error)
+            return None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        invitations = [value for value in pool.map(invite, range(4)) if value]
+    assert len(invitations) == 1
+    beta_id = invitations[0]["user_id"]
+    assert pilot.status() == {"phase": "pair", "limit": 3, "reserved": 3, "pair_verified": False}
+
+    accounts.set_disabled(owner, beta_id, True)
+    with pytest.raises(StoreError, match="Третье место закреплено"):
+        accounts.invite(owner, "other-beta", "Another Beta Tester")
+    accounts.set_disabled(owner, beta_id, False)
+    renewed = accounts.issue_access(owner, beta_id, "invite")
+    accounts.redeem("invite", renewed["token"], "test-password-123", "local-test")
+    with pytest.raises(StoreError, match="Отчёт не соответствует"):
+        pilot.expand({**report, "tester_id": beta_id})
+    assert pilot.expand(report) == {
+        "phase": "cohort",
+        "limit": 20,
+        "reserved": 3,
+        "pair_verified": True,
+    }
+
+
 def test_pilot_requires_matching_import_two_activated_accounts_and_every_check(world):
     report = evidence(world)
     pilot, accounts, owner = world
@@ -187,9 +223,16 @@ def test_pilot_api_is_admin_only_and_never_returns_owner_or_import_identifiers(a
     response = admin.post(
         "/api/admin/invitations", json={"login": "third", "display_name": "Third"}
     )
-    assert response.status_code == 409
+    assert response.status_code == 201
+    status = admin.get("/api/admin/pilot")
+    assert status.json() == {"phase": "pair", "limit": 3, "reserved": 3, "pair_verified": False}
+    assert response.json()["user_id"] not in status.text
+    fourth = admin.post(
+        "/api/admin/invitations", json={"login": "fourth", "display_name": "Fourth"}
+    )
+    assert fourth.status_code == 409
     denied = member_client.post(
-        "/api/admin/invitations", json={"login": "third", "display_name": "Third"}
+        "/api/admin/invitations", json={"login": "fourth", "display_name": "Fourth"}
     )
     assert denied.status_code == 403
 
