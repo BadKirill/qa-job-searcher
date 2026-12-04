@@ -310,6 +310,86 @@ def test_search_reasons_require_an_affirmative_skill():
     assert not any("python" in reason for reason in result.reasons)
 
 
+@pytest.mark.parametrize(
+    ("title", "description", "reason"),
+    [
+        ("Product/Designer", "", "роль: product designer"),
+        ("User Experience Designer", "", "смежная роль: user experience designer"),
+        ("Interaction Designer", "", "смежная роль: interaction designer"),
+        ("Product Design Lead", "", "смежная роль: product design lead"),
+        (
+            "Digital Designer",
+            "Map user journeys. Create prototypes.",
+            "смежная роль: user journeys, prototypes",
+        ),
+        (
+            "Дизайнер",
+            "Проектировать интерфейсы. Создавать прототипы.",
+            "смежная роль: прототипы, интерфейсы",
+        ),
+        (
+            "Digital Designer",
+            "Collaborate with designers who map user journeys and create prototypes.",
+            None,
+        ),
+        ("Digital Designer", "Requirements:\nFigma and user journeys.", None),
+        ("Digital Designer", "Requirements:\nMap user journeys. Create prototypes.", None),
+        ("Digital Designer", "Design system experience is not required. Create prototypes.", None),
+        ("Marketing Designer", "Map user journeys. Create prototypes.", None),
+        ("Frontend Engineer", "Map user journeys. Create prototypes.", None),
+        ("UX Researcher", "Run usability tests and conduct user research.", None),
+    ],
+)
+def test_product_design_uses_related_titles_and_owned_duties(title, description, reason):
+    search = SearchSpec(role_keywords=["product designer"], remote_place_ids=["city:ge-tbilisi"])
+    result = match_job(vacancy(title=title, description=description), search.runtime())
+    assert result.accepted is (reason is not None)
+    if reason:
+        assert result.reasons[0] == reason
+    else:
+        assert result.rejection == "role"
+
+
+def test_adjacent_roles_rank_below_equal_direct_matches_and_pass_the_same_filters():
+    search = SearchSpec(
+        role_keywords=["product designer"],
+        working_languages=["en"],
+        remote_place_ids=["city:ge-tbilisi"],
+        excluded_title_keywords=["lead"],
+    ).runtime()
+    direct = vacancy(title="Product Designer", description="Working language: English.")
+    adjacent = vacancy(title="Interaction Designer", description=direct.description)
+    assert match_job(direct, search).score > match_job(adjacent, search).score
+    assert match_job(adjacent, search).accepted
+    denied = (
+        (vacancy(title="Lead Interaction Designer", description=direct.description), "excluded"),
+        (
+            vacancy(title=adjacent.title, location="US only", description=direct.description),
+            "geography",
+        ),
+        (vacancy(title=adjacent.title, description="Working language: Russian."), "language"),
+    )
+    for job, reason in denied:
+        assert match_job(job, search).rejection == reason
+
+
+def test_semantic_skill_evidence_scores_an_equivalent_once_and_preserves_negation():
+    search = SearchSpec(
+        role_keywords=["product designer"],
+        skill_keywords=["design systems", "design system", "prototyping", "figma"],
+    )
+    job = vacancy(
+        title="Product Designer",
+        description="Maintain our design-system. Create prototypes. Figma is not required.",
+    )
+    result = match_job(job, search.runtime())
+    assert "навыки: design system, prototypes" in result.reasons
+    assert (
+        result.score
+        == match_job(job, SearchSpec(role_keywords=["product designer"]).runtime()).score + 6
+    )
+
+
 def test_named_revisions_are_immutable_and_activation_protects_against_aba(pg_store):
     configure(pg_store)
     initial = pg_store.preferences()["search_profile"]
@@ -362,7 +442,10 @@ def test_named_revisions_are_immutable_and_activation_protects_against_aba(pg_st
     assert pg_store.complete_search(old_run, "worker", [batch(old_run, [vacancy()])])
     assert not pg_store.search_run(old_run["id"])["published"]
     assert pg_store.list_jobs("active", 1, run_id=old_run["id"])["total"] == 1
-    assert pg_store.search_profile_history()[-1]["deleted"]
+    assert not any(
+        row["variant_id"] == another["saved_variant_id"]
+        for row in pg_store.search_profile_history()
+    )
 
 
 def test_settings_and_import_api_exposes_validation_and_scopes(api_world):

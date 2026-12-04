@@ -101,8 +101,9 @@ export function PlacePicker({
         }}
       />
       <FieldIssue id={`${id}-issue`} message={problem} />
-      <span id={`${id}-feedback`} role="status">{!problem && query ? feedback : ""}</span>
-      <ul id={`${id}-options`} role="listbox" aria-label={label} hidden={!open || !choices.length}>
+      <div className="place-suggestions" hidden={!open || (!choices.length && !feedback)}>
+        {!problem && feedback && <p id={`${id}-feedback`} role="status">{feedback}</p>}
+        <ul id={`${id}-options`} role="listbox" aria-label={label} hidden={!choices.length}>
         {choices.map((item, index) => (
           <li key={item.id} id={`${id}-${index}`} role="option" aria-selected={active === index}
             onMouseDown={(event) => event.preventDefault()} onClick={() => select(item)}>
@@ -110,6 +111,7 @@ export function PlacePicker({
           </li>
         ))}
       </ul>
+    </div>
     </div>
   );
 }

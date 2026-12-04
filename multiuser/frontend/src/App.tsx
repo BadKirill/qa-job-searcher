@@ -82,7 +82,12 @@ export function Workspace({
   const [connected, setConnected] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
   const main = useRef<HTMLElement>(null);
+  const accountMenu = useRef<HTMLDetailsElement>(null);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
+  function openFromAccount(next: WorkspaceView) {
+    if (accountMenu.current) accountMenu.current.open = false;
+    setView(next);
+  }
   useEffect(() => {
     const heading = main.current?.querySelector<HTMLHeadingElement>("h1:not([hidden] *)");
     heading?.setAttribute("tabindex", "-1");
@@ -169,6 +174,16 @@ export function Workspace({
             <Icon name="applied" />
             Отклики
           </button>
+          {!personal && <button
+            className={view === "profile" ? "nav-item selected" : "nav-item"}
+            onClick={() => setView("profile")}
+            aria-current={view === "profile" ? "page" : undefined}
+          >
+            <Icon name="profile" />
+            Эталон CV
+          </button>}
+        </nav>
+        <div className="sidebar-bottom">
           <button
             className={view === "archive" ? "nav-item selected" : "nav-item"}
             onClick={() => setView("archive")}
@@ -177,95 +192,45 @@ export function Workspace({
             <Icon name="archive" />
             Архив
           </button>
-          <button
-            className={view === "profile" ? "nav-item selected" : "nav-item"}
-            onClick={() => setView("profile")}
-            aria-current={view === "profile" ? "page" : undefined}
-          >
-            <Icon name="profile" />
-            Профиль и шаблон
-          </button>
-          {user && (
-            <button
-              className={
-                ["search_settings", "criteria", "sources"].includes(view)
-                  ? "nav-item selected"
-                  : "nav-item"
-              }
-              onClick={() => setView("search_settings")}
-              aria-current={
-                ["search_settings", "criteria", "sources"].includes(view)
-                  ? "page"
-                  : undefined
-              }
-            >
-              <Icon name="search" />
-              Настройки поиска
-            </button>
-          )}
-          {user && (
-            <button
-              className={
-                ["account", "usage"].includes(view)
-                  ? "nav-item selected"
-                  : "nav-item"
-              }
-              onClick={() => setView("account")}
-              aria-current={
-                ["account", "usage"].includes(view) ? "page" : undefined
-              }
-            >
-              <Icon name="access" />
-              Аккаунт и доступ
-            </button>
-          )}
-        </nav>
-        <div className="sidebar-template">
-          <div className="sidebar-template-icon">
-            <Icon name="file" />
-          </div>
-          <h3>{profile?.active ? "Эталон CV готов" : "Эталон CV ещё не загружен"}</h3>
-          <button onClick={() => setView("profile")} className="text-button">
-            {profile?.active
-              ? "Изменить эталонный шаблон"
-              : "Задать эталонный шаблон"}{" "}
-            <Icon name="arrow" size={15} />
-          </button>
-        </div>
-        <div className="sidebar-bottom">
-          <button
+          {!personal && <button
             className="text-button"
             onClick={() => void logout()}
             disabled={loggingOut}
           >
             <Icon name="logout" size={16} />
             Выйти
-          </button>
+          </button>}
         </div>
       </aside>
       <div className="main-shell">
         <header className="topbar">
           <div className="topbar-account">
-            {user && (
-              <span
-                className="current-user"
-                aria-label="Текущий пользователь"
-                title={user.display_name}
-              >
-                {user.display_name}
-              </span>
-            )}
-            <button
-              className="mobile-logout icon-button"
-              onClick={() => void logout()}
-              disabled={loggingOut}
-              aria-label="Выйти из аккаунта"
-            >
-              <Icon name="logout" size={16} />
-            </button>
-            <div className="owner-avatar" aria-label="Личный аккаунт">
-              {user?.display_name.slice(0, 1) || "Я"}
-            </div>
+            {user && <details className="account-menu" ref={accountMenu}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && event.currentTarget.open) {
+                  event.currentTarget.open = false;
+                  event.currentTarget.querySelector("summary")?.focus();
+                }
+              }}>
+              <summary aria-label={`Меню аккаунта · ${user.display_name}`}>
+                <span className="current-user" title={user.display_name} aria-label="Текущий пользователь">{user.display_name}</span>
+                <span className="owner-avatar" aria-hidden="true">{user.display_name.slice(0, 1)}</span>
+              </summary>
+              <nav aria-label="Меню аккаунта">
+                <button type="button" onClick={() => openFromAccount("account")} aria-current={view === "account" ? "page" : undefined}>
+                  <Icon name="access" /> Аккаунт и доступ
+                </button>
+                <button type="button" onClick={() => openFromAccount("profile")} aria-current={view === "profile" ? "page" : undefined}>
+                  <Icon name="profile" /> Эталон CV
+                </button>
+                <button type="button" onClick={() => openFromAccount("search_settings")} aria-current={inSearchSettings ? "page" : undefined}>
+                  <Icon name="search" /> Настройки поиска
+                </button>
+                <button type="button" onClick={() => void logout()} disabled={loggingOut}>
+                  <Icon name="logout" /> Выйти
+                </button>
+              </nav>
+            </details>}
           </div>
         </header>
         <main
@@ -288,7 +253,7 @@ export function Workspace({
               </button>
             </Notice>
           )}
-          {user && <WorkspaceStatus revision={revision} onNavigate={setView} showSetup={view === "active"} />}
+          {user && <WorkspaceStatus revision={revision} tasks={tasks} onNavigate={setView} showSetup={view === "active"} />}
           {inSearchSettings ? null : (view === "account" || view === "usage") && user ? (
             <Account
               key={view}
@@ -320,6 +285,7 @@ export function Workspace({
               revision={revision}
               tasks={tasks}
               hasTemplate={!!profile?.active}
+              cvFacts={profile?.active?.facts}
               onProfile={() => { backFromProfile.current = view === "manual"; setView("profile"); }}
               onTask={reload}
             />
@@ -327,10 +293,13 @@ export function Workspace({
           {(inSearchSettings || settingsOpened) && (
             <div hidden={!inSearchSettings}>
               <SearchSettings
-                section={view === "criteria" || view === "sources" ? view : "all"}
+                section={view === "sources" ? "sources" : "criteria"}
+                landing={view === "search_settings"}
                 visible={inSearchSettings}
                 onSection={setView}
                 onChange={reload}
+                cvFacts={profile?.active?.facts}
+                onProfile={() => setView("profile")}
               />
             </div>
           )}
@@ -453,7 +422,7 @@ export function App() {
           <div className="maintenance-icon" aria-hidden="true">
             <Icon name="refresh" size={28} />
           </div>
-          <div className="maintenance-label">СЕРВИС ОБНОВЛЯЕТСЯ</div>
+          <div className="maintenance-label">Сервис обновляется</div>
           <h1>Плановое обслуживание</h1>
           <p>Мы обновляем сервис. Попробуйте зайти позже.</p>
           <button

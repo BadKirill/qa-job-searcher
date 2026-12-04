@@ -22,8 +22,10 @@ KINDS = (
     "ashby",
     "telegram",
     "directory",
+    "design_feed",
 )
 AGGREGATORS = KINDS[:5]
+FIXED_SOURCES = (*AGGREGATORS, "design_feed")
 Kind = Literal[
     "remotive",
     "himalayas",
@@ -35,6 +37,7 @@ Kind = Literal[
     "ashby",
     "telegram",
     "directory",
+    "design_feed",
 ]
 Terms = Annotated[list[str], Field(max_length=40)]
 
@@ -187,7 +190,7 @@ class SourceSpec(StrictInput):
 
     def normalized(self):
         value = self.config
-        if self.kind in AGGREGATORS:
+        if self.kind in FIXED_SOURCES:
             if value:
                 raise ValueError("У агрегатора нет параметров подключения")
             return {}
@@ -263,7 +266,7 @@ def source_tags(value):
 
 
 def source_identity(kind, config):
-    if kind in AGGREGATORS:
+    if kind in FIXED_SOURCES:
         return kind
     if kind == "telegram":
         return kind + ":" + config["handle"].casefold()
@@ -425,7 +428,15 @@ def search_examples():
         ),
         "designer": profession_template(
             "Продуктовый и UX/UI-дизайн",
-            ["product designer", "ux designer", "ui/ux designer", "продуктовый дизайнер"],
+            [
+                "product designer",
+                "ux designer",
+                "ui/ux designer",
+                "продуктовый дизайнер",
+                "designer product",
+                "ux/ui designer",
+                "ui designer",
+            ],
             ["design systems", "interaction design", "user flows", "ux research"],
             [
                 "figma",

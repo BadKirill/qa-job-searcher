@@ -17,10 +17,15 @@ from qa_job_bot.source_http import (
     source_error_code,
 )
 from qa_job_bot.sources.base import PartialSourceError
+from qa_job_bot.sources.design_feed import MAX_ORIGINALS, MAX_SHARDS, DesignFeedSource
 from qa_job_bot.web_store import digest
 
 ADAPTER_VERSION = 2
-SOURCE_REQUEST_LIMITS = {"remote_com": 1024, "directory": 1024}
+SOURCE_REQUEST_LIMITS = {
+    "remote_com": 1024,
+    "directory": 1024,
+    "design_feed": 2 + MAX_SHARDS + MAX_ORIGINALS,
+}
 
 
 def source_key(source, queries=None):
@@ -79,6 +84,8 @@ class SourceBatch:
     jobs: list[Job]
     fetched_at: str
     error: str | None = None
+    snapshot_date: str | None = None
+    closed_urls: frozenset[str] = frozenset()
 
 
 class PersonalSearchPipeline:
@@ -119,14 +126,20 @@ class PersonalSearchPipeline:
                 adapter = build_personal_sources([public], public_profile)[0]
                 try:
                     failure = None
-                    try:
-                        raw = await adapter.fetch(client)
-                    except PartialSourceError as error:
-                        raw, failure = error.jobs, source_error_code(error.cause)
-                    jobs = [normalize_public_job(job) for job in raw]
-                    return SourceBatch(source, jobs, utcnow().isoformat(), failure)
+                    raw = await adapter.fetch(client)
+                except PartialSourceError as error:
+                    raw, failure = error.jobs, source_error_code(error.cause)
                 except Exception as error:
-                    return SourceBatch(source, [], utcnow().isoformat(), source_error_code(error))
+                    raw, failure = [], source_error_code(error)
+                try:
+                    jobs = [normalize_public_job(job) for job in raw]
+                except ValueError as error:
+                    jobs, failure = [], source_error_code(error)
+                batch = SourceBatch(source, jobs, utcnow().isoformat(), failure)
+                if isinstance(adapter, DesignFeedSource):
+                    batch.snapshot_date = adapter.snapshot_date
+                    batch.closed_urls = frozenset(adapter.closed_urls)
+                return batch
 
         return await asyncio.gather(*(collect(source) for source in inputs["sources"]))
 

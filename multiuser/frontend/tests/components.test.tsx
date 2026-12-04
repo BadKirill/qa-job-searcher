@@ -88,7 +88,7 @@ it("shows approved text beside its confirmed facts and handles preview failure",
     screen.getByRole("button", { name: "Содержание и подтверждённые факты" }),
   );
   expect(await screen.findByRole("alert")).toHaveTextContent("Просмотр временно недоступен");
-  await userEvent.click(screen.getByRole("button", { name: "Скрыть содержание" }));
+  await userEvent.click(screen.getByRole("button", { name: "Содержание и подтверждённые факты", expanded: true }));
   await userEvent.click(
     screen.getByRole("button", { name: "Содержание и подтверждённые факты" }),
   );

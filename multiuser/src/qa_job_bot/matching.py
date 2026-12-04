@@ -4,7 +4,8 @@ import re
 from dataclasses import replace
 
 from qa_job_bot.config import EUROPE_CIS_LOCATION_TERMS, SearchProfile
-from qa_job_bot.job_language import matches_working_languages
+from qa_job_bot.job_details import extract_details
+from qa_job_bot.job_language import language_display, matches_working_languages
 from qa_job_bot.models import Job, MatchResult
 
 REMOTE_WORDS = (
@@ -137,7 +138,8 @@ NEGATIVE_BEFORE = re.compile(
     r"\b(?:no|without|(?:do(?:es)?\s+)?not(?!\s+only\b)(?:\s+\w+){0,2}|без)\s*$", re.I
 )
 NEGATIVE_AFTER = re.compile(
-    r"^\s+(?:(?:is|are)\s+)?(?:not\s+(?:required|used|needed)|не\s+(?:нуж\w*|требу\w*))\b",
+    r"^\s+(?:(?:experience|knowledge|skills?)\s+)?(?:(?:is|are)\s+)?"
+    r"(?:not\s+(?:required|used|needed)|не\s+(?:нуж\w*|требу\w*))\b",
     re.I,
 )
 SOFTWARE_QA_TERMS = (
@@ -170,6 +172,87 @@ BACKEND_TERMS = (
     "back-end services",
     "backend development",
 )
+DESIGN_ROLE_TERMS = (
+    "product designer",
+    "designer product",
+    "ux designer",
+    "ui designer",
+    "ui ux designer",
+    "ux ui designer",
+    "interaction designer",
+    "user experience designer",
+    "user interface designer",
+    "design systems designer",
+    "design system designer",
+    "product design lead",
+    "продуктовый дизайнер",
+    "дизайнер продукта",
+    "ux дизайнер",
+    "ui дизайнер",
+    "дизайнер интерфейсов",
+    "дизайнер взаимодействия",
+)
+DESIGN_TITLE = re.compile(
+    r"\b(?:designer|design (?:specialist|generalist)|дизайнер|специалист по дизайну)\b"
+)
+OTHER_DESIGN_TITLE = re.compile(
+    r"\b(?:graphic|brand|marketing|motion|industrial|interior|fashion|"
+    r"графический|маркетинговый|промышленный|интерьера|одежды|бренда)\b"
+)
+DESIGN_DUTY = re.compile(
+    r"^(?:(?:in this role[,]? )?you(?: will|'ll)\s+)?"
+    r"(?:own|design(?!\s+(?:systems?|tokens?)\s+(?:experience|knowledge|skills?)\b)|"
+    r"create|build|maintain|shape|define|map|prototype|develop|"
+    r"run|conduct|lead|craft|produce|improve|iterate|redesign)\b|"
+    r"^(?:вы будете|вам предстоит|созда\w+|проектир\w+|разрабатыва\w+|"
+    r"провод\w+|поддержива\w+)\b"
+)
+DESIGN_SKILLS = (
+    (
+        "design systems",
+        "design system",
+        "component library",
+        "design tokens",
+        "дизайн система",
+        "дизайн системы",
+    ),
+    (
+        "interaction design",
+        "user flows",
+        "user flow",
+        "user journeys",
+        "user journey",
+        "пользовательские сценарии",
+    ),
+    (
+        "prototyping",
+        "prototype",
+        "prototypes",
+        "wireframes",
+        "wireframing",
+        "прототипирование",
+        "прототипы",
+    ),
+    (
+        "ui design",
+        "user interface design",
+        "interface design",
+        "user interfaces",
+        "дизайн интерфейсов",
+        "интерфейсы",
+    ),
+    ("usability testing", "usability tests", "usability studies", "юзабилити тестирование"),
+    ("user research", "ux research", "исследования пользователей", "пользовательские исследования"),
+)
+SKILL_GROUPS = (
+    DESIGN_SKILLS[0],
+    ("prototyping", "prototype", "prototypes", "прототипирование", "прототипы"),
+    ("wireframing", "wireframe", "wireframes", "вайрфреймы"),
+    *DESIGN_SKILLS[4:],
+    ("golang", "go programming language"),
+    ("test automation", "automated testing", "автоматизация тестирования"),
+)
+SKILL_ALIASES = {term: group for group in SKILL_GROUPS for term in group}
 
 STRUCTURED_JUNIOR_LEVEL_PATTERN = re.compile(
     r"(?:seniority|career level|experience level|job level|уровень|грейд)"
@@ -250,6 +333,57 @@ def affirmed_terms(text: str, terms: tuple[str, ...]) -> list[str]:
                 matches.append(term)
                 break
     return matches
+
+
+def role_text(value):
+    return " ".join(re.sub(r"[,/_–—-]+", " ", value.casefold()).split())
+
+
+def wants_product_design(profile):
+    design_terms = (*DESIGN_ROLE_TERMS, "product design", "ux ui design")
+    return any(
+        _contains_whole_term(role_text(term), design_terms) for term in profile.role_keywords
+    )
+
+
+def neutral_design_title(title):
+    return bool(DESIGN_TITLE.search(title) and not OTHER_DESIGN_TITLE.search(title))
+
+
+def related_design_role(job, profile):
+    if not wants_product_design(profile):
+        return []
+    title = role_text(job.title)
+    if not (neutral_design_title(title) or _contains_whole_term(title, ("product design lead",))):
+        return []
+    if aliases := _contains_whole_term(title, DESIGN_ROLE_TERMS):
+        return aliases[:1]
+    details = extract_details(job.description)
+    qualification_lines = set(
+        _geo_segments(
+            "\n".join(details["requirements"] + details.get("preferred_requirements", []))
+        )
+    )
+    lines = details["responsibilities"] or [
+        line for line in _geo_segments(job.description) if line not in qualification_lines
+    ]
+    duties = [line.casefold().lstrip("-•* ") for line in lines]
+    owned_duties = "\n".join(role_text(line) for line in duties if DESIGN_DUTY.match(line))
+    evidence = [
+        found[0] for terms in DESIGN_SKILLS if (found := affirmed_terms(owned_duties, terms))
+    ]
+    return evidence[:2] if len(evidence) >= 2 else []
+
+
+def related_skills(text, terms):
+    normalized = role_text(text)
+    matched = {}
+    for term in terms:
+        key = role_text(term)
+        equivalents = SKILL_ALIASES.get(key, (term,))
+        if found := affirmed_terms(normalized, tuple(role_text(alias) for alias in equivalents)):
+            matched.setdefault(equivalents, found[0])
+    return list(matched.values())
 
 
 def _geo_segments(text: str) -> list[str]:
@@ -348,6 +482,13 @@ def _looks_like_qa_title(title: str, role_keywords: tuple[str, ...]) -> list[str
 def universal_role_matches(job, title, profile):
     description = job.description.casefold()
     matches = _contains_whole_term(title, profile.role_keywords)
+    if not matches:
+        normalized_title = role_text(title)
+        matches = [
+            term
+            for term in profile.role_keywords
+            if _contains_whole_term(normalized_title, (role_text(term),))
+        ]
     qa_role = _looks_like_qa_title(title, ())
     qa_alias = (
         re.search(r"\b(?:software quality|quality assurance) (?:analyst|specialist)\b", title)
@@ -465,7 +606,7 @@ def match_job(job: Job, profile: SearchProfile, *, day=None) -> MatchResult:
     if _contains(title, profile.excluded_title_keywords) or (
         profile.exclude_entry_level and _has_junior_level(job)
     ):
-        return MatchResult(False, 0, ["исключённый уровень"], "unknown")
+        return MatchResult(False, 0, ["исключённый уровень"], "unknown", rejection="excluded")
 
     if profile.matching_mode == "universal":
         role_matches = universal_role_matches(job, title, profile)
@@ -473,15 +614,26 @@ def match_job(job: Job, profile: SearchProfile, *, day=None) -> MatchResult:
         role_matches = _looks_like_qa_title(title, profile.role_keywords)
     else:
         role_matches = _contains_whole_term(title, profile.role_keywords)
-    if not role_matches:
+    related = (
+        related_design_role(job, profile)
+        if not role_matches and profile.matching_mode == "universal"
+        else []
+    )
+    if not role_matches and not related:
+        reason = "не QA-позиция" if profile.matching_mode == "legacy" else "нет признаков роли"
         return MatchResult(
             False,
             0,
-            ["не QA-позиция" if profile.matching_mode == "legacy" else "роль не подходит"],
+            [reason],
             "unknown",
+            rejection="role",
         )
-    score += 35
-    reasons.append(f"роль: {role_matches[0]}")
+    if role_matches:
+        score += 35
+        reasons.append(f"роль: {role_matches[0]}")
+    else:
+        score += 29
+        reasons.append(f"смежная роль: {', '.join(related)}")
 
     decision = None
     if profile.matching_mode == "universal":
@@ -498,6 +650,11 @@ def match_job(job: Job, profile: SearchProfile, *, day=None) -> MatchResult:
             reasons + [location_reason or "география не подходит"],
             location_status,
             location_code,
+            "schedule"
+            if location_code == "working_hours_conflict"
+            else "workplace"
+            if location_status == "not_remote"
+            else "geography",
         )
     if location_status == "allowed":
         score += 25
@@ -512,13 +669,22 @@ def match_job(job: Job, profile: SearchProfile, *, day=None) -> MatchResult:
             reasons + [location_reason or "география неясна"],
             location_status,
             location_code,
+            "geography_unknown",
         )
 
     if profile.working_languages and not matches_working_languages(
         job.description, job.company, profile.working_languages
     ):
+        known = any(
+            item["kind"] != "preferred" for item in language_display(job.description, job.company)
+        )
         return MatchResult(
-            False, score, reasons + ["язык вакансии не подходит"], location_status, location_code
+            False,
+            score,
+            reasons + ["язык вакансии не подходит"],
+            location_status,
+            location_code,
+            "language" if known else "language_unknown",
         )
 
     seniority = _contains(title, profile.preferred_seniority)
@@ -537,7 +703,11 @@ def match_job(job: Job, profile: SearchProfile, *, day=None) -> MatchResult:
         score += min(15, 5 * len(domains))
         reasons.append(f"домен: {', '.join(domains[:2])}")
 
-    skills = configured_terms(searchable, profile.skill_keywords)
+    skills = (
+        related_skills(searchable, profile.skill_keywords)
+        if profile.matching_mode == "universal"
+        else _contains(searchable, profile.skill_keywords)
+    )
     if skills:
         score += min(15, 3 * len(skills))
         reasons.append(f"навыки: {', '.join(skills[:3])}")
@@ -552,7 +722,10 @@ def match_job(job: Job, profile: SearchProfile, *, day=None) -> MatchResult:
         reasons.append("указана зарплата")
 
     score = min(score, 100)
-    return MatchResult(score >= profile.min_score, score, reasons, location_status, location_code)
+    accepted = score >= profile.min_score
+    return MatchResult(
+        accepted, score, reasons, location_status, location_code, None if accepted else "score"
+    )
 
 
 def rank_jobs(jobs: list[Job], profile: SearchProfile) -> list[Job]:

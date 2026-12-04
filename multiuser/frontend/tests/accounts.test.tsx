@@ -334,7 +334,7 @@ it("clears an expired account workspace and preserves shared login mode", async 
     user,
   };
   render(<App />);
-  await screen.findByRole("button", { name: "Аккаунт и доступ" });
+  await screen.findByLabelText(/^Меню аккаунта ·/);
   backend.state.session = {
     authenticated: false,
     setup_required: false,
@@ -371,8 +371,9 @@ it("shows an invitation over an existing session and enters the accepted account
   await userEvent.click(
     screen.getByRole("button", { name: "Принять приглашение" }),
   );
-  await screen.findByRole("button", { name: "Аккаунт и доступ" });
-  expect(screen.getByLabelText("Личный аккаунт")).toHaveTextContent("M");
+  await screen.findByLabelText(/^Меню аккаунта ·/);
+  expect(screen.getByLabelText("Текущий пользователь")).toHaveTextContent(/^M/);
+  await userEvent.click(await screen.findByLabelText(/^Меню аккаунта ·/));
   await userEvent.click(
     screen.getByRole("button", { name: "Аккаунт и доступ" }),
   );
@@ -442,6 +443,7 @@ it("waits for password rotation before checking a revoked old event stream", asy
     url === "/api/account/password" ? changing : original(url, options),
   );
   render(<App />);
+  await userEvent.click(await screen.findByLabelText(/^Меню аккаунта ·/));
   await userEvent.click(
     await screen.findByRole("button", { name: "Аккаунт и доступ" }),
   );
@@ -486,7 +488,7 @@ it("refreshes the actual account before displaying data after a session change",
     user: admin,
   };
   render(<App />);
-  await screen.findByRole("button", { name: "Аккаунт и доступ" });
+  await screen.findByLabelText(/^Меню аккаунта ·/);
   await waitFor(() => expect(TestEvents.latest).not.toBe(initialEvents));
   const previous = TestEvents.latest;
   backend.state.session = {
@@ -496,7 +498,7 @@ it("refreshes the actual account before displaying data after a session change",
   };
   await act(async () => previous.listeners["session-ended"]());
   await waitFor(() =>
-    expect(screen.getByLabelText("Личный аккаунт")).toHaveTextContent("M"),
+    expect(screen.getByLabelText("Текущий пользователь")).toHaveTextContent(/^M/),
   );
   expect(previous.close).toHaveBeenCalled();
 });
@@ -510,7 +512,7 @@ it("clears the private workspace when the current session cannot be revalidated"
     user,
   };
   render(<App />);
-  await screen.findByRole("button", { name: "Аккаунт и доступ" });
+  await screen.findByLabelText(/^Меню аккаунта ·/);
   backend.failures.push({
     path: "/session",
     status: 500,
@@ -534,7 +536,7 @@ it("ignores an older session response after another account has been confirmed",
     csrf_token: "old",
   };
   render(<App />);
-  await screen.findByRole("button", { name: "Аккаунт и доступ" });
+  await screen.findByLabelText(/^Меню аккаунта ·/);
   const original = globalThis.fetch;
   let resolve!: (response: Response) => void;
   const late = new Promise<Response>((done) => {
@@ -555,12 +557,12 @@ it("ignores an older session response after another account has been confirmed",
   );
   await act(async () => TestEvents.latest.listeners["session-ended"]());
   await waitFor(() =>
-    expect(screen.getByLabelText("Личный аккаунт")).toHaveTextContent("M"),
+    expect(screen.getByLabelText("Текущий пользователь")).toHaveTextContent(/^M/),
   );
   await act(async () => {
     resolve(new Response(JSON.stringify(old)));
   });
-  expect(screen.getByLabelText("Личный аккаунт")).toHaveTextContent("M");
+  expect(screen.getByLabelText("Текущий пользователь")).toHaveTextContent(/^M/);
 });
 
 it("keeps validation beside the account form that contains the invalid field", async () => {

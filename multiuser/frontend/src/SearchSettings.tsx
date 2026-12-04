@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useCallback,
   useId,
   useRef,
   useState,
@@ -11,6 +12,8 @@ import { formatCreatedAt, Loading, Notice } from "./components";
 import { PlacePicker } from "./PlacePicker";
 import { collect, numberIssue, textIssue, useIssues, zoneIssue } from "./formValidation";
 import { SearchSources, type SourceType } from "./SearchSources";
+import type { Fact } from "./types";
+import { criteriaFromCv } from "./cvEvidence";
 
 export type SearchSpec = {
   remote_place_ids?: string[] | null;
@@ -59,6 +62,7 @@ export type Preferences = {
     saved_version?: number;
     saved_variant_id?: string;
     saved_name?: string;
+    preset_id?: string | null;
     configured: boolean;
     profile: SearchSpec | null;
   };
@@ -193,6 +197,7 @@ type ProfileVersion = {
   active: boolean;
   deleted?: boolean;
   created_at?: string;
+  preset_id?: string | null;
   profile: Partial<SearchSpec> & { require_remote?: boolean };
   editable_profile?: SearchSpec;
 };
@@ -213,7 +218,7 @@ function ProfileHistory({ onLoad, onAction }: {
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    request<{ items: ProfileVersion[] }>("/search-profile/history", {
+    request<{ items: ProfileVersion[] }>("/search-profile/versions", {
       signal: controller.signal,
     })
       .then((data) => {
@@ -255,7 +260,7 @@ function ProfileHistory({ onLoad, onAction }: {
           <details>
             <summary>
               {name ?? `Версия ${version}`}{active ? " · используется в поиске" : ""}
-              {created_at && <small> · ревизия {version} · {formatCreatedAt(created_at)}</small>}
+              {created_at && <small> · {formatCreatedAt(created_at)}</small>}
             </summary>
             <p className="version-hint">Откройте критерии этой версии для правок или переключите поиск на неё.</p>
             <div className="source-actions">
@@ -265,7 +270,7 @@ function ProfileHistory({ onLoad, onAction }: {
               <button type="button" className="button secondary"
                 onClick={() => onAction(item, "rename")}>Переименовать</button>
               <button type="button" className="button secondary"
-                disabled={items.some((entry) => entry.active && (entry.variant_id ?? String(entry.version)) === (item.variant_id ?? String(item.version)))}
+                disabled={active && items.length > 1}
                 onClick={() => onAction(item, "delete")}>Удалить вариант</button>
             </div>
             <dl>
@@ -313,16 +318,62 @@ function ProfileHistory({ onLoad, onAction }: {
   );
 }
 
+function CvCriteriaPreview({ facts, templates, onProfile, onApply }: {
+  facts?: Fact[];
+  templates: SearchTemplates;
+  onProfile?: () => void;
+  onApply: (values: Record<string, string>) => void;
+}) {
+  const choices = criteriaFromCv(facts ?? [], Object.values(templates.items));
+  const [omitted, setOmitted] = useState<string[]>([]);
+  if (!facts) return <p>Сначала загрузите и подтвердите эталон CV. {onProfile && (
+    <button type="button" className="text-button" onClick={onProfile}>Открыть эталон CV</button>
+  )}</p>;
+  const groups = fields.filter(([field]) => field in choices).map(([field, label]) => ({
+    field, label, values: choices[field as keyof typeof choices],
+  })).filter(({ values }) => values.length);
+  if (!groups.length) return <p>Подтверждённых формулировок для подстановки пока нет.</p>;
+  const selected = groups.map(({ field, values }) => ({
+    field, values: values.filter((value) => !omitted.includes(`${field}:${value}`)),
+  })).filter(({ values }) => values.length);
+  return (
+    <div>
+      <p>Выбранные предложения добавятся к вашим критериям в черновике.</p>
+      {groups.map(({ field, label, values }) => (
+        <fieldset key={field}>
+          <legend>{label}</legend>
+          {values.map((value) => {
+            const key = `${field}:${value}`;
+            return <label key={key}><input type="checkbox" checked={!omitted.includes(key)}
+              onChange={(event) => setOmitted(event.target.checked
+                ? omitted.filter((item) => item !== key) : [...omitted, key])} /> {value}</label>;
+          })}
+        </fieldset>
+      ))}
+      <button type="button" className="button secondary" disabled={!selected.length} onClick={() =>
+        onApply(Object.fromEntries(selected.map(({ field, values }) => [field, values.join(", ")])))}>
+        Добавить в черновик
+      </button>
+    </div>
+  );
+}
+
 export function SearchSettings({
   section = "all",
+  landing = false,
   visible = true,
   onSection,
   onChange,
+  cvFacts,
+  onProfile,
 }: {
   section?: "all" | "criteria" | "sources";
+  landing?: boolean;
   visible?: boolean;
   onSection?: (page: "search_settings" | "criteria" | "sources") => void;
   onChange?: () => void;
+  cvFacts?: Fact[];
+  onProfile?: () => void;
 }) {
   const [localPage, setLocalPage] = useState(section);
   const page = onSection ? section : localPage;
@@ -339,6 +390,8 @@ export function SearchSettings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [presetChoice, setPresetChoice] = useState<string | null>(null);
+  const [appliedPreset, setAppliedPreset] = useState<string | null>(null);
+  const [cvPreview, setCvPreview] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyId = useId();
   const [edited, setEdited] = useState<{ id: string; name: string } | null>(null);
@@ -362,8 +415,14 @@ export function SearchSettings({
   }, [page]);
   const criteriaForm = useRef<HTMLFormElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const preset = presetChoice ?? "";
-  const draft = JSON.stringify([form, terms, score]);
+  const preset = presetChoice ?? appliedPreset ?? "";
+  const activePreset = appliedPreset ? presets.items[appliedPreset] : undefined;
+  const presetFields = ["role_keywords", "source_queries", "focus_qa_keywords", "skill_keywords"] as const;
+  const presetEdited = activePreset && (
+    presetFields.some((field) => terms[field]?.toLowerCase() !== activePreset[field].join(", ").toLowerCase())
+    || form.qa_title_fallback !== activePreset.qa_title_fallback
+  );
+  const draft = JSON.stringify([form, terms, score, appliedPreset]);
   const dirty = !!baseline && baseline !== draft;
   useEffect(() => {
     if (!dirty) return;
@@ -371,7 +430,7 @@ export function SearchSettings({
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
-  function loadDraft(profile: SearchSpec, markSaved: boolean) {
+  const loadDraft = useCallback((profile: SearchSpec, presetId: string | null = null) => {
     const updatedTerms = Object.fromEntries(fields.map(([field]) => [field, profile[field]?.join(", ") ?? ""]));
     setForm(profile);
     setTerms(updatedTerms);
@@ -381,8 +440,10 @@ export function SearchSettings({
     setPlaceRevision((value) => value + 1);
     const profileScore = String(profile.min_score);
     setScore(profileScore);
-    if (markSaved) setBaseline(JSON.stringify([profile, updatedTerms, profileScore]));
-  }
+    setAppliedPreset(presetId);
+    setPresetChoice(null);
+    setBaseline(JSON.stringify([profile, updatedTerms, profileScore, presetId]));
+  }, []);
   function clearCriteriaNotice() {
     setCriteriaNotice(null);
   }
@@ -390,8 +451,7 @@ export function SearchSettings({
     setState(data);
     const active = data.search_profile;
     setEdited(active.variant_id ? { id: active.variant_id, name: active.name ?? "" } : null);
-    setPresetChoice(null);
-    loadDraft(active.profile ?? emptySearch, true);
+    loadDraft(active.profile ?? emptySearch, active.preset_id);
   }
   useEffect(() => {
     if (visible && (showNew || rename || replaceDraft || removing)) dialog.current?.showModal();
@@ -427,7 +487,7 @@ export function SearchSettings({
         if (!controller.signal.aborted) setError(errorMessage(failure));
       });
     return () => controller.abort();
-  }, [revision]);
+  }, [revision, loadDraft]);
   async function act(operation: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -490,8 +550,9 @@ export function SearchSettings({
           expected_version: state.search_profile.version,
           expected_editor_version: state.search_profile.editor_version ?? 0,
           variant_id: create ? null : edited?.id,
-          name: create ? saveName.trim() : undefined,
+          name: create ? saveName.trim() || undefined : undefined,
           create,
+          preset_id: appliedPreset,
           profile,
         },
       });
@@ -513,9 +574,8 @@ export function SearchSettings({
         ...emptySearch,
         ...profile,
         workplace_types: profile.workplace_types ?? (formerMode ? ["remote", "hybrid"] : ["remote", "hybrid", "on-site"]),
-      }, true);
+      }, item.preset_id);
       setEdited({ id: item.variant_id ?? String(item.version), name: item.name ?? `Версия ${item.version}` });
-      setPresetChoice(null);
     });
   }
   async function versionAction(item: ProfileVersion, action: VariantAction) {
@@ -531,11 +591,14 @@ export function SearchSettings({
       });
       const itemId = item.variant_id ?? String(item.version);
       if (edited?.id === itemId && action === "rename") setEdited({ id: itemId, name: saveName.trim() });
-      if (edited?.id === itemId && action === "delete") setEdited(null);
+      if (edited?.id === itemId && action === "delete") {
+        setEdited(saved.variant_id ? { id: saved.variant_id, name: saved.name ?? "" } : null);
+        loadDraft(saved.profile ?? emptySearch, saved.preset_id);
+      }
       setState({ ...state, search_profile: saved });
       setCriteriaNotice({ area: "save", message: action === "activate"
         ? `Используется в поиске · ${item.name ?? `Версия ${item.version}`}`
-        : "Список вариантов обновлён." });
+        : "Список версий обновлён." });
       closeDialog();
       onChange?.();
     });
@@ -573,7 +636,7 @@ export function SearchSettings({
       <header className="page-heading">
         <div>
           <h1>
-            {page === "criteria"
+            {landing ? "Настройки поиска" : page === "criteria"
               ? "Критерии"
               : page === "sources"
                 ? "Источники"
@@ -597,13 +660,13 @@ export function SearchSettings({
         >
           Источники
         </button>
-        <button
+        {!onSection && <button
           className="button secondary"
           aria-pressed={page === "all"}
           onClick={() => choosePage("all")}
         >
           Все настройки поиска
-        </button>
+        </button>}
       </nav>
       {error && (
         <Notice>
@@ -639,16 +702,18 @@ export function SearchSettings({
           else void saveProfile(true);
         }}>
           <h2 id={`${historyId}-confirmation`}>{replaceDraft ? "Заменить несохранённые поля?" : removing
-            ? "Удалить вариант из списка?" : rename ? "Переименовать вариант" : "Новая версия профиля"}</h2>
+            ? "Удалить версию?" : rename ? "Переименовать версию" : "Новая версия поиска"}</h2>
+          {removing && <p>Критерии этой версии будут удалены. Завершённые запуски останутся в истории.</p>}
+          {showNew && <p>Создадим копию показанных критериев. Её можно отдельно выбрать для поиска.</p>}
           {(showNew || rename) && (
-            <label>Имя варианта<input aria-label="Имя варианта" required value={saveName} {...nameIssues.props("name")}
+            <label>Название версии<input aria-label="Название версии" required value={saveName} {...nameIssues.props("name")}
               onChange={(event) => { setSaveName(event.target.value); nameIssues.clear("name"); }} />
               {nameIssues.message("name")}</label>
           )}
           {error && (showNew || rename || replaceDraft || removing) && <Notice>{error}</Notice>}
           <div className="source-actions">
             <button className="button secondary" type="button" onClick={closeDialog}>{replaceDraft ? "Оставить черновик" : "Отмена"}</button>
-            <button className="button primary" type="submit" disabled={busy}>{replaceDraft ? "Заменить" : removing ? "Удалить" : "Сохранить"}</button>
+            <button className="button primary" type="submit" disabled={busy}>{replaceDraft ? "Заменить" : removing ? "Удалить" : showNew ? "Создать" : "Сохранить"}</button>
           </div>
         </form>
       </dialog>
@@ -663,19 +728,30 @@ export function SearchSettings({
           )}
           {page !== "sources" && (
             <>
+              <div className="version-heading">
+                <div>
+                  <h2>{edited?.name || state.search_profile.name || "Версия 1"}</h2>
+                  <p className="muted">Версия — сохранённый набор критериев поиска.</p>
+                  {state.search_profile.configured && <p id={`${historyId}-status`}>
+                    {edited?.id === state.search_profile.variant_id
+                      ? "Эта версия используется в поиске"
+                      : `В поиске используется ${state.search_profile.name ?? "другая версия"}`}
+                  </p>}
+                </div>
+                {state.search_profile.configured && (
+                  <button className="button secondary" type="button" onClick={() => {
+                    if (buildProfile()) setShowNew(true);
+                  }}>Создать версию</button>
+                )}
+              </div>
               <details
                 className="profile-history"
                 open={historyOpen}
                 onToggle={(event) => setHistoryOpen(event.currentTarget.open)}
               >
-                <summary aria-labelledby={historyId} aria-describedby={`${historyId}-status`}>
+                <summary aria-labelledby={historyId}>
                   <span className="profile-history-heading">
-                    <strong id={historyId}>История версий профиля</strong>
-                    <span id={`${historyId}-status`}>
-                      {state.search_profile.configured
-                        ? `В поиске используется ${state.search_profile.name ?? `версия ${state.search_profile.version}`}`
-                        : "Здесь появятся ваши сохранённые критерии"}
-                    </span>
+                    <strong id={historyId}>Другие версии</strong>
                   </span>
                 </summary>
                 <div className="profile-history-content">
@@ -693,6 +769,20 @@ export function SearchSettings({
                   )}
                 </div>
               </details>
+              <details className="settings-presets" open={cvPreview} onToggle={(event) => setCvPreview(event.currentTarget.open)}>
+                <summary>Заполнить из CV</summary>
+                <CvCriteriaPreview facts={cvFacts} templates={presets} onProfile={onProfile}
+                  onApply={(values) => {
+                    setTerms((current) => ({ ...current, ...Object.fromEntries(
+                      Object.entries(values).map(([field, value]) => [
+                        field, [...new Set([current[field] ?? "", value].join(", ").split(",")
+                          .map((term) => term.trim().toLowerCase()).filter(Boolean))].join(", "),
+                      ]),
+                    ) }));
+                    setCvPreview(false);
+                    setCriteriaNotice({ area: "save", message: "Критерии из CV добавлены в черновик. Проверьте их и сохраните." });
+                  }} />
+              </details>
               <fieldset className="settings-presets" disabled={busy}>
                 <legend>Шаблоны поиска</legend>
                 <p>Шаблон подставляет названия ролей, запросы, направления, навыки и инструменты в текущий черновик. Чтобы записать изменения, нажмите «Сохранить» внизу.</p>
@@ -707,6 +797,8 @@ export function SearchSettings({
                     const example = presets.items[preset];
                     if (!example) { issues.show({ preset: "Выберите шаблон поиска." }); return; }
                     replaceIfConfirmed(() => {
+                    setAppliedPreset(preset);
+                    setPresetChoice(null);
                       setForm((current) => ({ ...current, qa_title_fallback: example.qa_title_fallback }));
                       setTerms((current) => ({
                         ...current,
@@ -721,6 +813,7 @@ export function SearchSettings({
                   }}>
                   Применить шаблон
                 </button>
+                {activePreset && <p>На основе шаблона «{presets.labels?.[appliedPreset!] ?? appliedPreset}»{presetEdited ? " · изменён" : ""}</p>}
                 <CriteriaNotice
                   message={criteriaNotice?.area === "preset" ? criteriaNotice.message : ""}
                   onDismiss={clearCriteriaNotice}
@@ -912,9 +1005,6 @@ export function SearchSettings({
                     {dirty && <span className="criteria-dirty" role="status">Есть несохранённые изменения</span>}
                     <div className="criteria-save-actions">
                       <button className="button primary" type="submit">Сохранить</button>
-                      <button className="button secondary" type="button" onClick={() => { if (buildProfile()) setShowNew(true); }}>
-                        Сохранить как новую версию
-                      </button>
                     </div>
                   </div>
                 </fieldset>

@@ -98,6 +98,20 @@ class PublicJobRepository:
                 source_key = public_source_key(canonical_source) + ":" + (job.source_id or job.url)
             job_id = self.identity_job(connection, source_key)
             kind = canonical_source["kind"] if canonical_source else None
+            link = (
+                known_posting_link(job.url) if kind in ATS_KINDS or kind == "design_feed" else None
+            )
+            ats_key = None
+            if link and (
+                kind == "design_feed"
+                and job.source_id == link.url
+                or link.kind == kind
+                and link.board.casefold() == canonical_source["config"]["token"].casefold()
+                and link.posting == job.source_id.casefold()
+            ):
+                ats_key = f"ats:{link.url}"
+                original_id = self.identity_job(connection, ats_key)
+                job_id = job_id or original_id
             if (
                 kind == "telegram"
                 and (original_id := self.referenced_job(connection, job))
@@ -148,7 +162,7 @@ class PublicJobRepository:
                         ).hexdigest()
                         suffix += 1
             exists = connection.execute(
-                select(s.jobs.c.last_seen_at).where(s.jobs.c.id == job_id)
+                select(s.jobs.c.last_seen_at, s.jobs.c.source).where(s.jobs.c.id == job_id)
             ).first()
             if not exists:
                 inserted.add(job_id)
@@ -168,19 +182,16 @@ class PublicJobRepository:
             changes = {key: statement.excluded[key] for key in values if key != "id"}
             if job.published_at is None and exists:
                 changes.pop("published_at")
-            if not exists or not fetched_at or values["last_seen_at"] >= exists[0]:
+            owns_content = kind != "design_feed" or not exists or exists.source == job.source
+            if owns_content and (
+                not exists or not fetched_at or values["last_seen_at"] >= exists.last_seen_at
+            ):
                 connection.execute(
                     statement.on_conflict_do_update(index_elements=["id"], set_=changes)
                 )
             self.save_identity(connection, source_key, job_id)
-            if (
-                kind in ATS_KINDS
-                and (link := known_posting_link(job.url))
-                and link.kind == kind
-                and link.board.casefold() == canonical_source["config"]["token"].casefold()
-                and link.posting == job.source_id.casefold()
-            ):
-                self.save_identity(connection, f"ats:{link.url}", job_id)
+            if ats_key:
+                self.save_identity(connection, ats_key, job_id)
             job.resolved_fingerprint = job_id
         return inserted
 
@@ -254,6 +265,14 @@ class PersonalJobs(OwnedRepository):
         observation = posting_observation_key(row["id"], digest(saved_job))
         check = self.setting(connection, "posting_checks", {}).get(observation, {})
         confirmed = last_confirmed_posting(check)
+        posting = confirmed if confirmed.get("status") == "closed" else check.get("status")
+        if not posting and card.get("source", {}).get("kind") == "design_feed":
+            posting = {
+                "status": "open",
+                "evidence": "Оригинал подтверждён при получении вакансии.",
+                "checked_at": card["fetched_at"],
+                "url": saved_job["url"],
+            }
         job = (
             saved_job
             if card.get("manual") or card.get("historical")
@@ -276,7 +295,7 @@ class PersonalJobs(OwnedRepository):
             "location_code": card.get("location_code"),
             "work_time": work_time,
             "manual_version": card.get("manual_version"),
-            "posting": confirmed if confirmed.get("status") == "closed" else check.get("status"),
+            "posting": posting,
             "description_quality": (job.get("description_quality") or "fragment")
             if description
             else "missing",

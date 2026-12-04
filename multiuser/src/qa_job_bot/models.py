@@ -77,3 +77,4 @@ class MatchResult:
     reasons: list[str]
     location_status: str
     location_code: str | None = None
+    rejection: str | None = None
