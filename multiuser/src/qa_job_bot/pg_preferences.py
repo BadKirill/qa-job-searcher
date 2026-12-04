@@ -1,13 +1,13 @@
 import time
 from uuid import uuid4
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from qa_job_bot import pg_schema as s
 from qa_job_bot.pg_access import OwnedRepository, serialize
 from qa_job_bot.search_models import (
-    AGGREGATORS,
+    FIXED_SOURCES,
     SearchSpec,
     SourceSpec,
     source_identity,
@@ -23,7 +23,7 @@ class PersonalPreferences(OwnedRepository):
         kind = row["kind"]
         config = (
             {}
-            if kind in AGGREGATORS
+            if kind in FIXED_SOURCES
             else {
                 key: value
                 for key, value in raw.items()
@@ -45,10 +45,10 @@ class PersonalPreferences(OwnedRepository):
         return {
             "id": row["id"],
             "kind": kind,
-            "builtin": kind in AGGREGATORS,
+            "builtin": kind in FIXED_SOURCES,
             "description": DESCRIPTIONS.get(kind),
             "actions": ["enable", "check"]
-            if kind in AGGREGATORS
+            if kind in FIXED_SOURCES
             else ["enable", "check", "edit", "delete"],
             "enabled": row["enabled"],
             "version": row["version"],
@@ -95,6 +95,7 @@ class PersonalPreferences(OwnedRepository):
             "variant_id": variant,
             "name": named.get("name", f"Версия {variant}"),
             "deleted": named.get("deleted", False),
+            "preset_id": metadata.get("presets", {}).get(str(version)),
             "created_at": row["created_at"].isoformat(),
             "profile": row["payload"],
             "editable_profile": universal_profile(row["payload"]),
@@ -231,7 +232,7 @@ class PersonalPreferences(OwnedRepository):
         with self.write() as connection:
             row = self.active_source(connection, source_id)
             self.check_version(row["version"], expected_version)
-            if row["kind"] in AGGREGATORS and config is not None:
+            if row["kind"] in FIXED_SOURCES and config is not None:
                 raise StoreError("Параметры встроенного источника изменять нельзя.", 422)
             data = self.source_data(row)
             spec = SourceSpec(
@@ -264,7 +265,7 @@ class PersonalPreferences(OwnedRepository):
         with self.write() as connection:
             row = self.active_source(connection, source_id)
             self.check_version(row["version"], expected_version)
-            if row["kind"] in AGGREGATORS:
+            if row["kind"] in FIXED_SOURCES:
                 raise StoreError("Встроенный источник можно выключить.", 409)
             self.record_source(connection, row)
             self.record_source(connection, {**row, "version": row["version"] + 1}, deleted=True)
@@ -364,6 +365,7 @@ class PersonalPreferences(OwnedRepository):
         variant_id=None,
         name=None,
         create=False,
+        preset_id=None,
     ):
         with self.write() as connection:
             current = self.profile_data(connection)
@@ -378,23 +380,30 @@ class PersonalPreferences(OwnedRepository):
             if variant_id and (selected is None or selected["deleted"]):
                 raise StoreError("Версия профиля недоступна.", 404)
             payload = spec.model_dump()
-            if not create and current["profile"] == payload and variant_id is None:
+            previous = selected or current
+            preset_id = preset_id or previous.get("preset_id")
+            if (
+                not create
+                and previous.get("editable_profile", previous["profile"]) == payload
+                and previous.get("preset_id") == preset_id
+            ):
                 return current
-            if not create and selected and selected["editable_profile"] == payload:
-                return current
-            version = (
-                connection.execute(
-                    select(func.max(s.search_profiles.c.version)).where(
-                        self.owned(s.search_profiles)
-                    )
-                ).scalar_one()
-                or 0
-            ) + 1
+            last_version = profiles[-1]["version"] if profiles else 0
+            version = max(metadata.get("last_version", 0), last_version) + 1
+            metadata["last_version"] = version
             new_variant = str(version) if create or selected is None else selected["variant_id"]
             named = metadata["variants"].get(new_variant, {})
+            if not named and new_variant == str(version):
+                metadata["last_variant"] = (
+                    metadata.get("last_variant", len({row["variant_id"] for row in profiles})) + 1
+                )
             metadata["revisions"][str(version)] = new_variant
+            if preset_id:
+                metadata.setdefault("presets", {})[str(version)] = preset_id
             metadata["variants"][new_variant] = {
-                "name": name or named.get("name") or f"Версия {new_variant}",
+                "name": name
+                or named.get("name")
+                or (selected["name"] if selected else f"Версия {metadata.get('last_variant', 1)}"),
             }
             active = (
                 not current["configured"]
@@ -419,20 +428,28 @@ class PersonalPreferences(OwnedRepository):
                 "saved_version": version,
                 "saved_variant_id": new_variant,
                 "saved_name": metadata["variants"][new_variant]["name"],
+                "saved_preset_id": preset_id,
             }
 
     def search_profile_history(self):
-        with self.read() as connection:
+        with self.write() as connection:
             return self.profile_revisions(connection, self.profile_metadata(connection))
+
+    def search_profile_versions(self):
+        variants = {}
+        for row in self.search_profile_history():
+            variant = row["variant_id"]
+            if not row["deleted"] and not variants.get(variant, {}).get("active"):
+                variants[variant] = row
+        return list(variants.values())
 
     def change_profile_variant(self, version, action, expected_editor_version, name=None):
         with self.write() as connection:
             current = self.profile_data(connection)
             metadata = self.profile_metadata(connection)
             self.check_version(metadata["editor_version"], expected_editor_version)
-            selected = self.selectable_revision(
-                self.profile_revisions(connection, metadata), version
-            )
+            revisions = self.profile_revisions(connection, metadata)
+            selected = self.selectable_revision(revisions, version)
             variant = selected["variant_id"]
             active_changed = False
             if action == "activate":
@@ -443,9 +460,25 @@ class PersonalPreferences(OwnedRepository):
             elif action == "rename":
                 metadata["variants"][variant] = {"name": name}
             else:
-                if current.get("variant_id") == variant:
+                active_changed = current.get("variant_id") == variant
+                if active_changed and any(
+                    row["variant_id"] != variant and not row["deleted"] for row in revisions
+                ):
                     raise StoreError("Сначала выберите другой вариант для поиска.", 409)
-                metadata["variants"][variant] = {"name": selected["name"], "deleted": True}
+                removed = [row["version"] for row in revisions if row["variant_id"] == variant]
+                metadata.setdefault("last_variant", len({row["variant_id"] for row in revisions}))
+                metadata.setdefault("last_version", revisions[-1]["version"])
+                if active_changed:
+                    metadata["last_variant"] = 0
+                for number in removed:
+                    metadata["revisions"].pop(str(number), None)
+                    metadata.get("presets", {}).pop(str(number), None)
+                metadata["variants"].pop(variant, None)
+                connection.execute(
+                    delete(s.search_profiles).where(
+                        self.owned(s.search_profiles), s.search_profiles.c.version.in_(removed)
+                    )
+                )
             self.commit_profile_metadata(connection, metadata, current, active_changed)
             return self.profile_data(connection)
 

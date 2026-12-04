@@ -117,7 +117,7 @@ def test_personal_factory_uses_only_enabled_sources_and_personal_queries():
             "kind": kind,
             "enabled": True,
             "config": {}
-            if index < 5
+            if index < 5 or kind == "design_feed"
             else {"handle": "@test_channel"}
             if kind == "telegram"
             else {"url": AIR_URL}
@@ -130,11 +130,12 @@ def test_personal_factory_uses_only_enabled_sources_and_personal_queries():
     sources = build_personal_sources(rows, spec(source_queries=["engineer"]).runtime())
     assert len(sources) == len(KINDS)
     assert sources[1].queries == ("engineer",) and sources[3].queries == ("engineer",)
-    assert sources[-2].role_keywords == ("backend engineer",)
-    assert sources[-1].url == AIR_URL
+    assert sources[KINDS.index("telegram")].role_keywords == ("backend engineer",)
+    assert sources[KINDS.index("directory")].url == AIR_URL
+    assert sources[KINDS.index("design_feed")].profile.role_keywords == ("backend engineer",)
     templates = search_examples()["items"]
     qa = build_personal_sources(rows, SearchSpec.model_validate(templates["qa"]).runtime())
-    assert "sdet" in qa[-2].role_keywords
+    assert "sdet" in qa[KINDS.index("telegram")].role_keywords
     assert build_personal_sources([], spec().runtime()) == []
     assert build_personal_sources(rows, spec().runtime())[1].queries == ("backend engineer",)
     assert universal_profile(templates["developer"]) == templates["developer"]

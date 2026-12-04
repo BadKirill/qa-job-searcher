@@ -1,4 +1,51 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+export async function expectStableControls(
+  controls: Locator,
+  action: () => Promise<void>,
+  description: string,
+) {
+  const geometry = () => controls.evaluateAll((elements) => elements.flatMap((element) => {
+    if (!element.getClientRects().length) return [];
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return [{
+      name: element.getAttribute("aria-label") || element.textContent?.trim(),
+      bounds: [x + window.scrollX, y + window.scrollY, width, height],
+    }];
+  }));
+  const before = await geometry();
+  expect(before.length, description).toBeGreaterThan(0);
+  await action();
+  const after = await geometry();
+  expect(after.map(({ name }) => name), description).toEqual(before.map(({ name }) => name));
+  for (const [index, control] of before.entries()) {
+    const shift = Math.max(...control.bounds.map((value, axis) =>
+      Math.abs(value - after[index].bounds[axis])
+    ));
+    expect.soft(shift, `${description} · ${control.name}`).toBeLessThanOrEqual(1);
+  }
+}
+
+export async function inspectDisclosures(page: Page, scope: Locator, controls: Locator) {
+  for (const summary of await scope.locator("details > summary").all()) {
+    if (!await summary.isVisible()) continue;
+    const details = summary.locator("..");
+    if (await details.getAttribute("open") !== null) continue;
+    await summary.scrollIntoViewIfNeeded();
+    const label = (await summary.textContent())?.trim() ?? "";
+    await expectStableControls(controls, async () => {
+      await summary.click();
+      await expect(details).toHaveAttribute("open", "");
+      await expect(page.getByRole("status").filter({ hasText: /^Загружаем/ })).toHaveCount(0);
+    }, label);
+    await expectLayoutIntegrity(page);
+    await inspectDisclosures(page, details, controls);
+    await expectStableControls(controls, async () => {
+      await summary.click();
+      await expect(details).not.toHaveAttribute("open", "");
+    }, `Закрытие · ${label}`);
+  }
+}
 
 export async function expectSearchResultsOrder(page: Page, requiresPagination = false) {
   await expect(page.locator(".job-list")).toBeVisible();
@@ -16,7 +63,7 @@ export async function expectSearchResultsOrder(page: Page, requiresPagination = 
       jobs: bounds(".job-list"),
       pagination: bounds(".pagination"),
       history: bounds(".search-history"),
-      sources: bounds(".search-run-summary"),
+      sources: bounds("section.search-run-summary"),
     };
   });
   if (requiresPagination) expect(pagination).not.toBeNull();

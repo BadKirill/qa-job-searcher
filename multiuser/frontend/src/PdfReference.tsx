@@ -142,7 +142,7 @@ export function PdfReference({
     <section className="pdf-reference" aria-label="Исходный PDF">
       <header className="pdf-reference-heading">
         <div>
-          <span className="eyebrow">СВЕРЬТЕСЬ С ОРИГИНАЛОМ</span>
+          <span>Сверьтесь с оригиналом</span>
           <h3>Исходный PDF</h3>
           <p>{template.filename}</p>
         </div>

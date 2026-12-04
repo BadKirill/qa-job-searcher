@@ -158,6 +158,7 @@ class Generation(Input):
     kind: Literal["cv", "cover_letter"]
     language: Literal["en", "auto"]
     request_id: Text
+    posting_mode: Literal["verify", "saved"] | None = None
 
 
 def public_template(template: dict | None) -> dict | None:
@@ -709,6 +710,7 @@ def create_app(
                 data.snapshot_id,
                 data.run_id,
                 data.conversation_id,
+                data.posting_mode,
             )
         request = {
             "operation": "document",

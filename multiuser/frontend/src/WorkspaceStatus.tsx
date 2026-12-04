@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
-import { errorMessage, request } from "./api";
-import { Loading, Notice } from "./components";
+import { errorMessage, request, taskLabel } from "./api";
+import { formatCreatedAt, Loading, Notice } from "./components";
+import type { Task } from "./types";
 import { useRefreshEffect } from "./useRefreshEffect";
 
 export type WorkspaceSummary = {
@@ -21,16 +22,23 @@ export type WorkspaceSummary = {
     cooldown_until: number;
   };
 };
-export type SetupPage = "criteria" | "sources" | "profile" | "usage";
+export type SetupPage = "criteria" | "sources" | "profile" | "usage" | "active";
+const attentionStatuses = new Set(["needs_input", "blocked", "failed"]);
+const taskNames: Record<string, string> = {
+  search: "Поиск вакансий", cv: "Подготовка CV", cover_letter: "Сопроводительное письмо",
+  posting_check: "Проверка объявления", chat: "Сообщение помощнику",
+};
 
 export function WorkspaceStatus({
   revision,
   onNavigate,
   showSetup = true,
+  tasks = [],
 }: {
   revision: number;
   onNavigate: (page: SetupPage) => void;
   showSetup?: boolean;
+  tasks?: Task[];
 }) {
   const [summary, setSummary] = useState<WorkspaceSummary | null>(null);
   const [error, setError] = useState("");
@@ -47,6 +55,7 @@ export function WorkspaceStatus({
   }, []);
   useRefreshEffect(loadSummary, revision + retry);
   const setup = summary?.setup;
+  const attention = tasks.filter((task) => attentionStatuses.has(task.status));
   const sourcesReady =
     !!setup &&
     setup.enabled_sources > 0 &&
@@ -88,7 +97,25 @@ export function WorkspaceStatus({
             {summary.queue.queued > 0 && <span>Заданий в очереди: {summary.queue.queued}</span>}
             {summary.queue.active > 0 && <span>Заданий выполняется: {summary.queue.active}</span>}
             {summary.queue.attention > 0 && (
-              <span>Требуют внимания: {summary.queue.attention}</span>
+              <details className="attention-tasks">
+                <summary>Проблемные задания · {summary.queue.attention}</summary>
+                <div className="attention-panel">
+                  <ul>{attention.map((task) => {
+                    const page = task.kind === "search" ? "sources"
+                      : task.status === "needs_input" && !task.job_id ? "profile" : "active";
+                    return <li key={task.id}>
+                      <strong>{taskNames[task.kind] ?? "Задание"}</strong>
+                      {task.input_summary?.job_title && <p>{task.input_summary.job_title}</p>}
+                      <p>{task.error || taskLabel(task.status, task.kind)} · {formatCreatedAt(task.created_at)}</p>
+                      <button type="button" className="text-button" onClick={() => onNavigate(page)}>
+                        {page === "sources" ? "Проверить источники" : page === "profile"
+                          ? "Открыть эталон CV" : "Перейти к вакансиям"}
+                      </button>
+                    </li>;
+                  })}</ul>
+                  {attention.length < summary.queue.attention && <p>Показаны задания из последних 200 операций.</p>}
+                </div>
+              </details>
             )}
             <button className="text-button" onClick={() => onNavigate("usage")}>
               OpenAI за сутки: {summary.usage.used_calls} из{" "}

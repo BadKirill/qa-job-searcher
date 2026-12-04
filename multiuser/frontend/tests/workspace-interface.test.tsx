@@ -37,6 +37,30 @@ function summary(overrides: Partial<WorkspaceSummary> = {}): WorkspaceSummary {
 }
 afterEach(() => window.history.replaceState(null, "", "/"));
 
+test("problematic tasks reveal their causes and relevant workspace actions", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(summary({
+    queue: { queued: 0, active: 0, attention: 4 },
+  })))));
+  const tasks = [
+    { id: "search", kind: "search", status: "failed", error: "Источник недоступен" },
+    { id: "cv", kind: "cv", status: "needs_input" },
+    { id: "doc", kind: "cover_letter", status: "blocked", job_id: "job",
+      input_summary: { job_title: "Product Designer" } },
+    { id: "other", kind: "future", status: "failed" },
+    { id: "ready", kind: "cv", status: "ready" },
+  ].map((task) => ({ ...task, created_at: "2026-12-04T08:00:00Z", artifacts: [] }));
+  const navigate = vi.fn();
+  render(<WorkspaceStatus revision={0} tasks={tasks} onNavigate={navigate} showSetup={false} />);
+  await userEvent.click(await screen.findByText("Проблемные задания · 4"));
+  expect(screen.getByText("Источник недоступен", { exact: false })).toBeVisible();
+  expect(screen.getByText("Product Designer")).toBeVisible();
+  expect(screen.getByText("Задание", { exact: true })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Проверить источники" }));
+  await userEvent.click(screen.getByRole("button", { name: "Открыть эталон CV" }));
+  await userEvent.click(screen.getAllByRole("button", { name: "Перейти к вакансиям" })[0]);
+  expect(navigate.mock.calls).toEqual([["sources"], ["profile"], ["active"]]);
+});
+
 it("guides a new account through personal criteria, sources and CV while showing real queue counts", async () => {
   let data = summary();
   vi.stubGlobal(
@@ -47,7 +71,7 @@ it("guides a new account through personal criteria, sources and CV while showing
   const { rerender } = render(<WorkspaceStatus revision={0} onNavigate={navigate} />);
   await screen.findByRole("heading", { name: "Подготовьте личный кабинет" });
   expect(screen.getByLabelText("Личная очередь")).toHaveTextContent(
-    "Заданий в очереди: 2Заданий выполняется: 1Требуют внимания: 1",
+    "Заданий в очереди: 2Заданий выполняется: 1Проблемные задания · 1",
   );
   expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
   expect(screen.getByText(/Личный лимит OpenAI исчерпан/)).toBeInTheDocument();
@@ -320,7 +344,8 @@ it("updates the displayed user name without changing the account and preserves a
     return original(path, options);
   });
   render(<App />);
-  await screen.findByRole("button", { name: "Аккаунт и доступ" });
+  await screen.findByLabelText(/^Меню аккаунта ·/);
+  await userEvent.click(await screen.findByLabelText(/^Меню аккаунта ·/));
   await userEvent.click(
     screen.getByRole("button", { name: "Аккаунт и доступ" }),
   );
@@ -337,7 +362,7 @@ it("updates the displayed user name without changing the account and preserves a
       "Designer Example",
     ),
   );
-  expect(screen.getByLabelText("Личный аккаунт")).toHaveTextContent("D");
+  expect(screen.getByLabelText("Текущий пользователь")).toHaveTextContent(/^D/);
 });
 
 it("coalesces live updates while a profile response is pending and ignores closed SSE callbacks", async () => {
@@ -357,7 +382,7 @@ it("coalesces live updates while a profile response is pending and ignores close
     return original(path, options);
   });
   const mounted = render(<Workspace user={member} onLogout={vi.fn()} />);
-  await screen.findByRole("button", { name: "Аккаунт и доступ" });
+  await screen.findByLabelText(/^Меню аккаунта ·/);
   const events = TestEvents.latest;
   const countBefore = backend.calls.length;
   const before = backend.calls.filter((call) => call.path === "/profile").length;
@@ -368,8 +393,9 @@ it("coalesces live updates while a profile response is pending and ignores close
   await act(async () => events.change?.());
   expect(firstSignal?.aborted).toBe(false);
   expect(backend.calls.filter((call) => call.path === "/profile")).toHaveLength(before);
+  await userEvent.click(await screen.findByLabelText(/^Меню аккаунта ·/));
   await userEvent.click(
-    screen.getByRole("button", { name: "Профиль и шаблон" }),
+    screen.getByRole("button", { name: "Эталон CV" }),
   );
   const old = structuredClone(backend.state.profile);
   old.active!.filename = "Stale private CV.docx";

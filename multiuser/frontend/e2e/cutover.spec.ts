@@ -1,3 +1,4 @@
+import { openWorkspacePage } from "./workspace-navigation";
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, rmSync } from "node:fs";
@@ -78,6 +79,7 @@ test("maintenance, verified import and two-account pilot preserve history and re
   await expect(
     page.getByRole("heading", { name: "Плановое обслуживание" }),
   ).toBeVisible();
+  await expect(page.locator("html")).toHaveCSS("scrollbar-gutter", "auto");
   expect(
     (await page.request.post("/api/search-runs", { data: {} })).status(),
   ).toBe(503);
@@ -161,9 +163,7 @@ test("maintenance, verified import and two-account pilot preserve history and re
       })
     ).status(),
   ).toBe(409);
-  await page
-    .getByRole("button", { name: "Аккаунт и доступ", exact: true })
-    .click();
+  await openWorkspacePage(page, "Аккаунт и доступ");
   await page
     .getByRole("button", { name: "Состояние закрытого пилота" })
     .click();

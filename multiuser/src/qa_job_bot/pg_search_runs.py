@@ -1,4 +1,5 @@
 import copy
+from collections import Counter
 from dataclasses import replace
 from uuid import uuid4
 
@@ -38,6 +39,7 @@ class PersonalSearchRuns(OwnedRepository):
             raise StoreError("В одном поиске можно включить не более 128 источников.", 409)
         inputs = {
             "profile_version": state["search_profile"]["version"],
+            "profile_name": state["search_profile"].get("name"),
             "profile_id": state["search_profile"]["id"],
             "profile_generation": state["search_profile"]["generation"],
             "sources_version": state["sources"]["version"],
@@ -182,10 +184,14 @@ class PersonalSearchRuns(OwnedRepository):
             ) or any(batch.source not in inputs["sources"] for batch in batches):
                 raise StoreError("Источники не соответствуют входу поиска.", 409)
             matches, sources, seen, ats_seen = {}, [], set(), set()
+            rejected = {}
+            closed_by_source = {}
             source_order = {batch.source["id"]: index for index, batch in enumerate(batches)}
             now = utcnow()
             for batch in sorted(batches, key=lambda batch: batch.source["kind"] not in ATS_KINDS):
                 source = batch.source
+                if batch.closed_urls:
+                    closed_by_source[source["id"]] = batch.closed_urls
                 fetch_id = str(uuid4())
                 info = {
                     "id": source["id"],
@@ -200,6 +206,8 @@ class PersonalSearchRuns(OwnedRepository):
                     "cached": False,
                     "count": len(batch.jobs),
                 }
+                if batch.snapshot_date is not None:
+                    info["snapshot_date"] = batch.snapshot_date
                 sources.append(info)
                 connection.execute(
                     s.source_fetches.insert().values(
@@ -227,9 +235,14 @@ class PersonalSearchRuns(OwnedRepository):
                     seen.add(job.fingerprint)
                     if source["kind"] in ATS_KINDS:
                         ats_seen.add(job.fingerprint)
-                    elif source["kind"] == "telegram" and job.fingerprint in ats_seen:
+                    elif (
+                        source["kind"] in {"telegram", "design_feed"}
+                        and job.fingerprint in ats_seen
+                    ):
                         continue
                     result = personal_match(job, source, profile, day=now.date())
+                    if result.rejection:
+                        rejected.setdefault(job.fingerprint, result.rejection)
                     if result.accepted:
                         card = {
                             "job": public_payload(job),
@@ -268,6 +281,8 @@ class PersonalSearchRuns(OwnedRepository):
                 source = source_map.get(provenance.get("id"))
                 if not source or provenance.get("key") != source_key(source):
                     continue
+                if old["job"].get("url") in closed_by_source.get(source["id"], ()):
+                    continue
                 result = personal_match(load_job(old["job"]), source, profile, day=now.date())
                 if result.accepted:
                     matches[job_id] = {
@@ -292,6 +307,18 @@ class PersonalSearchRuns(OwnedRepository):
                     ),
                     key,
                 ),
+            )
+            rejected_counts = Counter(
+                reason for job_id, reason in rejected.items() if job_id not in matches
+            )
+            hidden = Counter(
+                "archived" if archived else "applied"
+                for archived, applied in connection.execute(
+                    select(s.states.c.archived_at, s.states.c.applied_at).where(
+                        self.owned(s.states), s.states.c.job_id.in_(ids)
+                    )
+                )
+                if archived or applied
             )
             for position, job_id in enumerate(ids):
                 card = matches[job_id]
@@ -342,6 +369,14 @@ class PersonalSearchRuns(OwnedRepository):
                 "published": published,
                 "run_id": task["id"],
                 "outcome": outcome,
+                "diagnostics": {
+                    "fetched": sum(source["count"] for source in sources),
+                    "duplicates": sum(source["count"] for source in sources) - len(seen),
+                    "rejected": dict(rejected_counts),
+                    "retained": sum(job_id not in seen for job_id in ids),
+                    "archived": hidden["archived"],
+                    "applied": hidden["applied"],
+                },
             }
             payload = {
                 **run["payload"],

@@ -1,9 +1,10 @@
+import { openWorkspacePage } from "./workspace-navigation";
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { expectReadableColors } from "./visual-accessibility";
-import { expectLayoutIntegrity } from "./layout-integrity";
+import { expectLayoutIntegrity, expectStableControls } from "./layout-integrity";
 
 const password = "e2e-owner-password-2026";
 const cvPath = path.resolve("../tests/fixtures/candidate.docx");
@@ -123,7 +124,7 @@ test("template setup, persistent web conversation, confirmed facts and downloada
   });
   await card.getByRole("button", { name: "Сделать CV", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Профиль и шаблон" }),
+    page.getByRole("heading", { name: "Эталон CV" }),
   ).toBeVisible();
   await page.getByLabel("Файл эталонного CV").setInputFiles({
     name: "unsafe.html",
@@ -154,9 +155,7 @@ test("template setup, persistent web conversation, confirmed facts and downloada
     page.getByText("Я могу помочь с шаблоном.", { exact: false }),
   ).toBeVisible();
   await page.reload();
-  await page
-    .getByRole("button", { name: "Профиль и шаблон", exact: true })
-    .click();
+  await openWorkspacePage(page, "Эталон CV");
   await page
     .getByRole("button", { name: /candidate.docx.*Продолжить/ })
     .click();
@@ -202,10 +201,10 @@ test("template setup, persistent web conversation, confirmed facts and downloada
   const content = card.getByRole("region", { name: "Проверенное содержание документа" });
   await expect(content).toBeVisible();
   await expect(content.locator("p").filter({ hasText: "QA Engineer at Example Labs" })).toBeVisible();
-  await card.getByText("Подтверждённые факты").nth(1).click();
-  await expect(
-    content.locator("li").filter({ hasText: "QA Engineer at Example Labs from 2020 to 2024." }),
-  ).toBeVisible();
+  const evidence = page.locator("li").filter({ hasText: "QA Engineer at Example Labs from 2020 to 2024." });
+  const citedFacts = content.locator("details").filter({ has: evidence });
+  await citedFacts.getByText("Подтверждённые факты", { exact: true }).click();
+  await expect(citedFacts.locator("li").filter({ hasText: "QA Engineer at Example Labs" })).toBeVisible();
   const preview = card.getByRole("link", { name: "Просмотреть PDF" });
   await expect(preview).toBeVisible();
   const previewResponse = await page.request.get(await preview.getAttribute("href") ?? "");
@@ -323,16 +322,12 @@ test("conflicting template activation preserves the newest confirmed version", a
   context,
 }) => {
   await signIn(page);
-  await page
-    .getByRole("button", { name: "Профиль и шаблон", exact: true })
-    .click();
+  await openWorkspacePage(page, "Эталон CV");
   await page.getByLabel("Файл эталонного CV").setInputFiles(cvPath);
   await page.getByRole("checkbox").check();
   const other = await context.newPage();
   await other.goto("/");
-  await other
-    .getByRole("button", { name: "Профиль и шаблон", exact: true })
-    .click();
+  await openWorkspacePage(other, "Эталон CV");
   await other.getByLabel("Файл эталонного CV").setInputFiles(cvPath);
   await other.getByRole("checkbox").check();
   await other
@@ -393,9 +388,7 @@ test("mobile layout stays within viewport and logout closes access", async ({
     path: "test-results/jobs-mobile.png",
     fullPage: false,
   });
-  await page
-    .getByRole("button", { name: "Выйти из аккаунта", exact: true })
-    .click();
+  await openWorkspacePage(page, "Выйти из аккаунта");
   await expect(
     page.getByRole("heading", { name: "Вход в getCareer" }),
   ).toBeVisible();
@@ -414,9 +407,7 @@ test("PDF references preserve paragraphs, show original pages and require confir
 }) => {
   await signIn(page);
   const before = await (await page.request.get("/api/profile")).json();
-  await page
-    .getByRole("button", { name: "Профиль и шаблон", exact: true })
-    .click();
+  await openWorkspacePage(page, "Эталон CV");
   const upload = page.waitForResponse(
     (response) =>
       response.url().endsWith("/api/template-drafts") &&
@@ -446,6 +437,17 @@ test("PDF references preserve paragraphs, show original pages and require confir
       image.evaluate((element) => (element as HTMLImageElement).naturalWidth),
     )
     .toBeGreaterThan(0);
+  const pdfDisclosure = page.locator(".pdf-pages > summary");
+  const pdfActions = page.locator(".pdf-reference-actions button, .pdf-reference-actions a");
+  await pdfDisclosure.scrollIntoViewIfNeeded();
+  await expectStableControls(pdfActions, async () => {
+    await pdfDisclosure.click();
+    await expect(image).toBeHidden();
+  }, "Закрытие страниц PDF");
+  await expectStableControls(pdfActions, async () => {
+    await pdfDisclosure.click();
+    await expect(image).toBeVisible();
+  }, "Открытие страниц PDF");
   await page
     .getByRole("button", { name: /^Показать источник: страница 2, блок/ })
     .first()
@@ -526,7 +528,7 @@ test("PDF references preserve paragraphs, show original pages and require confir
     page.getByText("Черновик сохранён.", { exact: false }),
   ).toBeVisible();
   const saved = await (await page.request.get("/api/profile")).json();
-  expect(saved.active.id).toBe(before.active.id);
+  expect(saved.active?.id ?? null).toBe(before.active?.id ?? null);
   const savedDraft = saved.drafts.find(
     (item: { id: string }) => item.id === draft.id,
   );

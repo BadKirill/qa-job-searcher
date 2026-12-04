@@ -173,7 +173,7 @@ export function Profile({
     <div className="profile-page">
       <div className="page-heading">
         <div>
-          <h1>Профиль и шаблон</h1>
+          <h1>Эталон CV</h1>
           <p className="muted">
             Проверьте факты из резюме и задайте правила для откликов.
           </p>
@@ -199,7 +199,6 @@ export function Profile({
           <Icon name="file" size={32} />
         </div>
         <div className="template-summary-text">
-          <p className="eyebrow">ЭТАЛОННОЕ CV</p>
           <h2>
             {profile.active
               ? profile.active.filename
@@ -207,7 +206,7 @@ export function Profile({
           </h2>
           <p className="muted">
             {profile.active
-              ? `${profile.active.facts.length} подтверждённых фактов · CV на английском`
+              ? `${profile.active.facts.length} подтверждённых фактов`
               : "Загрузите CV и проверьте извлечённые факты. Мы сохраним их как основу для ваших документов."}
           </p>
           {profile.active && (
@@ -216,7 +215,15 @@ export function Profile({
               Активный эталон
             </span>
           )}
+          <details className="template-format-note muted">
+            <summary>Как переносится оформление CV</summary>
+            <p>Приложение переносит шрифт, поля и размер страницы одноколоночного CV.
+              Страницы исходного PDF доступны для визуального сравнения. Сложные
+              таблицы, колонки и фотографии могут отличаться в готовом документе.</p>
+          </details>
+          <p className="muted">CV всегда на английском. Сопроводительное письмо — на языке вакансии.</p>
         </div>
+        <div className="template-actions">
         <button
           className="button primary"
           onClick={() => input.current?.click()}
@@ -232,17 +239,8 @@ export function Profile({
         </button>
         <small>PDF или DOCX, до 10 МБ</small>
         {issues.message("file")}
-      </section>
-      <details className="template-format-note muted small">
-        <summary>Как переносится оформление CV</summary>
-        <p>Приложение переносит шрифт, поля и размер страницы одноколоночного CV.
-          Страницы исходного PDF доступны для визуального сравнения. Сложные
-          таблицы, колонки и фотографии могут отличаться в готовом документе.</p>
-      </details>
-      <div className="language-note">
-        <Icon name="check" size={16} />
-        <span>CV всегда на английском. Cover letter — на языке вакансии.</span>
       </div>
+      </section>
       {!draft && profile.active && /\.pdf$/i.test(profile.active.filename) && (
         <PdfReference
           key={profile.active.id}
@@ -376,10 +374,6 @@ export function Profile({
               />
               {issues.message("instructions")}
             </label>
-            <details className="source-preview">
-              <summary>Исходный текст CV</summary>
-              <pre>{draft.extracted_text}</pre>
-            </details>
             <label className="confirm-checkbox">
               <input
                 type="checkbox"
@@ -412,6 +406,10 @@ export function Profile({
                 До сохранения нового эталона используется текущая версия.
               </p>
             )}
+            <details className="source-preview">
+              <summary>Исходный текст CV</summary>
+              <pre>{draft.extracted_text}</pre>
+            </details>
           </section>
           <div className="profile-side-panel" ref={sidePanel}>
             {/\.pdf$/i.test(draft.filename) && (
@@ -433,7 +431,7 @@ export function Profile({
         </div>
       ) : !profile.active && (
         <section className="profile-help">
-          <span className="eyebrow">КАК ЭТО РАБОТАЕТ</span>
+          <span>Как это работает</span>
           <div>
             <article>
               <span>01</span>

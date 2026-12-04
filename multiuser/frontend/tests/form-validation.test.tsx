@@ -78,6 +78,8 @@ test("manual vacancy checks both entry points and displays field-specific server
   fill("Ссылка на вакансию", "not-a-url");
   submit("Получить предпросмотр");
   issue("Ссылка на вакансию", "Укажите публичную ссылку HTTPS без данных входа.");
+  fireEvent.click(screen.getByRole("button", { name: "Вставить текст вакансии" }));
+  fireEvent.click(screen.getByRole("button", { name: "Заполнить вручную" }));
   submit("Сохранить вакансию");
   issue("Название вакансии", "Введите название вакансии.");
   issue("Компания", "Введите название компании.");

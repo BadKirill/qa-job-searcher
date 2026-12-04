@@ -1,10 +1,11 @@
+import { openWorkspacePage } from "./workspace-navigation";
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Task } from "../src/types";
 import { expectFocusAtEdge, expectReadableColors } from "./visual-accessibility";
-import { expectLayoutIntegrity, expectSearchResultsOrder } from "./layout-integrity";
+import { expectLayoutIntegrity, expectSearchResultsOrder, expectStableControls, inspectDisclosures } from "./layout-integrity";
 
 const origin = "http://127.0.0.1:8014";
 const password = "accounts-synthetic-password";
@@ -17,9 +18,7 @@ test("administrator inspects live operational counts while members cannot open d
   expect(health.status()).toBe(200);
   expect(await health.json()).toEqual({ ready: true });
   await signIn(page);
-  await page
-    .getByRole("button", { name: "Аккаунт и доступ", exact: true })
-    .click();
+  await openWorkspacePage(page, "Аккаунт и доступ");
   await page
     .getByRole("button", { name: "Расписание и лимиты", exact: true })
     .click();
@@ -45,9 +44,7 @@ test("administrator inspects live operational counts while members cannot open d
   try {
     const member = await context.newPage();
     await accept(member, invitation.token);
-    await member
-      .getByRole("button", { name: "Аккаунт и доступ", exact: true })
-      .click();
+    await openWorkspacePage(member, "Аккаунт и доступ");
     await member
       .getByRole("button", { name: "Расписание и лимиты", exact: true })
       .click();
@@ -86,7 +83,7 @@ async function signIn(page: Page, login = "admin", secret = password) {
     })
     .click();
   await expect(
-    page.getByRole("button", { name: "Аккаунт и доступ", exact: true }),
+    page.getByLabel(/^Меню аккаунта ·/),
   ).toBeVisible();
 }
 
@@ -117,7 +114,7 @@ async function accept(page: Page, token: string) {
     .getByRole("button", { name: "Принять приглашение", exact: true })
     .click();
   await expect(
-    page.getByRole("button", { name: "Аккаунт и доступ" }),
+    page.getByLabel(/^Меню аккаунта ·/),
   ).toBeVisible();
 }
 
@@ -128,15 +125,17 @@ test("search templates update a named draft, and only the bottom save records a 
   try {
     const member = await context.newPage();
     await accept(member, invitation.token);
-    const openCriteria = () => member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    const openCriteria = () => openWorkspacePage(member, "Настройки поиска");
     await openCriteria();
     const examples = member.getByLabel("Шаблон поиска", { exact: true });
     const roles = member.getByLabel("Названия ролей и синонимы");
     const designRoles = "product designer, ux designer, ui/ux designer, продуктовый дизайнер";
+    const designAliases = `${designRoles}, designer product, ux/ui designer, ui designer`;
     const templates = member.getByRole("group", { name: "Шаблоны поиска" });
     const saveBar = member.locator(".criteria-save-bar");
     const save = saveBar.getByRole("button", { name: "Сохранить", exact: true });
-    const saveNew = saveBar.getByRole("button", { name: "Сохранить как новую версию" });
+    const create = member.getByRole("button", { name: "Создать версию", exact: true });
+    await expect(create).toHaveCount(0);
     await examples.selectOption("designer");
     await templates.getByRole("button", { name: "Применить шаблон" }).click();
     const applied = templates.getByRole("status");
@@ -145,7 +144,7 @@ test("search templates update a named draft, and only the bottom save records a 
     await expect(saveBar.getByText(/^Шаблон применён/)).toHaveCount(0);
     await templates.getByRole("button", { name: "Закрыть уведомление" }).click();
     await expect(applied).toBeEmpty();
-    await expect(roles).toHaveValue(designRoles);
+    await expect(roles).toHaveValue(designAliases);
     await expect(member.getByLabel("Навыки и инструменты")).toHaveValue(/figma, figjam, prototyping/);
     await expect(member.getByLabel("Приоритетные направления")).toHaveValue(/design systems/);
     await member.getByText("Дополнительные настройки", { exact: true }).click();
@@ -155,6 +154,7 @@ test("search templates update a named draft, and only the bottom save records a 
     await expect(saveBar).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(saveBar).toHaveCSS("border-top-width", "0px");
     await expect(saveBar).toHaveCSS("pointer-events", "none");
+    await expect(member.locator("html")).toHaveCSS("scrollbar-gutter", "stable");
     const bottomGap = () => saveBar.evaluate((element) => Math.round(innerHeight - element.getBoundingClientRect().bottom));
     for (const width of [320, 390, 1440]) {
       await member.setViewportSize({ width, height: 720 });
@@ -165,66 +165,43 @@ test("search templates update a named draft, and only the bottom save records a 
       await expect.poll(() => member.evaluate(() => window.scrollY)).toBeGreaterThan(scrollBefore);
       await expect.poll(bottomGap).toBe(16);
       await expect(save).toBeInViewport({ ratio: 1 });
-      await expect(saveNew).toBeInViewport({ ratio: 1 });
-      if (width >= 390) {
-        expect((await save.boundingBox())!.y).toBeCloseTo((await saveNew.boundingBox())!.y, 0);
-      }
-      expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      const { scrollWidth, clientWidth } = await member.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      }));
+      expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
     }
     await member.setViewportSize({ width: 390, height: 844 });
     await member.getByLabel("Англоязычные").check();
     await member.getByLabel("Порог совпадения с критериями").fill("50");
-    await saveNew.click();
-    let dialog = member.getByRole("dialog", { name: "Новая версия профиля" });
-    await dialog.getByLabel("Имя варианта").fill("Дизайн продукта");
-    await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
-    await expect(member.getByText(/^Сохранено · Дизайн продукта/)).toBeVisible();
+    await save.click();
+    await expect(member.getByText(/^Сохранено · Версия 1/)).toBeVisible();
     await member.reload();
-    await openCriteria();
-    await expect(roles).toHaveValue(designRoles);
-    await expect(examples).toHaveValue("");
-    await member.getByLabel("Порог совпадения с критериями").scrollIntoViewIfNeeded();
-    await expect(member.getByRole("button", { name: "Сохранить", exact: true })).toBeInViewport();
-    await examples.selectOption("frontend");
-    await expect(roles).toHaveValue(designRoles);
-    await member.getByRole("button", { name: "Применить шаблон" }).click();
-    await expect(roles).toHaveValue(/frontend engineer, frontend developer/);
-    await expect(member.getByLabel("Навыки и инструменты")).toHaveValue(/typescript, javascript, react/);
-    await expect(member.getByLabel("Англоязычные")).toBeChecked();
-    await expect(member.getByLabel("Порог совпадения с критериями")).toHaveValue("50");
-    await roles.press("Enter");
-    const history = async () => (await (await member.request.get(`${origin}/api/search-profile/history`)).json()).items;
-    const before = await history();
-    expect(before).toHaveLength(1);
-    expect(before[0].profile.role_keywords).toContain("product designer");
-    await member.getByRole("button", { name: "Сохранить", exact: true }).click();
-    await expect(member.getByText(/^Сохранено · Дизайн продукта/)).toBeVisible();
-    const after = await history();
-    expect(after).toHaveLength(2);
-    expect(after[1]).toMatchObject({ variant_id: before[0].variant_id, active: true, profile: { min_score: 50, working_languages: ["en"] } });
-    await member.getByText("История версий профиля", { exact: true }).click();
-    const version = member.locator(".profile-versions [data-version='1']");
-    await version.locator("summary").click();
-    await version.getByRole("button", { name: "Редактировать эту версию" }).click();
-    await expect(roles).toHaveValue(designRoles);
-    await version.getByRole("button", { name: "Использовать в поиске" }).click();
-    await expect(version).toHaveAttribute("data-active", "true");
-    const saved = await (await member.request.get(`${origin}/api/search-profile`)).json();
-    expect(saved.version).toBe(1);
-    await member.getByRole("button", { name: "Сохранить как новую версию" }).click();
-    dialog = member.getByRole("dialog", { name: "Новая версия профиля" });
-    await dialog.getByLabel("Имя варианта").fill("Другой вариант");
-    await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await expect(roles).toHaveValue(designAliases);
+    await expect(examples).toHaveValue("designer");
+    await roles.fill("product designer, designer product");
+    await save.click();
+    await expect(member.getByText(/^Сохранено · Версия 1/)).toBeVisible();
+    await expect(member.getByText(/На основе шаблона.*изменён/)).toBeVisible();
+    const versions = async () => (await (await member.request.get(`${origin}/api/search-profile/versions`)).json()).items;
+    expect(await versions()).toHaveLength(1);
+    expect((await versions())[0]).toMatchObject({ name: "Версия 1", preset_id: "designer", active: true });
+    await create.click();
+    let dialog = member.getByRole("dialog", { name: "Новая версия поиска" });
+    await dialog.getByLabel("Название версии").fill("Другой вариант");
+    await dialog.getByRole("button", { name: "Создать", exact: true }).click();
     await expect(member.getByText(/^Сохранено · Другой вариант/)).toBeVisible();
-    const third = member.locator(".profile-versions [data-version='3']");
-    await third.locator("summary").click();
-    await third.getByRole("button", { name: "Удалить вариант" }).click();
-    dialog = member.getByRole("dialog", { name: "Удалить вариант из списка?" });
+    await member.getByText("Другие версии", { exact: true }).click();
+    const row = member.locator(".profile-versions li").filter({ hasText: "Другой вариант" }).first();
+    await row.locator("summary").click();
+    await row.getByRole("button", { name: "Удалить вариант" }).click();
+    dialog = member.getByRole("dialog", { name: "Удалить версию?" });
     await dialog.getByRole("button", { name: "Отмена" }).click();
-    await expect(third).toBeVisible();
-    await third.getByRole("button", { name: "Удалить вариант" }).click();
+    await expect(row).toBeVisible();
+    await row.getByRole("button", { name: "Удалить вариант" }).click();
     await dialog.getByRole("button", { name: "Удалить" }).click();
-    await expect(third).toHaveCount(0);
+    await expect(row).toHaveCount(0);
+    expect(await versions()).toHaveLength(1);
   } finally {
     await context.close();
   }
@@ -241,13 +218,21 @@ async function applyExample(page: Page, preset: string) {
   await page.getByRole("button", { name: "Применить шаблон" }).click();
   await page.getByRole("button", { name: "Сохранить", exact: true }).click();
   await expect(page.getByText(/^Сохранено ·/)).toBeVisible();
+  await openSources(page);
   await page.getByRole("button", { name: "Подключить рекомендованный набор" }).click();
   await page.getByRole("dialog", { name: "Рекомендованные источники" })
     .getByRole("button", { name: "Подключить", exact: true }).click();
   await expect(page.getByText("Подключено источников · 5")).toBeVisible();
 }
 
+async function openSources(page: Page) {
+  const heading = page.getByRole("heading", { name: "Источники", level: 1, exact: true });
+  if (!await heading.isVisible()) await page.getByRole("button", { name: "Источники", exact: true }).click();
+}
+
 async function addBoard(page: Page, token: string, name?: string, region = "global") {
+  const fromCriteria = !await page.getByRole("heading", { name: "Источники", level: 1, exact: true }).isVisible();
+  await openSources(page);
   await page.getByRole("button", { name: "Указать параметры вручную" }).click();
   const dialog = page.getByRole("dialog", { name: "Добавить подключение" });
   await dialog.getByLabel("Тип источника").selectOption("lever");
@@ -256,6 +241,7 @@ async function addBoard(page: Page, token: string, name?: string, region = "glob
   await dialog.getByLabel("Регион").selectOption(region);
   await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
   await expect(page.getByText("Источник сохранён.")).toBeVisible();
+  if (fromCriteria) await page.getByRole("button", { name: "Критерии", exact: true }).click();
 }
 
 function pythonBytes(script: string, input?: Buffer) {
@@ -272,9 +258,7 @@ async function activatePersonalCV(
   experience: string,
   filename = `${name}.docx`,
 ) {
-  await page
-    .getByRole("button", { name: "Профиль и шаблон", exact: true })
-    .click();
+  await openWorkspacePage(page, "Эталон CV");
   const buffer = pythonBytes(
     `import io,sys\nfrom docx import Document\nd=Document()\nd.add_paragraph(${JSON.stringify(name)})\nd.add_paragraph(${JSON.stringify(experience)})\nb=io.BytesIO()\nd.save(b)\nsys.stdout.buffer.write(b.getvalue())`,
   );
@@ -330,9 +314,7 @@ test("two professions generate independent documents, revise their own chats and
     ];
     for (const [index, person] of people.entries()) {
       await accept(person.page, invitations[index].token);
-      await person.page
-        .getByRole("button", { name: "Настройки поиска", exact: true })
-        .click();
+      await openWorkspacePage(person.page, "Настройки поиска");
       await applyExample(person.page, person.preset);
       await activatePersonalCV(person.page, person.name, person.experience);
       await person.page
@@ -468,7 +450,7 @@ test("two invited accounts keep independent workspaces, files and sessions on on
   browser,
 }) => {
   await signIn(page);
-  await page.getByRole("button", { name: "Аккаунт и доступ" }).click();
+  await openWorkspacePage(page, "Аккаунт и доступ");
   await page.getByLabel("Логин нового пользователя").fill("browser-designer");
   await page
     .getByLabel("Имя пользователя", { exact: true })
@@ -493,9 +475,7 @@ test("two invited accounts keep independent workspaces, files and sessions on on
       [designer, "designer"],
       [developer, "developer"],
     ] as const) {
-      await memberPage
-        .getByRole("button", { name: "Настройки поиска", exact: true })
-        .click();
+      await openWorkspacePage(memberPage, "Настройки поиска");
       await applyExample(memberPage, preset);
       await memberPage
         .getByRole("button", { name: /Вакансии/ })
@@ -590,7 +570,7 @@ test("two invited accounts keep independent workspaces, files and sessions on on
     }
     await designer.reload();
     await expect(card).toBeVisible();
-    await designer.getByRole("button", { name: "Выйти", exact: true }).click();
+    await openWorkspacePage(designer, "Выйти из аккаунта");
     await designer
       .getByLabel("Логин", { exact: true })
       .fill("browser-developer");
@@ -624,7 +604,7 @@ test("password changes, reset links and administrator disable terminate live ses
     const second = await secondContext.newPage();
     await accept(member, issued.token);
     await signIn(second, "browser-recovery");
-    await member.getByRole("button", { name: "Аккаунт и доступ" }).click();
+    await openWorkspacePage(member, "Аккаунт и доступ");
     await member.getByLabel("Текущий пароль").fill(password);
     await member.getByLabel("Новый пароль").fill(password + "-new");
     await member
@@ -635,7 +615,7 @@ test("password changes, reset links and administrator disable terminate live ses
     ).toBeVisible();
     await expect(second.getByLabel("Логин", { exact: true })).toBeVisible();
     expect((await second.request.get(`${origin}/api/jobs`)).status()).toBe(401);
-    await page.getByRole("button", { name: "Аккаунт и доступ" }).click();
+    await openWorkspacePage(page, "Аккаунт и доступ");
     const memberRow = page
       .getByRole("listitem")
       .filter({ hasText: "browser-recovery" });
@@ -703,7 +683,7 @@ test("password changes, reset links and administrator disable terminate live ses
       ).status(),
     ).toBe(200);
     await signIn(member, "browser-recovery");
-    await member.getByRole("button", { name: "Аккаунт и доступ" }).click();
+    await openWorkspacePage(member, "Аккаунт и доступ");
     await member.getByRole("button", { name: "Завершить все сессии" }).click();
     const confirmSessions = member.getByRole("dialog", { name: "Завершить все сессии?" });
     await expect(confirmSessions.getByRole("button", { name: "Отмена" })).toBeFocused();
@@ -737,7 +717,7 @@ test("revoked, expired and reused invitations never open a workspace", async ({
   try {
     const visitor = await isolated.newPage();
     await accept(visitor, used.token);
-    await visitor.getByRole("button", { name: "Выйти", exact: true }).click();
+    await openWorkspacePage(visitor, "Выйти из аккаунта");
     await expect(visitor.getByLabel("Логин", { exact: true })).toBeVisible();
     for (const token of [
       revoked.token,
@@ -780,14 +760,14 @@ test("personal settings drive real source adapters and matching, persist version
     await accept(junior, first.token);
     await accept(office, second.token);
     for (const member of [junior, office]) {
-      await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
-      await expect(
-        member.getByText("Источники пока не добавлены."),
-      ).toBeVisible();
+      await openWorkspacePage(member, "Настройки поиска");
       await expect(member.getByLabel("Названия ролей и синонимы")).toHaveValue(
         "",
       );
+      await openSources(member);
+      await expect(member.getByText("Источники пока не добавлены.")).toBeVisible();
       await addBoard(member, "synthetic_company", "Личная доска", "eu");
+      await member.getByRole("button", { name: "Критерии", exact: true }).click();
     }
     await junior
       .getByLabel("Названия ролей и синонимы")
@@ -802,6 +782,7 @@ test("personal settings drive real source adapters and matching, persist version
         .getByRole("button", { name: "Сохранить", exact: true })
         .click();
       await expect(member.getByText(/^Сохранено ·/) ).toBeVisible();
+      await openSources(member);
       await member
         .getByRole("button", { name: "Проверить Личная доска" })
         .click();
@@ -816,10 +797,11 @@ test("personal settings drive real source adapters and matching, persist version
     }
     const stale = await contexts[0].newPage();
     await stale.goto(origin);
-    await stale.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    await openWorkspacePage(stale, "Настройки поиска");
     await expect(stale.getByLabel("Названия ролей и синонимы")).toHaveValue(
       "backend engineer",
     );
+    await openWorkspacePage(junior, "Настройки поиска");
     await junior.getByLabel("Навыки и инструменты").fill("python");
     await junior
       .getByRole("button", { name: "Сохранить", exact: true })
@@ -837,7 +819,7 @@ test("personal settings drive real source adapters and matching, persist version
       .getByRole("button", { name: "Загрузить актуальные настройки" })
       .click();
     await expect(stale.getByLabel("Навыки и инструменты")).toHaveValue("draft stale");
-    await stale.getByText("История версий профиля", { exact: true }).click();
+    await stale.getByText("Другие версии", { exact: true }).click();
     const latest = stale.locator(".profile-versions [data-active='true']");
     await latest.locator("summary").click();
     await latest.getByRole("button", { name: "Редактировать эту версию" }).click();
@@ -879,12 +861,20 @@ test("personal settings drive real source adapters and matching, persist version
         member.getByRole("article", { name: title, exact: true }),
       ).toBeVisible();
       await expect(member.getByRole("article")).toHaveCount(1);
+      const diagnostics = member.locator("details").filter({
+        has: member.getByText("Как получилась эта выдача", { exact: true }),
+      });
+      await diagnostics.locator("summary").click();
+      await expect(diagnostics.getByText("Получено 3 объявлений · дублей 0 · совпадений 1")).toBeVisible();
+      await expect(diagnostics.getByText("Роль и обязанности · 2", { exact: true })).toBeVisible();
+      await expect(diagnostics.getByText(/добавьте подходящие варианты названия роли/)).toBeVisible();
       await member.reload();
       await expect(
         member.getByRole("article", { name: title, exact: true }),
       ).toBeVisible();
     }
-    await junior.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    await openWorkspacePage(junior, "Настройки поиска");
+    await openSources(junior);
     await junior.getByRole("button", { name: "Изменить Личная доска" }).click();
     const edit = junior.getByRole("dialog", { name: "Изменить подключение" });
     await edit.getByLabel("Идентификатор доски").fill("../private");
@@ -937,7 +927,8 @@ test("personal settings drive real source adapters and matching, persist version
       junior.getByText("Источник ответил. Пробная выборка пуста."),
     ).toBeVisible();
     await junior.reload();
-    await junior.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    await openWorkspacePage(junior, "Настройки поиска");
+    await openSources(junior);
     await expect(
       junior.getByRole("heading", { name: "Telegram · @public_jobs" }),
     ).toBeVisible();
@@ -947,7 +938,7 @@ test("personal settings drive real source adapters and matching, persist version
 });
 
 async function configureSearch(page: Page, token: string, extraToken?: string) {
-  await page.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+  await openWorkspacePage(page, "Настройки поиска");
   await page.getByLabel("Названия ролей и синонимы").fill("backend engineer");
   await page.getByRole("button", { name: "Сохранить", exact: true }).click();
   await expect(page.getByText(/^Сохранено ·/) ).toBeVisible();
@@ -996,7 +987,7 @@ test("working language choices persist and filter searches by declared or inferr
     const jobCards = member.getByRole("article");
     const russian = member.getByRole("checkbox", { name: "Русскоязычные" });
     const english = member.getByRole("checkbox", { name: "Англоязычные" });
-    const openCriteria = () => member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    const openCriteria = () => openWorkspacePage(member, "Настройки поиска");
     const search = async () => {
       await launchSearch(member);
       await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
@@ -1024,9 +1015,12 @@ test("working language choices persist and filter searches by declared or inferr
     await openCriteria();
     await expect(russian).toBeChecked();
     await expect(english).not.toBeChecked();
-    await member.getByText("История версий профиля", { exact: true }).click();
-    await member.locator(".profile-versions [data-version='2'] summary").click();
-    await expect(member.locator(".profile-versions").getByText("Русскоязычные", { exact: true })).toBeVisible();
+    await member.getByText("Другие версии", { exact: true }).click();
+    const versions = member.locator(".profile-versions li");
+    await expect(versions).toHaveCount(1);
+    const active = member.locator(".profile-versions [data-active='true']");
+    await active.locator("summary").click();
+    await expect(active.getByText("Русскоязычные", { exact: true })).toBeVisible();
     await member.getByRole("button", { name: /Вакансии/ }).first().click();
     await search();
     await showMatches(["Russian post", "Russian team", "Bilingual team", "Russian company"]);
@@ -1070,9 +1064,7 @@ test("personal schedules and administrator quotas persist while exhausted quotas
       exact: true,
     });
     await expect(card).toBeVisible();
-    await page
-      .getByRole("button", { name: "Аккаунт и доступ", exact: true })
-      .click();
+    await openWorkspacePage(page, "Аккаунт и доступ");
     await page
       .getByRole("button", { name: "Расписание и лимиты", exact: true })
       .click();
@@ -1119,9 +1111,7 @@ test("personal schedules and administrator quotas persist while exhausted quotas
       (await (await member.request.get(`${origin}/api/usage`)).json())
         .used_calls,
     ).toBe(3);
-    await member
-      .getByRole("button", { name: "Аккаунт и доступ", exact: true })
-      .click();
+    await openWorkspacePage(member, "Аккаунт и доступ");
     await member
       .getByRole("button", { name: "Расписание и лимиты", exact: true })
       .click();
@@ -1136,9 +1126,7 @@ test("personal schedules and administrator quotas persist while exhausted quotas
       member.getByText("Настройки исполнения сохранены."),
     ).toBeVisible();
     await member.reload();
-    await member
-      .getByRole("button", { name: "Аккаунт и доступ", exact: true })
-      .click();
+    await openWorkspacePage(member, "Аккаунт и доступ");
     await member
       .getByRole("button", { name: "Расписание и лимиты", exact: true })
       .click();
@@ -1216,8 +1204,10 @@ test("frozen pages, partial source failures, missing feeds and personal run hist
       member.getByText(/Сохранённая вакансия: источник недоступен/),
     ).toHaveCount(10);
     const failedSummary = member.getByRole("region", { name: "Результат поискового запуска" });
+    await expectStableControls(member.locator(".page-heading button, .pagination button"), async () => {
     await failedSummary.getByText("Проблемы источников: 1").click();
     await expect(failedSummary.getByText(/на стороне источника произошёл сбой/)).toBeVisible();
+    }, "Проблемы источников");
     expect(
       (await (await member.request.get(`${origin}/api/jobs`)).json()).items[0]
         .fetched_at,
@@ -1360,7 +1350,7 @@ test("a run with changed settings is saved as superseded without publishing its 
             .status,
       )
       .toBe("running");
-    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    await openWorkspacePage(member, "Настройки поиска");
     await member
       .getByLabel("Названия ролей и синонимы")
       .fill("product designer");
@@ -1534,9 +1524,7 @@ test("a new mobile member configures separate pages with keyboard, gets a first 
     await expect(
       card.getByRole("link", { name: "Скачать PDF", exact: true }),
     ).toBeVisible();
-    await member
-      .getByRole("button", { name: "Аккаунт и доступ", exact: true })
-      .click();
+    await openWorkspacePage(member, "Аккаунт и доступ");
     const displayName = "Александра" + "ОченьДлинноеИмя".repeat(5);
     await member.getByLabel("Отображаемое имя").fill(displayName);
     await member.getByRole("button", { name: "Сохранить имя" }).click();
@@ -1565,9 +1553,7 @@ test("a new mobile member configures separate pages with keyboard, gets a first 
     await member.locator(".skip-link").focus();
     await member.keyboard.press("Enter");
     await expect(member.locator("#main-content")).toBeFocused();
-    await member
-      .getByRole("button", { name: "Выйти из аккаунта", exact: true })
-      .click();
+    await openWorkspacePage(member, "Выйти из аккаунта");
     await expect(member.getByLabel("Логин", { exact: true })).toBeVisible();
     await expect(member.getByLabel("Текущий пользователь")).toHaveCount(0);
     await expect(member.getByRole("article")).toHaveCount(0);
@@ -1611,7 +1597,7 @@ test("access links leave URLs before slow startup, can be cancelled and recover 
     await expect(member.getByLabel("Логин", { exact: true })).toBeVisible();
     expect(requests.some((url) => url.includes(invitation.token))).toBe(false);
     await accept(member, invitation.token);
-    await member.getByRole("button", { name: "Выйти", exact: true }).click();
+    await openWorkspacePage(member, "Выйти из аккаунта");
     const issued = await page.request.post(
       `${origin}/api/admin/users/${invitation.user_id}/password-resets`,
       { headers: await headers(page) },
@@ -1701,7 +1687,7 @@ test("criteria disclosures respond to hover and focus follows the form field bor
   try {
     const member = await context.newPage();
     await accept(member, issued.token);
-    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    await openWorkspacePage(member, "Настройки поиска");
     const summary = member.locator("summary").filter({ hasText: "Дополнительные настройки" });
     const queries = member.getByLabel("Запросы для сайтов вакансий");
     const preset = member.getByRole("combobox", { name: "Шаблон поиска", exact: true });
@@ -1829,13 +1815,21 @@ test("layout stays aligned across workspace pages and viewport sizes", async ({ 
         const account = await member.locator(".topbar-account").boundingBox();
         expect(brand!.x + brand!.width).toBeLessThan(account!.x);
         const navigation = member.getByRole("navigation", { name: "Основная навигация" });
-        await expect(navigation.getByRole("button")).toHaveCount(6);
-        for (const button of await navigation.getByRole("button").all()) {
+        await expect(navigation.getByRole("button")).toHaveCount(2);
+        const archive = member.locator(".sidebar-bottom").getByRole("button", { name: "Архив", exact: true });
+        const accountToggle = member.getByLabel(/^Меню аккаунта ·/);
+        await expect(archive).toBeVisible();
+        await accountToggle.click();
+        const menu = member.getByRole("navigation", { name: "Меню аккаунта" });
+        await expect(menu.getByRole("button")).toHaveCount(4);
+        for (const button of [...await navigation.getByRole("button").all(), archive, ...await menu.getByRole("button").all()]) {
           const box = await button.boundingBox();
           expect(box!.x).toBeGreaterThanOrEqual(0);
           expect(box!.x + box!.width).toBeLessThanOrEqual(width);
           expect(box!.height).toBeGreaterThanOrEqual(44);
         }
+        await member.keyboard.press("Escape");
+        await expect(menu).toBeHidden();
       }
       await contained(member);
       await contained(login);
@@ -1874,7 +1868,7 @@ test("layout stays aligned across workspace pages and viewport sizes", async ({ 
     await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
     await member.getByRole("article").first().getByRole("button", { name: "Сделать CV", exact: true }).click();
     await expect(member.getByRole("link", { name: "Скачать PDF", exact: true })).toBeVisible();
-    await member.getByRole("button", { name: "Профиль и шаблон", exact: true }).click();
+    await openWorkspacePage(member, "Эталон CV");
     await member.getByLabel("Файл эталонного CV").setInputFiles({
       name: `${"DetailedCandidateDraft_".repeat(4)}LayoutExample.docx`,
       mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -1888,15 +1882,16 @@ test("layout stays aligned across workspace pages and viewport sizes", async ({ 
     await expect(member.locator(".message-assistant")).toBeVisible();
     for (const width of widths) {
       await member.setViewportSize({ width, height: 1050 });
+      const inspectExpanded = width === 390 || width === 1440;
       for (const [button, heading, image] of [
         ["Вакансии", "Подходящие вакансии", "jobs"],
         ["Отклики", "Отклики", "applied"],
         ["Архив", "Архив вакансий", "archive"],
-        ["Профиль и шаблон", "Профиль и шаблон", "profile"],
+        ["Эталон CV", "Эталон CV", "profile"],
         ["Настройки поиска", "Настройки поиска", "criteria"],
         ["Аккаунт и доступ", "Аккаунт и доступ", "account"],
       ]) {
-        await member.getByRole("navigation", { name: "Основная навигация" }).getByRole("button", { name: new RegExp(button) }).click();
+        await openWorkspacePage(member, button);
         await expect(member.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
         await expect(member.getByRole("status").filter({ hasText: /Загружаем/ })).toHaveCount(0);
         if (image === "applied" || image === "archive") {
@@ -1907,9 +1902,35 @@ test("layout stays aligned across workspace pages and viewport sizes", async ({ 
           await member.locator(".draft-item").first().click();
           await expect(member.getByRole("heading", { name: "Факты из вашего CV" })).toBeVisible();
           await contained(member);
+          if (inspectExpanded) {
+            const template = member.locator(".template-summary");
+            const editor = member.locator(".facts-editor");
+            const icon = await template.locator(".template-symbol").boundingBox();
+            expect(icon?.width).toBe(icon?.height);
+            await expect(template.locator("h2")).toHaveCSS("font-family", /Georgia/);
+            await expect(template.locator(".template-summary-text > p").first()).toHaveCSS("font-size", "14px");
+            await expect(template.locator(".template-summary-text > p").first()).toHaveCSS("font-weight", "400");
+            const [templateBox, editorBox] = await Promise.all([template.boundingBox(), editor.boundingBox()]);
+            expect(editorBox!.y - templateBox!.y - templateBox!.height).toBeGreaterThanOrEqual(20);
+            await inspectDisclosures(member, template, template.locator(".template-actions .button"));
+            await inspectDisclosures(member, editor, editor.locator(".editor-actions button"));
+          }
         }
         if (image === "jobs") {
           await expectSearchResultsOrder(member);
+          if (inspectExpanded) {
+            const controls = member.locator(".page-heading button, .job-actions .button, .job-footer button, .task-status > .text-button, .download-link");
+            await inspectDisclosures(member, member.locator("body"), controls);
+            const preview = member.getByRole("button", { name: "Содержание и подтверждённые факты", exact: true });
+            const previewPanel = member.getByRole("region", { name: "Проверенное содержание документа" });
+            await preview.scrollIntoViewIfNeeded();
+            await expectStableControls(controls, async () => {
+              await preview.click();
+              await expect(previewPanel.locator("details").first()).toBeVisible();
+            }, "Содержание документа");
+            await inspectDisclosures(member, previewPanel, controls);
+            await preview.click();
+          }
           const popupWait = member.waitForEvent("popup");
           await member.getByRole("link", { name: "Перейти на страницу вакансии" }).click();
           await (await popupWait).close();
@@ -1935,6 +1956,17 @@ test("layout stays aligned across workspace pages and viewport sizes", async ({ 
           }
         }
         if (image === "criteria") {
+          if (inspectExpanded) {
+            await inspectDisclosures(member, member.locator(".search-settings"), member.locator(".version-heading button, .settings-sections button"));
+            const remote = member.getByRole("combobox", { name: "Откуда могу работать удалённо", exact: true });
+            await remote.scrollIntoViewIfNeeded();
+            await expectStableControls(member.locator(".workplace-options input, .version-heading button"), async () => {
+              await remote.fill("Berlin");
+              await expect(member.getByRole("option", { name: /^Берлин, Германия$/ })).toBeVisible();
+            }, "Подсказки географии");
+            await remote.press("Escape");
+            await remote.clear();
+          }
           await member.getByRole("button", { name: "Источники", exact: true }).click();
           const sourceToggle = member.getByRole("button", { name: /^Выключить VeryLongSourceName/ });
           await expect(sourceToggle).toBeVisible();
@@ -1942,14 +1974,19 @@ test("layout stays aligned across workspace pages and viewport sizes", async ({ 
           expect(toggleBox!.height).toBeGreaterThanOrEqual(44);
           expect(toggleBox!.x + toggleBox!.width).toBeLessThanOrEqual(width + 1);
           await contained(member);
+          if (inspectExpanded) {
+            await inspectDisclosures(member, member.locator(".search-settings"), member.locator(".source-actions .button, .source-connect button"));
+          }
           await member.screenshot({ path: `test-results/design-sources-${width}.png`, fullPage: true });
           await member.getByRole("button", { name: "Критерии", exact: true }).click();
-          await member.getByText("История версий профиля", { exact: true }).hover();
+          await member.getByText("Другие версии", { exact: true }).hover();
           await contained(member);
         }
         if (image === "account") {
+          await expectStableControls(member.locator(".account-sections button"), async () => {
           await member.getByRole("button", { name: "Расписание и лимиты", exact: true }).click();
           await expect(member.getByRole("heading", { name: "Ваше расписание поиска" })).toBeVisible();
+          }, "Расписание и лимиты");
           await contained(member);
           await member.getByLabel("Интервал поиска в минутах").fill("1");
           await member.getByRole("button", { name: "Сохранить расписание", exact: true }).click();
@@ -1965,7 +2002,7 @@ test("layout stays aligned across workspace pages and viewport sizes", async ({ 
         await member.screenshot({ path: `test-results/design-${image}-${width}.png`, fullPage: true });
       }
     }
-    await page.getByRole("button", { name: "Аккаунт и доступ", exact: true }).click();
+    await openWorkspacePage(page, "Аккаунт и доступ");
     await page.getByRole("button", { name: "Расписание и лимиты", exact: true }).click();
     await page.getByRole("button", { name: "Открыть диагностику", exact: true }).click();
     for (const width of [390, 1440]) {
@@ -2035,6 +2072,7 @@ test("manual vacancy preview saves privately and both documents use the checked 
     await dialog.getByLabel("Ссылка на вакансию").fill("https://example.test/absent");
     await dialog.getByRole("button", { name: "Получить предпросмотр" }).click();
     await expect(dialog.getByText(/Вставьте текст вакансии/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Заполнить вручную" }).click();
     await dialog.getByLabel("Название вакансии").fill("Platform Specialist by text");
     await dialog.getByLabel("Компания").fill("Example Company");
     await dialog.getByLabel("Описание вакансии").fill("Build reliable software with Python and test releases before deploying them.");
@@ -2056,7 +2094,8 @@ test("CSV preview allows partial confirmation and a second import reports its du
   try {
     const member = await context.newPage();
     await accept(member, invitation.token);
-    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    await openWorkspacePage(member, "Настройки поиска");
+    await openSources(member);
     await member.getByText("Импортировать компании и источники", { exact: true }).click();
     await member.getByLabel("Файл CSV").setInputFiles({
       name: "sources.csv",
@@ -2088,7 +2127,7 @@ test("geography and required hours filter the actual search with keyboard select
     const member = await context.newPage();
     await accept(member, invitation.token);
     await configureSearch(member, "stage-feedback-geography");
-    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    await openWorkspacePage(member, "Настройки поиска");
     const input = member.getByRole("combobox", { name: "Откуда могу работать удалённо" });
     await input.fill("Tbilsi");
     await expect(member.getByText("Возможно, вы имели в виду", { exact: true })).toBeVisible();
@@ -2133,7 +2172,7 @@ test("a search checks every mandatory work window in the same sentence", async (
     const member = await context.newPage();
     await accept(member, invitation.token);
     await configureSearch(member, "stage-feedback-hours");
-    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    await openWorkspacePage(member, "Настройки поиска");
     await member.getByText("Часы доступности", { exact: true }).click();
     await member.getByRole("checkbox", { name: "Учитывать часы доступности" }).check();
     await member.getByLabel("Часовой пояс", { exact: true }).fill("UTC");
@@ -2161,7 +2200,7 @@ test("office in Tbilisi and remote work in the EU use independent locations", as
     const member = await context.newPage();
     await accept(member, invitation.token);
     await configureSearch(member, "stage-workplace-places");
-    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    await openWorkspacePage(member, "Настройки поиска");
     await choosePlace(member, "Откуда могу работать удалённо", "ес", /^Европейский союз/);
     await choosePlace(member, "Где готов работать в офисе", "тбил", "Тбилиси, Грузия");
     await expect(member.getByRole("checkbox", { name: "В офисе", exact: true })).toBeChecked();
@@ -2169,7 +2208,7 @@ test("office in Tbilisi and remote work in the EU use independent locations", as
     await save.click();
     await expect(member.getByText(/^Сохранено ·/)).toBeVisible();
     await member.reload();
-    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    await openWorkspacePage(member, "Настройки поиска");
     await expect(member.getByRole("button", { name: /^Убрать Европейский союз/ })).toBeVisible();
     await expect(member.getByRole("button", { name: "Убрать Тбилиси, Грузия" })).toBeVisible();
     await member.getByRole("button", { name: "Вакансии", exact: true }).click();
@@ -2177,7 +2216,7 @@ test("office in Tbilisi and remote work in the EU use independent locations", as
     const card = (name: string) => member.getByRole("article", { name: `Backend Engineer · ${name}`, exact: true });
     for (const name of ["EU remote", "Germany remote", "Tbilisi office"]) await expect(card(name)).toBeVisible();
     await expect(member.getByRole("article")).toHaveCount(3);
-    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    await openWorkspacePage(member, "Настройки поиска");
     await member.getByRole("checkbox", { name: "В офисе", exact: true }).uncheck();
     await expect(member.getByRole("button", { name: "Убрать Тбилиси, Грузия" })).toHaveCount(0);
     await choosePlace(member, "Где готов ездить в офис при гибриде", "берлин", "Берлин, Германия");
@@ -2202,16 +2241,21 @@ test("automatic ATS checks enrich a fragment and hide a confirmed closure", asyn
   try {
     const member = await context.newPage();
     await accept(member, invitation.token);
-    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    await openWorkspacePage(member, "Настройки поиска");
     await member.getByLabel("Названия ролей и синонимы").fill("platform specialist");
     await member.getByRole("button", { name: "Сохранить", exact: true }).click();
     await expect(member.getByText(/^Сохранено ·/)).toBeVisible();
+    await openSources(member);
     await member.getByRole("button", { name: "Включить Remotive", exact: true }).click();
     await expect(member.getByRole("button", { name: "Выключить Remotive", exact: true })).toBeVisible();
     await member.getByRole("button", { name: /Вакансии/ }).first().click();
     await launchSearch(member);
     const open = member.getByRole("article", { name: "Platform Specialist · Open" });
+    await expect(open.locator(".job-actions .button").first()).toBeVisible();
+    await expectStableControls(open.locator(".job-actions .button"), async () => {
     await open.getByText("Подробнее о вакансии", { exact: true }).click();
+      await expect(open.locator(".posting-check")).toBeVisible();
+    }, "Проверка оригинала в карточке");
     await expect(open.getByRole("list", { name: "Кратко о вакансии" })).toContainText("fintech");
     await expect(open.getByText(/100 employees/).first()).toBeVisible();
     await expect(open.getByText(/Часовой пояс · UTC\+01:00/)).toBeVisible();
@@ -2224,7 +2268,7 @@ test("automatic ATS checks enrich a fragment and hide a confirmed closure", asyn
       await member.setViewportSize({ width, height: viewport.height });
       const checkBounds = (await postingCheck.boundingBox())!;
       const actionBounds = (await vacancyLink.boundingBox())!;
-      expect(actionBounds.y - (checkBounds.y + checkBounds.height)).toBeGreaterThanOrEqual(16);
+      expect(checkBounds.y - (actionBounds.y + actionBounds.height)).toBeGreaterThanOrEqual(16);
     }
     await member.setViewportSize(viewport);
     const unknown = member.getByRole("article", { name: "Platform Specialist · Unknown" });
@@ -2305,7 +2349,7 @@ test("validation stays next to fields and a corrected search profile can be save
   try {
     const member = await context.newPage();
     await accept(member, invitation.token);
-    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    await openWorkspacePage(member, "Настройки поиска");
     const roles = member.getByLabel("Названия ролей и синонимы");
     const score = member.getByLabel("Порог совпадения с критериями");
     await roles.fill(",");
@@ -2328,14 +2372,16 @@ test("validation stays next to fields and a corrected search profile can be save
     await save.click();
     await expect(end).toHaveAccessibleDescription(/Начало и конец доступности должны различаться/);
     await end.fill("18:00");
-    await member.getByRole("button", { name: "Сохранить как новую версию" }).click();
-    const dialog = member.getByRole("dialog", { name: "Новая версия профиля" });
-    const variant = dialog.getByLabel("Имя варианта");
+    await save.click();
+    await expect(member.getByText(/^Сохранено · Версия 1/)).toBeVisible();
+    await member.getByRole("button", { name: "Создать версию", exact: true }).click();
+    const dialog = member.getByRole("dialog", { name: "Новая версия поиска" });
+    const variant = dialog.getByLabel("Название версии");
     await variant.fill(" ");
-    await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await dialog.getByRole("button", { name: "Создать", exact: true }).click();
     await expect(variant).toHaveAccessibleDescription("Введите имя варианта.");
     await variant.fill("Проверка валидации");
-    await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await dialog.getByRole("button", { name: "Создать", exact: true }).click();
     await expect(member.getByText("Сохранено · Проверка валидации", { exact: true })).toBeVisible();
     const stored = (await (await member.request.get(`${origin}/api/search-profile`)).json()).profile;
     expect(stored.min_score).toBe(0);
@@ -2354,11 +2400,11 @@ test("validation stays next to fields and a corrected search profile can be save
     expect(requests).toHaveLength(0);
     await vacancy.getByRole("button", { name: "Отмена" }).click();
 
-    await member.getByRole("button", { name: "Профиль и шаблон", exact: true }).click();
+    await openWorkspacePage(member, "Эталон CV");
     const upload = member.getByLabel("Файл эталонного CV");
     await upload.setInputFiles({ name: "broken.pdf", mimeType: "application/pdf", buffer: Buffer.from("Unreadable") });
     await expect(upload).toHaveAccessibleDescription("Не удалось прочитать файл. Загрузите исправный PDF или DOCX.");
-    await member.getByRole("button", { name: "Аккаунт и доступ", exact: true }).click();
+    await openWorkspacePage(member, "Аккаунт и доступ");
     const name = member.getByLabel("Отображаемое имя");
     await name.fill(" ");
     await member.getByRole("button", { name: "Сохранить имя" }).click();
@@ -2376,6 +2422,7 @@ test("validation stays next to fields and a corrected search profile can be save
   }
 });
 
+
 test("public company directories are read by each search and produce vacancy cards", async ({ page, browser }) => {
   await signIn(page);
   const invitation = await invite(page, "public-directory-search");
@@ -2383,11 +2430,12 @@ test("public company directories are read by each search and produce vacancy car
   try {
     const member = await context.newPage();
     await accept(member, invitation.token);
-    await member.getByRole("button", { name: "Настройки поиска", exact: true }).click();
+    await openWorkspacePage(member, "Настройки поиска");
     await member.getByLabel("Названия ролей и синонимы").fill("qa engineer");
     await member.getByRole("button", { name: "Сохранить", exact: true }).click();
     await expect(member.getByText(/^Сохранено ·/)).toBeVisible();
 
+    await openSources(member);
     const input = member.getByLabel("Добавить по ссылке");
     const resolve = member.getByRole("button", { name: "Определить источник" });
     await input.fill("https://airtable.com/appPrivate");
@@ -2416,6 +2464,91 @@ test("public company directories are read by each search and produce vacancy car
     for (const title of ["Sheets Employer", "Airtable Employer", "Buildin Employer"]) {
       await expect(member.getByRole("article", { name: `QA Engineer · ${title}` })).toBeVisible();
     }
+  } finally {
+    await context.close();
+  }
+});
+
+test("design feed is optional and publishes verified employer postings", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "design-feed-search");
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const member = await context.newPage();
+    await accept(member, invitation.token);
+    await openWorkspacePage(member, "Настройки поиска");
+    await member.getByLabel("Шаблон поиска", { exact: true }).selectOption("designer");
+    await member.getByRole("button", { name: "Применить шаблон", exact: true }).click();
+    await member.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await expect(member.getByText(/^Сохранено ·/)).toBeVisible();
+
+    await openSources(member);
+    const source = member.getByRole("listitem").filter({
+      has: member.getByRole("heading", { name: "Дизайн и UX · Stapply", exact: true }),
+    });
+    await expect(source.getByText("Ещё не подключён")).toBeVisible();
+    await source.getByRole("button", { name: "Включить Дизайн и UX · Stapply", exact: true }).click();
+    await source.getByRole("button", { name: "Проверить Дизайн и UX · Stapply", exact: true }).click();
+    await expect(source.getByText(/Снимок ленты от .* Записей во всём снимке: 5/)).toBeVisible();
+    await member.getByRole("button", { name: "Вакансии", exact: true }).click();
+    const run = await launchSearch(member);
+    const response = await member.request.get(`${origin}/api/search-runs/${run}`);
+    const result = await response.json();
+    expect(result.sources).toEqual([expect.objectContaining({
+      kind: "design_feed", count: 2, snapshot_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    })]);
+    await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
+    await expect(member.getByRole("article", { name: "Senior Designer, Product", exact: true })).toBeVisible();
+    const adjacent = member.getByRole("article", { name: "Digital Designer", exact: true });
+    await adjacent.getByText("Подробнее о вакансии", { exact: true }).click();
+    await expect(adjacent.getByText("смежная роль: user journeys, prototypes", { exact: true })).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
+test("confirmed CV fills the draft and supports requirement comparison for a pasted vacancy", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "cv-evidence-search");
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const member = await context.newPage();
+    await accept(member, invitation.token);
+    await activatePersonalCV(member, "Case Example", "Product Designer building design systems with Figma.");
+    await openWorkspacePage(member, "Настройки поиска");
+    await member.getByText("Заполнить из CV", { exact: true }).click();
+    await expect(member.getByRole("checkbox", { name: "figma", exact: true })).toBeChecked();
+    await member.getByRole("button", { name: "Добавить в черновик" }).click();
+    await expect(member.getByLabel("Названия ролей и синонимы")).toHaveValue(/product designer/);
+    await expect(member.getByLabel("Навыки и инструменты")).toHaveValue(/figma/);
+    expect((await (await member.request.get(`${origin}/api/search-profile`)).json()).configured).toBe(false);
+    await member.getByRole("button", { name: "Вакансии", exact: true }).click();
+    await member.getByRole("button", { name: "Добавить вакансию", exact: true }).click();
+    const dialog = member.getByRole("dialog", { name: "Добавить вакансию", exact: true });
+    await dialog.getByLabel("Ссылка на вакансию", { exact: true }).fill("https://example.com/unavailable");
+    await dialog.getByRole("button", { name: "Вставить текст вакансии", exact: true }).click();
+    await dialog.getByLabel("Текст вакансии").fill([
+      "Название: Product Designer", "Компания: Evidence Studio", "Локация: Tbilisi",
+      "Requirements:", "Figma", "Nice to have:", "SQL",
+    ].join("\n"));
+    await dialog.getByRole("button", { name: "Извлечь данные из текста", exact: true }).click();
+    await expect(dialog.getByLabel("Компания", { exact: true })).toHaveValue("Evidence Studio");
+    await dialog.getByRole("button", { name: "Сохранить вакансию", exact: true }).click();
+    const card = member.getByRole("article", { name: "Product Designer", exact: true });
+    await card.getByText("Подробнее о вакансии", { exact: true }).click();
+    await card.getByText("Сравнить с моим CV", { exact: true }).click();
+    await expect(card.getByText("Совпадает", { exact: true })).toBeVisible();
+    await expect(card.getByText("Нет подтверждения", { exact: true })).toBeVisible();
+    await card.getByRole("button", { name: "Сделать CV", exact: true }).click();
+    const useSaved = card.getByRole("button", { name: "Создать по сохранённому описанию", exact: true });
+    await expect(useSaved).toBeVisible();
+    await expect(member.locator(".attention-tasks > summary")).toBeVisible();
+    await inspectDisclosures(member, member.locator(".workspace-status"), member.locator(".page-heading button, .job-actions .button"));
+    const download = card.getByRole("link", { name: "Скачать PDF", exact: true });
+    await expect(download).toHaveCount(0);
+    await useSaved.click();
+    await expect(download).toBeVisible();
+    await expect(card.getByText(/Эталон: .* · сохранённое описание/)).toBeVisible();
   } finally {
     await context.close();
   }

@@ -167,7 +167,10 @@ class ManualJobs(OwnedRepository):
         cache = self.setting(connection, "posting_checks", {})
         candidates = []
         for job_id in ids:
-            job = matches[job_id]["job"]
+            match = matches[job_id]
+            if match.get("source", {}).get("kind") == "design_feed":
+                continue
+            job = match["job"]
             key = digest(job)
             scope = f"posting_check:{job_id}:{key}"
             previous = cache.get(posting_observation_key(job_id, key), {})

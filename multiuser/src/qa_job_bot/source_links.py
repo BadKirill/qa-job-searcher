@@ -16,9 +16,16 @@ SOURCE_HOSTS = {
     "t.me": "telegram",
     "telegram.me": "telegram",
 }
+DESIGN_FEED_REPO = "egor-krasnoperov/design-growth-skills"
+DESIGN_FEED_PATH = f"/{DESIGN_FEED_REPO}/jobs-feed/"
+DESIGN_FEED_ROOT = f"https://raw.githubusercontent.com{DESIGN_FEED_PATH}"
 ATS_KINDS = frozenset({"greenhouse", "lever", "ashby"})
 SLUG = re.compile(r"[A-Za-z0-9_-]{1,80}")
 POSTING_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+AIRTABLE_PATH = re.compile(
+    r"app[A-Za-z0-9]{14}/shr[A-Za-z0-9]{14}/tbl[A-Za-z0-9]{14}/viw[A-Za-z0-9]{14}"
+)
+WORKSPACE = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
 AIRTABLE_PATH = re.compile(
     r"app[A-Za-z0-9]{14}/shr[A-Za-z0-9]{14}/tbl[A-Za-z0-9]{14}/viw[A-Za-z0-9]{14}"
@@ -62,6 +69,13 @@ def source_link(value):
         return "telegram", {"handle": value[1:]}
     url, path = https_parts(value)
     host = url.hostname.removeprefix("www.")
+    if (
+        host == "github.com"
+        and path == [*DESIGN_FEED_REPO.split("/"), "tree", "jobs-feed"]
+        or host == "raw.githubusercontent.com"
+        and url.path == f"{DESIGN_FEED_PATH}latest.json"
+    ):
+        return "design_feed", {}
     if host in {"docs.google.com", "airtable.com", "buildin.ai"}:
         return "directory", {"url": directory_link(value)[1]}
     kind = SOURCE_HOSTS.get(host)

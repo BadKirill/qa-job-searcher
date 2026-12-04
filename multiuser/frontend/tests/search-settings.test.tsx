@@ -34,6 +34,8 @@ function preferencesServer(initial?: Partial<Preferences>) {
   const versions: NonNullable<Preferences["search_profile"]["profile"]>[] = [];
   let activeVersion = state.search_profile.version;
   const variantNames = new Map<number, string>();
+  const variantIds = new Map<number, string>();
+  const variantPresets = new Map<number, string | null>();
   const deleted = new Set<number>();
   const validation: Record<string, string>[] = [];
   let check = {
@@ -90,11 +92,13 @@ function preferencesServer(initial?: Partial<Preferences>) {
       const version = state.search_profile.version + 1;
       const name = body.name ?? state.search_profile.name ?? "Версия 1";
       variantNames.set(versions.length, name);
+      variantIds.set(versions.length, body.variant_id ?? (body.create ? String(versions.length) : "1"));
+      variantPresets.set(versions.length, body.preset_id ?? null);
       if (!body.create || !state.search_profile.configured) {
         activeVersion = versions.length;
         state.search_profile = {
           configured: true, version, editor_version: version, variant_id: body.variant_id ?? "1",
-          name, profile: body.profile,
+          name, profile: body.profile, preset_id: body.preset_id,
         };
       }
       data = body.create ? { ...state.search_profile, saved_variant_id: String(versions.length), saved_name: name } : state.search_profile;
@@ -109,13 +113,15 @@ function preferencesServer(initial?: Partial<Preferences>) {
       else if (body.action === "delete") deleted.add(version);
       state.search_profile.editor_version = (state.search_profile.editor_version ?? 0) + 1;
       data = state.search_profile;
-    } else if (path === "/api/search-profile/history") {
-      data = { items: versions.map((profile, index) => ({
-        profile, version: index + 1, variant_id: String(index + 1),
+    } else if (path === "/api/search-profile/versions") {
+      const variants = new Map(versions.map((profile, index) => [variantIds.get(index + 1), {
+        profile, version: index + 1, variant_id: variantIds.get(index + 1),
+        preset_id: variantPresets.get(index + 1),
         name: variantNames.get(index + 1) ?? "Версия 1",
         created_at: "2026-11-26T10:00:00+00:00",
         active: index + 1 === activeVersion, deleted: deleted.has(index + 1),
-      })) };
+      }]));
+      data = { items: [...variants.values()].filter((item) => !item.deleted) };
     } else if (path.startsWith("/api/places?")) {
       data = { items: [{ id: "region:mena", label: "MENA · Ближний Восток и Северная Африка" }], corrected: false };
     } else if (path.startsWith("/api/places/legacy?")) {
@@ -283,20 +289,20 @@ test("examples fill a draft and history loads a saved revision without writing",
   unmount();
   render(<SearchSettings />);
   await ready();
-  expect(screen.getByLabelText("Шаблон поиска")).toHaveValue("");
+  expect(screen.getByLabelText("Шаблон поиска")).toHaveValue("designer");
   const roles = screen.getByLabelText("Названия ролей и синонимы");
   expect(roles).toHaveValue("product designer, ux designer");
   await user.clear(roles);
   await user.type(roles, "brand designer");
   await user.click(screen.getByRole("button", { name: /^Сохранить$/ }));
   await screen.findByText(/^Сохранено ·/);
-  api.failures.push("/api/search-profile/history");
-  await user.click(screen.getByText("История версий профиля"));
+  api.failures.push("/api/search-profile/versions");
+  await user.click(screen.getByText("Другие версии"));
   await user.click(await screen.findByRole("button", { name: "Повторить загрузку версий" }));
-  const previous = await screen.findByText(/ревизия 1/);
+  const previous = await screen.findByText("Версия 1 · используется в поиске");
   await user.click(previous);
   await user.click(within(previous.closest("details")!).getByRole("button", { name: "Редактировать эту версию" }));
-  expect(roles).toHaveValue("product designer, ux designer");
+  expect(roles).toHaveValue("brand designer");
   expect(api.calls.filter((call) => call.body?.profile)).toHaveLength(2);
 });
 
@@ -330,13 +336,39 @@ test("working language choices save together and can be cleared", async () => {
   expect(api.state.search_profile.profile?.working_languages).toEqual([]);
 });
 
+test("CV preview adds only checked suggestions to existing criteria and keeps preferences", async () => {
+  const api = preferencesServer({
+    search_profile: { configured: true, version: 1, profile: { ...examples.developer, working_languages: ["en"] } },
+  });
+  const facts = [
+    { id: "title", kind: "role" as const, text: "Product Designer", source: "CV" },
+    { id: "work", text: "Building design systems with Figma and FigJam.", source: "CV" },
+  ];
+  const user = userEvent.setup();
+  const { rerender } = render(<SearchSettings section="criteria" cvFacts={[]} />);
+  await ready();
+  await user.click(screen.getByText("Заполнить из CV"));
+  expect(screen.getByText("Подтверждённых формулировок для подстановки пока нет.")).toBeVisible();
+  rerender(<SearchSettings section="criteria" cvFacts={facts} />);
+  const preview = screen.getByText("Заполнить из CV").closest("details")!;
+  const skill = within(preview).getByRole("checkbox", { name: /^figma$/ });
+  await user.click(skill);
+  expect(skill).not.toBeChecked();
+  await user.click(within(preview).getByRole("checkbox", { name: "figjam" }));
+  await user.click(skill);
+  await user.click(within(preview).getByRole("button", { name: "Добавить в черновик" }));
+  expect(screen.getByLabelText("Названия ролей и синонимы")).toHaveValue("backend engineer, product designer");
+  expect(screen.getByLabelText("Навыки и инструменты")).toHaveValue("figma");
+  expect(screen.getByRole("checkbox", { name: "Англоязычные" })).toBeChecked();
+  expect(api.calls.some((call) => call.path === "/api/search-profile" && call.body)).toBe(false);
+});
+
 test("new accounts have an empty profile history", async () => {
   const api = preferencesServer();
   render(<SearchSettings />);
   await ready();
   expect(api.calls.some((call) => call.path.endsWith("/history"))).toBe(false);
-  const history = screen.getByText("История версий профиля");
-  expect(history.closest("summary")).toHaveAccessibleDescription("Здесь появятся ваши сохранённые критерии");
+  const history = screen.getByText("Другие версии");
   await userEvent.click(history);
   expect(await screen.findByText("Сохранённых версий пока нет.")).toBeVisible();
 });
@@ -520,6 +552,7 @@ test("shared workspace navigation opens personal settings", async () => {
     role: "user",
   };
   render(<App />);
+  await userEvent.click(await screen.findByLabelText(/^Меню аккаунта ·/));
   await userEvent.click(
     await screen.findByRole("button", { name: "Настройки поиска" }),
   );
@@ -559,33 +592,35 @@ test("named variants support activate, rename, confirmation and removal without 
   await screen.findByText(/^Сохранено · Версия 1/);
   await user.clear(roles);
   await user.type(roles, "product designer");
-  await user.click(screen.getByRole("button", { name: "Сохранить как новую версию" }));
-  let dialog = screen.getByRole("dialog", { name: "Новая версия профиля" });
-  await user.type(within(dialog).getByLabelText("Имя варианта"), "Дизайн");
-  await user.click(within(dialog).getByRole("button", { name: /^Сохранить$/ }));
+  await user.click(screen.getByRole("button", { name: "Создать версию" }));
+  let dialog = screen.getByRole("dialog", { name: "Новая версия поиска" });
+  await user.type(within(dialog).getByLabelText("Название версии"), "Дизайн");
+  await user.click(within(dialog).getByRole("button", { name: /^Создать$/ }));
   await screen.findByText(/^Сохранено · Дизайн/);
-  await user.click(screen.getByText("История версий профиля"));
-  const row = () => screen.getByText(/ревизия 2/).closest("details")!;
-  await user.click(await screen.findByText(/ревизия 2/));
+  await user.click(screen.getByText("Другие версии"));
+  const row = () => screen.getByText("Дизайн", { selector: "summary" }).closest("details")!;
+  await user.click(await screen.findByText("Дизайн", { selector: "summary" }));
   await user.click(within(row()).getByRole("button", { name: "Переименовать" }));
-  dialog = screen.getByRole("dialog", { name: "Переименовать вариант" });
-  const name = within(dialog).getByLabelText("Имя варианта");
+  dialog = screen.getByRole("dialog", { name: "Переименовать версию" });
+  const name = within(dialog).getByLabelText("Название версии");
   await user.clear(name);
   await user.type(name, "Продукт");
   await user.click(within(dialog).getByRole("button", { name: /^Сохранить$/ }));
   await screen.findByText("В редакторе · Продукт");
-  await user.click(await screen.findByText(/ревизия 2/));
-  await user.click(within(row()).getByRole("button", { name: "Использовать в поиске" }));
+  const product = await screen.findByText("Продукт", { selector: "summary" });
+  await user.click(product);
+  await user.click(within(product.closest("details")!).getByRole("button", { name: "Использовать в поиске" }));
   await screen.findByText("Используется в поиске · Продукт");
-  await user.click(await screen.findByText(/ревизия 1/));
-  const former = screen.getByText(/ревизия 1/).closest("details")!;
+  const previous = await screen.findByText("Версия 1", { selector: "summary" });
+  await user.click(previous);
+  const former = previous.closest("details")!;
   await user.click(within(former).getByRole("button", { name: "Удалить вариант" }));
-  dialog = screen.getByRole("dialog", { name: "Удалить вариант из списка?" });
+  dialog = screen.getByRole("dialog", { name: "Удалить версию?" });
   await user.click(within(dialog).getByRole("button", { name: "Отмена" }));
-  expect(screen.getByText(/ревизия 1/)).toBeVisible();
+  expect(previous).toBeVisible();
   await user.click(within(former).getByRole("button", { name: "Удалить вариант" }));
   await user.click(within(dialog).getByRole("button", { name: /^Удалить$/ }));
-  await waitFor(() => expect(screen.queryByText(/ревизия 1/)).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByText("Версия 1", { selector: "summary" })).not.toBeInTheDocument());
   expect(api.calls.filter((call) => call.body?.action).map((call) => call.body.action)).toEqual(["rename", "activate", "delete"]);
 });
 

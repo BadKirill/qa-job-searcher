@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import httpx
 import uvicorn
 from baseline_fixtures import seed_baseline_jobs
-from directory_fixtures import directory_response
+from design_feed_fixtures import design_feed_response
+from directory_fixtures import directory_response, job_markup
 from pg_fixtures import drop_test_schema, personal_store, postgres_database
 
 from qa_job_bot import pg_schema as pg
@@ -237,11 +238,47 @@ def fixture_source_client(include_qa=False, **kwargs):
         return ["8.8.8.8"]
 
     async def response(request):
-        directory = directory_response(request)
+        directory = directory_response(request) or design_feed_response(request)
         if directory is not None:
             return directory
         host = request.headers["host"]
         path_segment = request.url.path.rsplit("/", 1)[-1]
+        if host == "example.com" and request.extensions.get("career_page") is True:
+            titles = {
+                "/0": "Product Designer",
+                "/1": "Backend Engineer",
+                "/2": "Senior QA Engineer",
+            }
+            title = titles.get(request.url.path)
+            company = "Example Company"
+            description = "We are looking for a professional to build reliable software products."
+            if request.url.path.startswith("/stage5-history/") and path_segment.isdecimal():
+                title = f"Backend Engineer {int(path_segment):02}"
+                company = "stage5-history"
+                description = "Original Python requirements. Build reliable backend services."
+            elif request.url.path == "/stage7-quota/0":
+                title = "Backend Engineer 00"
+                company = "stage7-quota"
+            elif request.url.path == "/stage-design-layout/0":
+                title = "Backend Engineer 00"
+                company = "stage-design-layout"
+                description = (
+                    "Responsibilities:\nBuild reliable Python services.\n"
+                    "Requirements:\nPython\nNice to have:\nSQL"
+                )
+            if title:
+                return httpx.Response(
+                    200,
+                    text=job_markup(
+                        {
+                            "@type": "JobPosting",
+                            "title": title,
+                            "hiringOrganization": {"name": company},
+                            "description": description,
+                        }
+                    ),
+                    headers={"content-type": "text/html"},
+                )
         if host == "talent-api.remote.com" and "/stage-feedback/" in request.url.path:
             return httpx.Response(
                 200,
@@ -381,7 +418,12 @@ def fixture_source_client(include_qa=False, **kwargs):
                         "categories": {"location": "Worldwide"},
                         "workplaceType": "remote",
                         "hostedUrl": f"https://example.com/{path_segment}/{index}",
-                        "descriptionPlain": "Original Python requirements."
+                        "descriptionPlain": (
+                            "Responsibilities:\nBuild reliable Python services.\n"
+                            "Requirements:\nPython\nNice to have:\nSQL"
+                        )
+                        if path_segment == "stage-design-layout"
+                        else "Original Python requirements."
                         if count < 4
                         else "Changed requirements.",
                     }

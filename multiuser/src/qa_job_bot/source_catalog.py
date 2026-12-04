@@ -2,7 +2,7 @@ import httpx
 from defusedxml import ElementTree as ET
 
 from qa_job_bot.config import Board
-from qa_job_bot.search_models import AGGREGATORS, KINDS, SourceSpec
+from qa_job_bot.search_models import AGGREGATORS, FIXED_SOURCES, KINDS, SourceSpec
 from qa_job_bot.source_http import SourceClient, SourceNetworkError
 from qa_job_bot.sources import (
     AshbySource,
@@ -15,6 +15,7 @@ from qa_job_bot.sources import (
     TelegramChannelSource,
     WeWorkRemotelySource,
 )
+from qa_job_bot.sources.design_feed import DesignFeedSource, feed_index
 from qa_job_bot.sources.directory import DirectorySource
 
 LABELS = dict(
@@ -31,6 +32,7 @@ LABELS = dict(
             "Ashby",
             "Публичный Telegram",
             "Публичный каталог компаний",
+            DesignFeedSource.name,
         ),
         strict=True,
     )
@@ -52,6 +54,10 @@ LIMITATIONS = {
         "Google Sheets, Airtable или Buildin. Вакансии с доступных карьерных страниц "
         "и досок Greenhouse, Lever, Ashby. До 700 карьерных ссылок за запуск."
     ),
+    "design_feed": (
+        "Ежедневный список вакансий в дизайне и UX от Design Growth Skills на данных Stapply. "
+        "В поиск входят объявления с полным текстом из поддерживаемых ATS."
+    ),
 }
 
 
@@ -70,10 +76,11 @@ def catalog():
             "kind": kind,
             "name": LABELS[kind],
             "limitations": LIMITATIONS[kind],
-            "builtin": kind in AGGREGATORS,
+            "builtin": kind in FIXED_SOURCES,
+            "recommended": kind in AGGREGATORS,
             "description": DESCRIPTIONS.get(kind),
             "actions": ["enable", "check"]
-            if kind in AGGREGATORS
+            if kind in FIXED_SOURCES
             else ["enable", "check", "edit", "delete"],
         }
         for kind in KINDS
@@ -106,6 +113,8 @@ def build_personal_sources(rows, profile):
             source = TelegramChannelSource(config["handle"], terms)
         elif kind == "directory":
             source = DirectorySource(config["url"])
+        elif kind == "design_feed":
+            source = DesignFeedSource(profile)
         else:
             board = Board(
                 kind, config["name"], config["token"], config["region"], tuple(config["tags"])
@@ -168,9 +177,19 @@ async def probe_source(spec, queries, client_factory=SourceClient):
     try:
         config = spec.normalized()
         directory = spec.kind == "directory"
-        async with client_factory(max_requests=3 if directory else 1) as client:
+        requests = 3 if directory or spec.kind == "design_feed" else 1
+        async with client_factory(max_requests=requests) as client:
             if directory:
                 count = len(await DirectorySource(config["url"]).rows(client))
+            elif spec.kind == "design_feed":
+                snapshot, index = await feed_index(client)
+                count = index["jobs"]
+                return {
+                    "status": "ok" if count else "empty",
+                    "items": count,
+                    "reason": None,
+                    "snapshot_date": snapshot,
+                }
             else:
                 url, params = probe_request(spec.kind, config, queries)
                 response = await client.get(url, params=params)
@@ -187,6 +206,6 @@ async def probe_source(spec, queries, client_factory=SourceClient):
         )
     except (httpx.RequestError, TimeoutError, OSError):
         reason = "unavailable"
-    except (ValueError, TypeError, AttributeError, ET.ParseError) as error:
+    except (ValueError, TypeError, KeyError, AttributeError, ET.ParseError) as error:
         reason = str(error) if isinstance(error, SourceNetworkError) else "invalid_response"
     return {"status": "unavailable", "items": 0, "reason": reason}

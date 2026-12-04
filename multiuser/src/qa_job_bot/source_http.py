@@ -6,6 +6,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from qa_job_bot.source_links import DESIGN_FEED_PATH
+
 HOSTS = frozenset(
     {
         "remotive.com",
@@ -71,6 +73,8 @@ def source_error_code(error):
             "unsupported_encoding",
             "source_limit",
             "directory_window",
+            "design_feed_stale",
+            "design_feed_originals",
         }:
             return reason
         return "SourceNetworkError"
@@ -117,6 +121,10 @@ class PinnedTransport(httpx.AsyncBaseTransport):
             or url.scheme != "https"
             or (
                 url.host not in HOSTS
+                and not (
+                    url.host == "raw.githubusercontent.com"
+                    and url.path.startswith(DESIGN_FEED_PATH)
+                )
                 and not re.fullmatch(r"doc-[a-z0-9-]+-sheets\.googleusercontent\.com", url.host)
                 and not (
                     request.extensions.get("career_page") is True
