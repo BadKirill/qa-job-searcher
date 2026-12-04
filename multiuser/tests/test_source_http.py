@@ -9,9 +9,37 @@ from qa_job_bot.source_http import (
     PinnedTransport,
     SourceClient,
     SourceNetworkError,
+    is_career_host,
     public_addresses,
     public_ip,
 )
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        ("jobs.example.org", True),
+        ("a.my-careers.xn--p1ai", True),
+        (".".join(["a" * 63] * 3 + ["b" * 61]), True),
+        (".".join(["a" * 63] * 3 + ["b" * 62]), False),
+        (f"{'a' * 64}.org", False),
+        (f"a.{'b' * 64}", False),
+        ("", False),
+        ("localhost", False),
+        ("jobs.x", False),
+        ("jobs..org", False),
+        ("jobs.org.", False),
+        ("-jobs.org", False),
+        ("jobs-.org", False),
+        ("my_jobs.org", False),
+        ("jobs.o_rg", False),
+        ("карьера.org", False),
+        ("192.0.2.1", False),
+        ("::1", False),
+    ],
+)
+def test_career_host_checks_dns_labels_and_length(host, expected):
+    assert is_career_host(host) is expected
 
 
 @pytest.mark.parametrize(

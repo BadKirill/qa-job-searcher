@@ -13,7 +13,7 @@ from qa_job_bot.directory_rows import (
     require_html,
 )
 from qa_job_bot.models import Job, utcnow
-from qa_job_bot.source_http import CAREER_HOST, SourceNetworkError
+from qa_job_bot.source_http import SourceNetworkError, is_career_host
 from qa_job_bot.source_links import ATS_KINDS, SLUG, SOURCE_HOSTS, directory_link, https_parts
 from qa_job_bot.sources.ashby import AshbySource
 from qa_job_bot.sources.base import JobSource, PartialSourceError, finish_fetch
@@ -37,7 +37,7 @@ def career_url(value, base=""):
         parts, _ = https_parts(urljoin(base, value))
     except ValueError:
         return None
-    if not CAREER_HOST.fullmatch(parts.hostname):
+    if not is_career_host(parts.hostname):
         return None
     if any(parts.hostname == host or parts.hostname.endswith("." + host) for host in SOCIAL_HOSTS):
         return None
