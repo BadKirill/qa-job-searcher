@@ -154,6 +154,7 @@ test("search templates update a named draft, and only the bottom save records a 
     await expect(saveBar).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(saveBar).toHaveCSS("border-top-width", "0px");
     await expect(saveBar).toHaveCSS("pointer-events", "none");
+    await expect(member.locator("html")).toHaveCSS("scrollbar-gutter", "stable");
     const bottomGap = () => saveBar.evaluate((element) => Math.round(innerHeight - element.getBoundingClientRect().bottom));
     for (const width of [320, 390, 1440]) {
       await member.setViewportSize({ width, height: 720 });
@@ -164,7 +165,11 @@ test("search templates update a named draft, and only the bottom save records a 
       await expect.poll(() => member.evaluate(() => window.scrollY)).toBeGreaterThan(scrollBefore);
       await expect.poll(bottomGap).toBe(16);
       await expect(save).toBeInViewport({ ratio: 1 });
-      expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      const { scrollWidth, clientWidth } = await member.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      }));
+      expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
     }
     await member.setViewportSize({ width: 390, height: 844 });
     await member.getByLabel("Англоязычные").check();

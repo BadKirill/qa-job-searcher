@@ -8,7 +8,6 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   color-scheme: light;
-  scrollbar-gutter: stable;
   --ink: #293047;
   --text: #42485e;
   --muted: #585d73;
@@ -43,12 +42,14 @@
   --radius: 18px;
   --page-gutter: 46px;
 }
+:root:has(.workspace) {
+  scrollbar-gutter: stable;
+}
 * {
   box-sizing: border-box;
 }
 body {
   margin: 0;
-  min-width: 320px;
   font-size: 14px;
   font-weight: 400;
 }

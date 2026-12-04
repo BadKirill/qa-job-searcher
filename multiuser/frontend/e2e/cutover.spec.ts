@@ -79,6 +79,7 @@ test("maintenance, verified import and two-account pilot preserve history and re
   await expect(
     page.getByRole("heading", { name: "Плановое обслуживание" }),
   ).toBeVisible();
+  await expect(page.locator("html")).toHaveCSS("scrollbar-gutter", "auto");
   expect(
     (await page.request.post("/api/search-runs", { data: {} })).status(),
   ).toBe(503);
