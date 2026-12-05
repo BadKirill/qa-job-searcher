@@ -22,6 +22,7 @@ WINDOW = 900
 DUMMY_HASH = password_hash("synthetic-invalid-password", "0" * 32)
 AUTH_ERROR = "Неверный логин или пароль."
 TOKEN_ERROR = "Ссылка недействительна или срок её действия истёк."
+WORKSPACE_ONBOARDING = "workspace_onboarding"
 
 
 @dataclass(frozen=True)
@@ -138,6 +139,25 @@ class Accounts:
         )
         return {"token": token, "csrf_token": csrf, "user": asdict(CurrentUser.from_row(user))}
 
+    def start_onboarding(self, connection, user_id):
+        connection.execute(s.settings.insert().values(user_id=user_id, key=WORKSPACE_ONBOARDING))
+
+    def onboarding_pending(self, user):
+        query = select(s.settings.c.key).where(
+            s.settings.c.user_id == user.id, s.settings.c.key == WORKSPACE_ONBOARDING
+        )
+        with self.database.transaction() as connection:
+            return connection.execute(query).scalar_one_or_none() is not None
+
+    def complete_onboarding(self, user):
+        with self.database.transaction() as connection:
+            self.actor(connection, user)
+            connection.execute(
+                delete(s.settings).where(
+                    s.settings.c.user_id == user.id, s.settings.c.key == WORKSPACE_ONBOARDING
+                )
+            )
+
     def setup(self, token, password, ip):
         self.rate_limit("setup", "bootstrap", ip)
         try:
@@ -155,6 +175,7 @@ class Accounts:
             connection.execute(
                 update(s.users).where(s.users.c.id == user["id"]).values(password_hash=hashed)
             )
+            self.start_onboarding(connection, user["id"])
             result = self.issue_session(connection, user)
         self.setup_file.unlink(missing_ok=True)
         return result
@@ -446,7 +467,10 @@ class Accounts:
                     .where(related.c.user_id == user["id"], related.c.used_at.is_(None))
                     .values(revoked_at=time.time())
                 )
-            return self.issue_session(connection, user) if kind == "invite" else None
+            if kind == "invite":
+                self.start_onboarding(connection, user["id"])
+                return self.issue_session(connection, user)
+            return None
 
 
 async def account_changes(request, accounts, token, user_id):

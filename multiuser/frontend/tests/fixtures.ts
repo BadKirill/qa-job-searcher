@@ -98,6 +98,7 @@ export class TestEvents {
 export function server() {
   const state: {
     session: Session;
+    onboardingPending: boolean;
     profile: Profile;
     jobs: Job[];
     tasks: Task[];
@@ -116,6 +117,7 @@ export function server() {
       setup_required: false,
       csrf_token: "test-csrf",
     },
+    onboardingPending: false,
     profile: {
       active: { ...template, status: "active", version: "1" },
       drafts: [],
@@ -162,6 +164,12 @@ export function server() {
         csrf_token: "test-csrf",
       };
       data = state.session;
+    } else if (path === "/account/onboarding") {
+      if (method === "DELETE") {
+        state.onboardingPending = false;
+        return new Response(null, { status: 204 });
+      }
+      data = { pending: state.onboardingPending };
     } else if (path === "/logout") return new Response(null, { status: 204 });
     else if (path === "/profile") data = state.profile;
     else if (path === "/tasks") data = { items: state.tasks };
