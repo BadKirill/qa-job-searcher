@@ -314,24 +314,28 @@ def test_first_login_tour_is_personal_and_stays_complete_after_relogin(api_world
     path = "/api/account/onboarding"
     assert admin.get(path).json() == {"pending": True}
     assert member_client.get(path).json() == {"pending": True}
-    assert member_client.delete(path, headers={"x-csrf-token": "wrong"}).status_code == 403
+    invalid_completion = member_client.delete(path, headers={"x-csrf-token": "wrong"})
+    assert invalid_completion.status_code == 403
     assert member_client.get(path).json() == {"pending": True}
 
-    assert member_client.delete(path, params={"user_id": admin_id}).status_code == 204
-    assert member_client.delete(path).status_code == 204
+    completion = member_client.delete(path, params={"user_id": admin_id})
+    repeated_completion = member_client.delete(path)
+    assert completion.status_code == repeated_completion.status_code == 204
     assert member_client.get(path).json() == {"pending": False}
-    assert member_client.post("/api/logout").status_code == 200
+    logout = member_client.post("/api/logout")
+    assert logout.status_code == 200
     assert member_client.get(path).status_code == 401
-    assert member_client.post(
-        "/api/login", json={"login": "member", "password": PASSWORD}
-    ).is_success
+    login = member_client.post("/api/login", json={"login": "member", "password": PASSWORD})
+    assert login.is_success
     assert member_client.get(path).json() == {"pending": False}
 
     reset = admin.post(f"/api/admin/users/{admin_id}/password-resets").json()
-    assert admin.post(
+    recovered = admin.post(
         "/api/password-resets/accept", json={"token": reset["token"], "password": NEW_PASSWORD}
-    ).is_success
-    assert admin.post("/api/login", json={"login": "admin", "password": NEW_PASSWORD}).is_success
+    )
+    assert recovered.is_success
+    admin_login = admin.post("/api/login", json={"login": "admin", "password": NEW_PASSWORD})
+    assert admin_login.is_success
     assert admin.get(path).json() == {"pending": True}
 
 
