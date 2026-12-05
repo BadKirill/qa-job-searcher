@@ -6,6 +6,7 @@ from qa_job_bot.source_links import DESIGN_FEED_PATH
 OPEN_URL = "https://job-boards.greenhouse.io/design-fixture/jobs/405"
 CLOSED_URL = "https://job-boards.greenhouse.io/design-fixture/jobs/406"
 ADJACENT_URL = "https://job-boards.greenhouse.io/design-fixture/jobs/407"
+UKRAINIAN_URL = "https://job-boards.greenhouse.io/design-fixture/jobs/408"
 
 
 def design_feed_response(request):
@@ -18,7 +19,7 @@ def design_feed_response(request):
             200,
             json={
                 "date": day,
-                "jobs": 5,
+                "jobs": 6,
                 "files": [
                     {"path": "worldwide/remote.json", "region": "WORLDWIDE", "remote": True},
                     {"path": "europe/GE.json", "country": "GE"},
@@ -42,6 +43,11 @@ def design_feed_response(request):
                         "url": ADJACENT_URL,
                         "company": "Design Test",
                         "role": "ux-ui-designer",
+                    },
+                    {
+                        "title": "Experience Designer",
+                        "url": UKRAINIAN_URL,
+                        "company": "Design Test",
                     },
                     {
                         "title": "Product Designer",
@@ -81,6 +87,22 @@ def design_feed_response(request):
                 "content": (
                     "Working language: English.\nResponsibilities:\n"
                     "Map user journeys.\nCreate UI prototypes and run usability tests."
+                ),
+            },
+        )
+    if host == "boards-api.greenhouse.io" and path == "/v1/boards/design-fixture/jobs/408":
+        return httpx.Response(
+            200,
+            json={
+                "id": 408,
+                "title": "Experience Designer",
+                "company_name": "Design Test",
+                "workplaceType": "remote",
+                "location": {"name": "Worldwide"},
+                "content": (
+                    "Ищем дизайнера для развития продукта.\nЗадачи:\n"
+                    "Поддерживать дизайн-системы.\nТребования:\n"
+                    "Украинский B2 обязателен."
                 ),
             },
         )

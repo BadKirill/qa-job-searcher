@@ -2,7 +2,13 @@ from dataclasses import replace
 
 import httpx
 import pytest
-from design_feed_fixtures import ADJACENT_URL, CLOSED_URL, OPEN_URL, design_feed_response
+from design_feed_fixtures import (
+    ADJACENT_URL,
+    CLOSED_URL,
+    OPEN_URL,
+    UKRAINIAN_URL,
+    design_feed_response,
+)
 from test_accounts import api_world as api_world
 
 from qa_job_bot.models import utcnow
@@ -11,7 +17,7 @@ from qa_job_bot.search_pipeline import PersonalSearchPipeline
 from qa_job_bot.source_catalog import probe_source
 from qa_job_bot.source_http import PinnedTransport, SourceClient, SourceNetworkError
 from qa_job_bot.source_links import DESIGN_FEED_PATH, DESIGN_FEED_REPO, source_link
-from qa_job_bot.sources.design_feed import feed_index, shard_priority
+from qa_job_bot.sources.design_feed import candidate_job, feed_index, shard_priority
 
 
 def design_profile():
@@ -22,6 +28,23 @@ def design_profile():
             "working_languages": ["en"],
         }
     )
+
+
+def test_public_index_can_show_a_design_record_without_a_supported_original():
+    indexed = candidate_job(
+        {
+            "url": "https://apply.workable.com/example/j/ABCD/",
+            "role": "product-designer",
+            "title": "Digital Designer",
+            "company": "Example",
+            "workMode": "remote",
+            "skills": ["figma"],
+        },
+        design_profile().runtime(),
+    )
+    assert indexed.url == "https://apply.workable.com/example/j/ABCD/"
+    assert indexed.description_quality == "missing"
+    assert indexed.tags == ("product designer", "figma")
 
 
 def source_factory(requests, override=lambda _: None):
@@ -55,7 +78,7 @@ def test_design_feed_opt_in_and_probe_use_personal_routes(api_world):
     endpoint = f"/api/sources/{source['id']}/check"
     assert admin.post(endpoint, json={"expected_version": 1}).status_code == 404
     check = member.post(endpoint, json={"expected_version": 1}).json()
-    assert check["items"] == 5 and check["snapshot_date"] and not check["stale"]
+    assert check["items"] == 6 and check["snapshot_date"] and not check["stale"]
     assert member.post("/api/sources", json=resolved["spec"]).status_code == 409
 
 
@@ -73,11 +96,12 @@ async def test_design_feed_is_personal_and_publishes_only_verified_matches(pg_st
     assert batch.error is None
     assert batch.closed_urls == {CLOSED_URL}
     assert batch.snapshot_date == utcnow().date().isoformat()
-    assert [job.url for job in batch.jobs] == [OPEN_URL, ADJACENT_URL]
+    assert [job.url for job in batch.jobs] == [OPEN_URL, ADJACENT_URL, UKRAINIAN_URL]
     assert all("/na/US.json" not in request.url.path for request in requests)
     assert all(not request.url.query and "cookie" not in request.headers for request in requests)
     assert pg_store.complete_search(task, "design-test", [batch])
     cards = {card["url"]: card for card in pg_store.list_jobs("active", 1)["items"]}
+    assert UKRAINIAN_URL not in cards
     card, adjacent = cards[OPEN_URL], cards[ADJACENT_URL]
     assert adjacent["match_reasons"][0].startswith("смежная роль:")
     assert card["title"] == "Senior Designer, Product"
@@ -116,7 +140,7 @@ async def test_design_feed_partial_shard_failure_keeps_verified_jobs():
         {"profile": profile, "sources": [source]}
     )
     assert batch.error == "HTTP_503"
-    assert [job.url for job in batch.jobs] == [OPEN_URL, ADJACENT_URL]
+    assert [job.url for job in batch.jobs] == [OPEN_URL, ADJACENT_URL, UKRAINIAN_URL]
 
 
 async def test_design_feed_probe_snapshot_and_stale_index():
@@ -124,7 +148,7 @@ async def test_design_feed_probe_snapshot_and_stale_index():
     requests = []
     assert await probe_source(spec, [], source_factory(requests)) == {
         "status": "ok",
-        "items": 5,
+        "items": 6,
         "reason": None,
         "snapshot_date": utcnow().date().isoformat(),
     }

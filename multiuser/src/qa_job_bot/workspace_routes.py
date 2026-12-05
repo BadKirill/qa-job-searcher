@@ -7,7 +7,7 @@ from qa_job_bot.runtime_limits import RuntimeLimits
 
 
 def workspace_summary(store):
-    with store.read() as connection:
+    with store.write() as connection:
         preferences = store.preferences_in(connection)
         template = connection.execute(
             select(s.templates.c.payload).where(

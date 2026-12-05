@@ -26,7 +26,7 @@ const languageEvidenceLabels: Record<string, string> = {
   team: "Язык команды",
   company_inferred: "Предположение по компании",
 };
-const languageNames: Record<string, string> = { ru: "русский", en: "английский" };
+const languageNames: Record<string, string> = { ru: "русский", en: "английский", uk: "украинский" };
 const postingLabels = { open: "Вакансия открыта", closed: "Вакансия закрыта", unconfirmed: "Не удалось подтвердить оригинал" };
 const vacancyPlural = new Intl.PluralRules("ru");
 const vacancyUnits = { one: "вакансия", few: "вакансии", many: "вакансий", other: "вакансии", zero: "вакансий", two: "вакансии" };

@@ -22,7 +22,7 @@ ALIASES = {
     "RS": ("Сербии", "Сербию"),
     "DE": ("Германии", "Германию"),
     "TR": ("Turkey", "Турция"),
-    "US": ("US", "USA", "U.S.", "United States of America"),
+    "US": ("US", "USA", "U.S.", "United States of America", "США", "ЮСА"),
     "CZ": ("Czech Republic",),
     "RU": ("Russian Federation", "РФ"),
     "KR": ("Republic of Korea",),

@@ -237,11 +237,10 @@ test("fresh personal workspace protects a changed draft and saves a universal pr
     "В офисе",
     "Исключать Junior и стажировки",
     "Учитывать дополнительные QA-названия",
-    "Показывать удалённые вакансии с неясной географией",
   ])
     await user.click(screen.getByLabelText(name));
   await user.click(screen.getByLabelText("Удалённо"));
-  fireEvent.change(screen.getByLabelText("Порог совпадения с критериями"), {
+  fireEvent.change(screen.getByLabelText("Отметка слабого совпадения"), {
     target: { value: "60" },
   });
   await user.click(
@@ -315,22 +314,27 @@ test("working language choices save together and can be cleared", async () => {
   await ready();
   const russian = () => screen.getByRole("checkbox", { name: "Русскоязычные" });
   const english = () => screen.getByRole("checkbox", { name: "Англоязычные" });
+  const ukrainian = () => screen.getByRole("checkbox", { name: "Украиноязычные" });
   const save = () => user.click(screen.getByRole("button", { name: /^Сохранить$/ }));
   expect(russian()).not.toBeChecked();
   expect(english()).not.toBeChecked();
+  expect(ukrainian()).not.toBeChecked();
   await user.click(russian());
   await user.click(english());
+  await user.click(ukrainian());
   await save();
   await screen.findByText(/^Сохранено ·/);
-  expect(api.state.search_profile.profile?.working_languages).toEqual(["ru", "en"]);
+  expect(api.state.search_profile.profile?.working_languages).toEqual(["ru", "en", "uk"]);
 
   unmount();
   render(<SearchSettings />);
   await ready();
   expect(russian()).toBeChecked();
   expect(english()).toBeChecked();
+  expect(ukrainian()).toBeChecked();
   await user.click(russian());
   await user.click(english());
+  await user.click(ukrainian());
   await save();
   await screen.findByText(/^Сохранено ·/);
   expect(api.state.search_profile.profile?.working_languages).toEqual([]);
@@ -695,8 +699,7 @@ test("a second example offers to keep the dirty editor and replaces it only afte
       source_queries: ["product designer"], working_languages: ["en"], workplace_types: ["hybrid"],
       candidate_locations: ["belgrade"], min_score: 53, excluded_title_keywords: ["lead"],
       preferred_seniority: ["senior"], domain_keywords: ["fintech"], exclude_entry_level: true,
-      allow_unknown_remote_location: true,
-    },
+      },
   });
 });
 
@@ -712,12 +715,12 @@ test("search checks criteria, score and incomplete place picks without saving th
     fill(name, "а".repeat(121));
   }
   fill("Запросы для сайтов вакансий", "один,два,три,четыре,пять,шесть,семь,восемь,девять");
-  fill("Порог совпадения с критериями", "");
+  fill("Отметка слабого совпадения", "");
   fireEvent.click(save);
   expect(screen.getAllByText(/Каждое значение: от 1 до 120/)).toHaveLength(6);
   expect(screen.getByLabelText("Запросы для сайтов вакансий")).toHaveAccessibleDescription(/Максимум 8 значений/);
-  expect(screen.getByLabelText("Порог совпадения с критериями")).toHaveAccessibleDescription(/Введите целое число от 0 до 100/);
-  expect(screen.getByLabelText("Порог совпадения с критериями")).toHaveValue(null);
+  expect(screen.getByLabelText("Отметка слабого совпадения")).toHaveAccessibleDescription(/Введите целое число от 0 до 100/);
+  expect(screen.getByLabelText("Отметка слабого совпадения")).toHaveValue(null);
 
   fireEvent.click(screen.getByText("Часы доступности", { exact: true }));
   fireEvent.click(screen.getByLabelText("Учитывать часы доступности"));

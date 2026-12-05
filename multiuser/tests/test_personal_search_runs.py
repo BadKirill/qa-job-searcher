@@ -152,6 +152,7 @@ def test_working_language_filters_fresh_and_retained_jobs_with_saved_profile(pg_
     assert {(row["description"], row["freshness"], row["russian_company"]) for row in items} == {
         (russian.description, "retained", False),
         (russian_company.description, "retained", True),
+        (unknown.description, "retained", False),
     }
 
     pg_store.save_search_profile(SearchSpec(**roles, working_languages=["en", "ru"]), 2)
@@ -164,9 +165,24 @@ def test_working_language_filters_fresh_and_retained_jobs_with_saved_profile(pg_
         russian.description,
         english.description,
         russian_company.description,
+        unknown.description,
     }
     assert all(row["score"] == 60 for row in items)
     assert pg_store.list_jobs("active", 1, run_id=first)["total"] == 4
+
+
+def test_recent_raw_records_can_match_a_new_profile_after_the_feed_window_moves(pg_store):
+    configure(pg_store)
+    raw = job(8, title="Test Analyst", description="Run exploratory testing.")
+    first = started(pg_store)
+    assert pg_store.complete_search(first, "worker", [batch(first, [raw])])
+    assert pg_store.list_jobs("active", 1)["total"] == 0
+    pg_store.save_search_profile(SearchSpec(role_keywords=["manual qa"]), 1)
+    second = started(pg_store)
+    assert pg_store.complete_search(second, "worker", [batch(second)])
+    [found] = pg_store.list_jobs("active", 1)["items"]
+    assert (found["title"], found["freshness"]) == ("Test Analyst", "unconfirmed")
+    assert pg_store.search_run(second["id"])["diagnostics"]["retained"] == 1
 
 
 def test_inputs_are_pinned_at_enqueue_deduplicated_and_new_settings_allow_new_run(pg_store):

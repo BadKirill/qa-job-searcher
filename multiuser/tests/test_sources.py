@@ -7,6 +7,7 @@ from qa_job_bot.sources.himalayas import HimalayasSource
 from qa_job_bot.sources.hirify import HirifySource
 from qa_job_bot.sources.lever import LeverSource
 from qa_job_bot.sources.remote_com import RemoteComSource
+from qa_job_bot.sources.remote_ok import RemoteOKSource
 from qa_job_bot.sources.remotive import RemotiveSource
 from qa_job_bot.sources.telegram_channel import TelegramChannelSource
 from qa_job_bot.sources.weworkremotely import WeWorkRemotelySource
@@ -17,6 +18,31 @@ async def client_for(payload: object) -> httpx.AsyncClient:
         return httpx.Response(200, json=payload, request=request)
 
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+async def test_remote_ok_reads_public_postings_and_skips_metadata_or_untrusted_links():
+    posting = {
+        "id": "123",
+        "position": "QA Engineer",
+        "company": "Example",
+        "url": "https://remoteOK.com/remote-jobs/qa-123",
+        "description": "<p>Run regression tests.</p>",
+        "date": "2026-12-05T10:00:00+00:00",
+        "tags": ["qa"],
+    }
+    client = await client_for(
+        [
+            {"legal": "Public feed"},
+            posting,
+            {**posting, "url": "https://example.net/remote-jobs/qa"},
+            {**posting, "url": "https://[invalid/"},
+        ]
+    )
+    async with client:
+        [job] = await RemoteOKSource().fetch(client)
+    assert (job.title, job.source, job.url) == ("QA Engineer", "Remote OK", posting["url"])
+    assert job.remote and job.description == "Run regression tests."
+    assert job.tags == ("qa",)
 
 
 async def test_remotive_parser() -> None:

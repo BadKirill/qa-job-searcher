@@ -1,5 +1,5 @@
 import { openWorkspacePage, skipWorkspaceTour } from "./workspace-navigation";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -278,7 +278,7 @@ test("search templates update a named draft, and only the bottom save records a 
     }
     await member.setViewportSize({ width: 390, height: 844 });
     await member.getByLabel("Англоязычные").check();
-    await member.getByLabel("Порог совпадения с критериями").fill("50");
+    await member.getByLabel("Отметка слабого совпадения").fill("50");
     await save.click();
     await expect(member.getByText(/^Сохранено · Версия 1/)).toBeVisible();
     await member.reload();
@@ -1078,7 +1078,7 @@ async function launchSearch(page: Page, wait = true) {
   return task.id as string;
 }
 
-test("working language choices persist and filter searches by declared or inferred language", async ({
+test("working language choices persist and exclude only explicit conflicts", async ({
   page,
   browser,
 }) => {
@@ -1128,7 +1128,10 @@ test("working language choices persist and filter searches by declared or inferr
     await expect(active.getByText("Русскоязычные", { exact: true })).toBeVisible();
     await member.getByRole("button", { name: /Вакансии/ }).first().click();
     await search();
-    await showMatches(["Russian post", "Russian team", "Bilingual team", "Russian company"]);
+    await showMatches([
+      "Russian post", "English post", "Russian team", "Bilingual team", "Unknown language",
+      "Russian company", "Russian customers",
+    ]);
     await expect(member.getByText("Компания из России", { exact: true })).toHaveCount(1);
 
     await openCriteria();
@@ -1137,8 +1140,11 @@ test("working language choices persist and filter searches by declared or inferr
     await save();
     await member.getByRole("button", { name: /Вакансии/ }).first().click();
     await search();
-    await showMatches(["English post", "English team", "Bilingual team", "English at Russian company", "Russian customers"]);
-    await expect(member.getByText("Компания из России", { exact: true })).toHaveCount(1);
+    await showMatches([
+      "Russian post", "English post", "English team", "Bilingual team", "Unknown language",
+      "Russian company", "English at Russian company", "Russian customers",
+    ]);
+    await expect(member.getByText("Компания из России", { exact: true })).toHaveCount(2);
   } finally {
     await context.close();
   }
@@ -1609,8 +1615,7 @@ test("a new mobile member configures separate pages with keyboard, gets a first 
     await expect(card).toBeInViewport();
     const details = card.getByText("Подробнее о вакансии", { exact: true });
     await expect(card.getByText("Рейтинг по фильтрам", { exact: true })).toBeHidden();
-    await details.focus();
-    await member.keyboard.press("Enter");
+    await details.press("Enter");
     await expect(card.getByText("Рейтинг по фильтрам", { exact: true })).toBeVisible();
     await member.getByRole("button", { name: "Открыть эталон CV" }).click();
     await activatePersonalCV(
@@ -2248,7 +2253,6 @@ test("geography and required hours filter the actual search with keyboard select
     await member.getByLabel("Часовой пояс", { exact: true }).fill("Asia/Tbilisi");
     await member.getByLabel("Доступен с", { exact: true }).fill("09:00");
     await member.getByLabel("Доступен до", { exact: true }).fill("17:00");
-    await member.getByLabel("Показывать удалённые вакансии с неясной географией").check();
     await member.getByRole("button", { name: "Сохранить", exact: true }).click();
     const saveBar = member.locator(".criteria-save-bar");
     const saved = saveBar.getByRole("status").filter({ hasText: /^Сохранено ·/ });
@@ -2456,7 +2460,7 @@ test("validation stays next to fields and a corrected search profile can be save
     await accept(member, invitation.token);
     await openWorkspacePage(member, "Настройки поиска");
     const roles = member.getByLabel("Названия ролей и синонимы");
-    const score = member.getByLabel("Порог совпадения с критериями");
+    const score = member.getByLabel("Отметка слабого совпадения");
     await roles.fill(",");
     await score.fill("");
     const save = member.getByRole("button", { name: "Сохранить", exact: true });
@@ -2574,6 +2578,16 @@ test("public company directories are read by each search and produce vacancy car
   }
 });
 
+async function showRoleReason(card: Locator, reason: string) {
+  const details = card.locator("details.job-card-details");
+  await expect(async () => {
+    if (await details.getAttribute("open") === null) {
+      await details.locator(":scope > summary").press("Enter", { timeout: 2500 });
+    }
+    await expect(details.getByText(reason, { exact: true })).toBeVisible({ timeout: 1500 });
+  }).toPass({ timeout: 15000 });
+}
+
 test("design feed is optional and publishes verified employer postings", async ({ page, browser }) => {
   await signIn(page);
   const invitation = await invite(page, "design-feed-search");
@@ -2584,6 +2598,8 @@ test("design feed is optional and publishes verified employer postings", async (
     await openWorkspacePage(member, "Настройки поиска");
     await member.getByLabel("Шаблон поиска", { exact: true }).selectOption("designer");
     await member.getByRole("button", { name: "Применить шаблон", exact: true }).click();
+    await member.getByRole("checkbox", { name: "Англоязычные", exact: true }).check();
+    await member.getByRole("checkbox", { name: "Русскоязычные", exact: true }).check();
     await member.getByRole("button", { name: "Сохранить", exact: true }).click();
     await expect(member.getByText(/^Сохранено ·/)).toBeVisible();
 
@@ -2594,19 +2610,32 @@ test("design feed is optional and publishes verified employer postings", async (
     await expect(source.getByText("Ещё не подключён")).toBeVisible();
     await source.getByRole("button", { name: "Включить Дизайн и UX · Stapply", exact: true }).click();
     await source.getByRole("button", { name: "Проверить Дизайн и UX · Stapply", exact: true }).click();
-    await expect(source.getByText(/Снимок ленты от .* Записей во всём снимке: 5/)).toBeVisible();
+    await expect(source.getByText(/Снимок ленты от .* Записей во всём снимке: 6/)).toBeVisible();
     await member.getByRole("button", { name: "Вакансии", exact: true }).click();
     const run = await launchSearch(member);
     const response = await member.request.get(`${origin}/api/search-runs/${run}`);
     const result = await response.json();
     expect(result.sources).toEqual([expect.objectContaining({
-      kind: "design_feed", count: 2, snapshot_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      kind: "design_feed", count: 3, snapshot_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
     })]);
     await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
+    await expect(member.locator(".job-list")).toHaveAttribute("aria-busy", "false");
     await expect(member.getByRole("article", { name: "Senior Designer, Product", exact: true })).toBeVisible();
     const adjacent = member.getByRole("article", { name: "Digital Designer", exact: true });
-    await adjacent.getByText("Подробнее о вакансии", { exact: true }).click();
-    await expect(adjacent.getByText("смежная роль: user journeys, prototypes", { exact: true })).toBeVisible();
+    await showRoleReason(adjacent, "смежная роль: user journeys, prototypes");
+    const ukrainianRole = member.getByRole("article", { name: "Experience Designer", exact: true });
+    await expect(ukrainianRole).toHaveCount(0);
+    await openWorkspacePage(member, "Настройки поиска");
+    await member.getByRole("checkbox", { name: "Украиноязычные", exact: true }).check();
+    await member.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await expect(member.getByText(/^Сохранено ·/)).toBeVisible();
+    await member.getByRole("button", { name: "Вакансии", exact: true }).click();
+    await launchSearch(member);
+    await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
+    await expect(member.locator(".job-list")).toHaveAttribute("aria-busy", "false");
+    await expect(ukrainianRole).toBeVisible();
+    await showRoleReason(ukrainianRole, "смежная роль: дизайн системы");
+    await expect(ukrainianRole.getByText("Требуются · украинский · B2")).toBeVisible();
   } finally {
     await context.close();
   }
