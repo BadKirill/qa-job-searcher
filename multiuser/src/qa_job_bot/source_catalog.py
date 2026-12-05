@@ -105,8 +105,10 @@ def shared_source_specs():
             SourceSpec(
                 kind=board.kind,
                 config={
-                    "name": board.name, "token": board.token,
-                    "region": board.region, "tags": list(board.tags),
+                    "name": board.name,
+                    "token": board.token,
+                    "region": board.region,
+                    "tags": list(board.tags),
                 },
             )
             for board in load_boards(config / "job_boards.toml")

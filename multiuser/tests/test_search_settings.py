@@ -159,7 +159,9 @@ def test_personal_factory_uses_only_enabled_sources_and_personal_queries():
     assert "sdet" in qa[KINDS.index("telegram")].role_keywords
     assert build_personal_sources([], spec().runtime()) == []
     assert build_personal_sources(rows, spec().runtime())[1].queries == (
-        "backend engineer", "backend", "backend services",
+        "backend engineer",
+        "backend",
+        "backend services",
     )
     assert universal_profile(templates["developer"]) == templates["developer"]
 

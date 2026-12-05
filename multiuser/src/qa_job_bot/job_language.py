@@ -190,9 +190,13 @@ def working_language_status(description, company, selected):
     evidence = language_evidence(description)
     required = [item for item in evidence if item["kind"] == "required"]
     if required:
-        return "allowed" if all(
-            any(set(option) <= selected for option in item["alternatives"]) for item in required
-        ) else "blocked"
+        return (
+            "allowed"
+            if all(
+                any(set(option) <= selected for option in item["alternatives"]) for item in required
+            )
+            else "blocked"
+        )
     inferred = working_languages(description, company)
     if team_language_declarations(description[:20000].casefold()):
         return "blocked" if inferred.isdisjoint(selected) else "allowed"

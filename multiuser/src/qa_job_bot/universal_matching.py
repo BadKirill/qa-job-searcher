@@ -173,7 +173,8 @@ EXCEPTION = re.compile(
 ONLY = re.compile(r"(?<!not )(?<!не )\b(?:only|только|исключительно)\b", re.I)
 ONLY_LABEL = re.compile(
     r"^\s*(?:(?:only|только|исключительно)\s+[\w .,-]{2,35}|"
-    r"[\w .,-]{2,35}\s+(?:only|только|исключительно))[.! ]*$", re.I
+    r"[\w .,-]{2,35}\s+(?:only|только|исключительно))[.! ]*$",
+    re.I,
 )
 OFFICE_LOCATION = re.compile(
     r"\b(?:office (?:is )?in|based (?:at|in) our office in|офис в)\s+([^.;!\n]+)", re.I
@@ -186,7 +187,8 @@ REMOTE_SCOPE = re.compile(
 )
 ONLY_SCOPE = re.compile(
     r"\b(?:remote(?:ly)?|candidates?|applicants?|locations?|work|"
-    r"удал[её]н\w*|кандидат\w*|локаци\w*)\b", re.I
+    r"удал[её]н\w*|кандидат\w*|локаци\w*)\b",
+    re.I,
 )
 BROAD = {"region:europe", "region:emea", "region:mena", "region:latam", "region:apac", "region:cis"}
 
@@ -236,9 +238,13 @@ def employer_scopes(job):
             hard.append(mentioned_places(line[restriction.end() :]))
         elif (
             REMOTE_SCOPE.search(line)
-            or ONLY.search(line) and not TEAM_LOCATION.search(line)
-            and (line in {location, job.title} or ONLY_LABEL.fullmatch(line)
-                 or ONLY_SCOPE.search(line))
+            or ONLY.search(line)
+            and not TEAM_LOCATION.search(line)
+            and (
+                line in {location, job.title}
+                or ONLY_LABEL.fullmatch(line)
+                or ONLY_SCOPE.search(line)
+            )
         ) and (scope := mentioned_places(line)):
             hard.append(scope)
     return hard, excluded, mentioned_places(EXCEPTION.split(location, maxsplit=1)[0])
@@ -354,12 +360,19 @@ def geography_decision(job, profile):
             return GeographyDecision("unknown", "geography_unconfirmed", "Проверьте географию")
         if mode == "unknown":
             return GeographyDecision("unknown", "workplace_unconfirmed", "Уточните формат работы")
-        if certain or location == {"region:world"} or location and checked and any(
-            covers(scope, candidate)
-            or scope == "region:europe"
-            and country_of(candidate) not in {"country:GE", "country:RU"}
-            and preference_covers(scope, candidate)
-            for scope in location for candidate in checked
+        if (
+            certain
+            or location == {"region:world"}
+            or location
+            and checked
+            and any(
+                covers(scope, candidate)
+                or scope == "region:europe"
+                and country_of(candidate) not in {"country:GE", "country:RU"}
+                and preference_covers(scope, candidate)
+                for scope in location
+                for candidate in checked
+            )
         ):
             return GeographyDecision("allowed", "hiring_location_match", "Подходит по географии")
         if profile.remote_place_ids is not None or candidates or location:

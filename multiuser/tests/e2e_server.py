@@ -248,8 +248,11 @@ def fixture_source_client(include_qa=False, **kwargs):
                 200,
                 json=[
                     {
-                        "id": index, "position": title, "company": "Shared search fixture",
-                        "location": "United States", "description": "Run exploratory testing.",
+                        "id": index,
+                        "position": title,
+                        "company": "Shared search fixture",
+                        "location": "United States",
+                        "description": "Run exploratory testing.",
                         "url": f"https://remoteok.com/remote-jobs/fixture-{index}",
                     }
                     for index, title in enumerate(("Test Analyst", "Test Analyst · USA only"), 1)

@@ -231,9 +231,7 @@ class PersonalPreferences(OwnedRepository):
             try:
                 identity = source_identity(spec.kind, spec.normalized())
             except (ValueError, KeyError, TypeError) as error:
-                raise StoreError(
-                    str(error), 422, fields=getattr(error, "fields", None)
-                ) from None
+                raise StoreError(str(error), 422, fields=getattr(error, "fields", None)) from None
             if identity in identities:
                 continue
             added.append(self.source_data(self.add_source_in(connection, spec)))

@@ -164,18 +164,38 @@ QA_ALIAS = re.compile(
     r"test automation developer|beta tester|testops)\b"
 )
 QA_WORK = (
-    *SOFTWARE_QA_TERMS, "automated tests", "regression tests", "test cases",
-    "test automation framework", "тест кейсы", "тест кейсов", "тестовые сценарии",
-    "тестирование по", "тестирование приложений",
+    *SOFTWARE_QA_TERMS,
+    "automated tests",
+    "regression tests",
+    "test cases",
+    "test automation framework",
+    "тест кейсы",
+    "тест кейсов",
+    "тестовые сценарии",
+    "тестирование по",
+    "тестирование приложений",
 )
 MANUAL_QA_TERMS = (
-    "manual qa", "qa manual", "manual tester", "manual test engineer",
-    "manual testing", "exploratory testing", "ручное тестирование", "ручной тестировщик",
+    "manual qa",
+    "qa manual",
+    "manual tester",
+    "manual test engineer",
+    "manual testing",
+    "exploratory testing",
+    "ручное тестирование",
+    "ручной тестировщик",
 )
 AUTOMATION_QA_TERMS = (
-    "qa automation", "automation qa", "automation tester", "automation test engineer",
-    "test automation engineer", "software development engineer in test", "sdet",
-    "test automation", "automated testing", "автоматизация тестирования",
+    "qa automation",
+    "automation qa",
+    "automation tester",
+    "automation test engineer",
+    "test automation engineer",
+    "software development engineer in test",
+    "sdet",
+    "test automation",
+    "automated testing",
+    "автоматизация тестирования",
     "инженер по автоматизации тестирования",
 )
 INDUSTRIAL_QUALITY = re.compile(r"\b(?:factory audits|iso\s*9001|manufacturing quality)\b", re.I)
@@ -448,7 +468,7 @@ def described_role(job, profile):
         intro = ROLE_INTRO.match(line)
         if not intro:
             continue
-        introduction = role_text(line[intro.end():])
+        introduction = role_text(line[intro.end() :])
         for term in profile.role_keywords:
             target = role_text(term)
             if re.match(
@@ -475,8 +495,16 @@ def wants_software_qa(profile):
     return profile.qa_title_fallback or bool(
         _contains_whole_term(
             role_text(" ".join(profile.role_keywords)),
-            (*MANUAL_QA_TERMS, *AUTOMATION_QA_TERMS,
-             "qa", "tester", "test engineer", "test analyst", "quality assurance", "тестировщик"),
+            (
+                *MANUAL_QA_TERMS,
+                *AUTOMATION_QA_TERMS,
+                "qa",
+                "tester",
+                "test engineer",
+                "test analyst",
+                "quality assurance",
+                "тестировщик",
+            ),
         )
     )
 
@@ -752,11 +780,7 @@ def match_job(job: Job, profile: SearchProfile, *, day=None) -> MatchResult:
         role_matches = _looks_like_qa_title(title, profile.role_keywords)
     else:
         role_matches = _contains_whole_term(title, profile.role_keywords)
-    related = (
-        adjacent_role_matches(job, profile)
-        if not role_matches and universal
-        else []
-    )
+    related = adjacent_role_matches(job, profile) if not role_matches and universal else []
     if not role_matches and not related:
         reason = "не QA-позиция" if profile.matching_mode == "legacy" else "нет признаков роли"
         return MatchResult(
@@ -816,13 +840,21 @@ def match_job(job: Job, profile: SearchProfile, *, day=None) -> MatchResult:
                 job.description, job.company, profile.working_languages
             )
         else:
-            language = "allowed" if matches_working_languages(
-                job.description, job.company, profile.working_languages
-            ) else "blocked"
+            language = (
+                "allowed"
+                if matches_working_languages(
+                    job.description, job.company, profile.working_languages
+                )
+                else "blocked"
+            )
         if language == "blocked":
             return MatchResult(
-                False, score, reasons + ["язык вакансии не подходит"],
-                location_status, location_code, "language",
+                False,
+                score,
+                reasons + ["язык вакансии не подходит"],
+                location_status,
+                location_code,
+                "language",
             )
         if language == "unknown":
             reasons.append("уточните рабочий язык")
@@ -837,12 +869,15 @@ def match_job(job: Job, profile: SearchProfile, *, day=None) -> MatchResult:
         reasons.append(f"уровень: {seniority[0]}")
 
     configured_terms = affirmed_terms if universal else _contains
-    skill_lines = [
-        role_text(line) for line in (job.title, *job.description.splitlines(), *job.tags)
-    ] if universal else []
+    skill_lines = (
+        [role_text(line) for line in (job.title, *job.description.splitlines(), *job.tags)]
+        if universal
+        else []
+    )
     focus = (
         related_skills(skill_lines, profile.focus_qa_keywords)
-        if universal else _contains(searchable, profile.focus_qa_keywords)
+        if universal
+        else _contains(searchable, profile.focus_qa_keywords)
     )
     if focus:
         score += min(30, 15 + 5 * len(focus)) if universal else 20

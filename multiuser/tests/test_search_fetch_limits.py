@@ -80,12 +80,15 @@ async def test_large_boards_do_not_exhaust_other_sources_and_clients_are_closed(
 async def test_description_query_can_discover_a_role_absent_from_the_title_query():
     def response(request):
         jobs = (
-            [{
-                "guid": "new",
-                "title": "Test Analyst",
-                "description": "Run exploratory testing.",
-            }]
-            if request.url.params.get("q") == "software testing" else []
+            [
+                {
+                    "guid": "new",
+                    "title": "Test Analyst",
+                    "description": "Run exploratory testing.",
+                }
+            ]
+            if request.url.params.get("q") == "software testing"
+            else []
         )
         return httpx.Response(200, json={"jobs": jobs})
 

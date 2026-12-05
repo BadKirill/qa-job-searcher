@@ -1078,7 +1078,7 @@ async function launchSearch(page: Page, wait = true) {
   return task.id as string;
 }
 
-test("working language choices persist and filter searches by declared or inferred language", async ({
+test("working language choices persist and exclude only explicit conflicts", async ({
   page,
   browser,
 }) => {
@@ -1128,7 +1128,10 @@ test("working language choices persist and filter searches by declared or inferr
     await expect(active.getByText("Русскоязычные", { exact: true })).toBeVisible();
     await member.getByRole("button", { name: /Вакансии/ }).first().click();
     await search();
-    await showMatches(["Russian post", "Russian team", "Bilingual team", "Russian company"]);
+    await showMatches([
+      "Russian post", "English post", "Russian team", "Bilingual team", "Unknown language",
+      "Russian company", "Russian customers",
+    ]);
     await expect(member.getByText("Компания из России", { exact: true })).toHaveCount(1);
 
     await openCriteria();
@@ -1137,8 +1140,11 @@ test("working language choices persist and filter searches by declared or inferr
     await save();
     await member.getByRole("button", { name: /Вакансии/ }).first().click();
     await search();
-    await showMatches(["English post", "English team", "Bilingual team", "English at Russian company", "Russian customers"]);
-    await expect(member.getByText("Компания из России", { exact: true })).toHaveCount(1);
+    await showMatches([
+      "Russian post", "English post", "English team", "Bilingual team", "Unknown language",
+      "Russian company", "English at Russian company", "Russian customers",
+    ]);
+    await expect(member.getByText("Компания из России", { exact: true })).toHaveCount(2);
   } finally {
     await context.close();
   }
@@ -1609,8 +1615,7 @@ test("a new mobile member configures separate pages with keyboard, gets a first 
     await expect(card).toBeInViewport();
     const details = card.getByText("Подробнее о вакансии", { exact: true });
     await expect(card.getByText("Рейтинг по фильтрам", { exact: true })).toBeHidden();
-    await details.focus();
-    await member.keyboard.press("Enter");
+    await details.press("Enter");
     await expect(card.getByText("Рейтинг по фильтрам", { exact: true })).toBeVisible();
     await member.getByRole("button", { name: "Открыть эталон CV" }).click();
     await activatePersonalCV(

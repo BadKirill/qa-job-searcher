@@ -90,8 +90,7 @@ def shard_priority(shard, places):
         scope = SCOPE.get(region)
         return (
             1
-            if scope
-            and any(scope == place or preference_covers(scope, place) for place in places)
+            if scope and any(scope == place or preference_covers(scope, place) for place in places)
             else 3
         )
     country = f"country:{shard.get('country')}"
@@ -130,9 +129,11 @@ def candidate_job(row, profile):
     mode = row.get("workMode")
     skills = row.get("skills")
     category = row.get("role")
-    tags = [DESIGN_CATEGORIES[PRODUCT_DESIGN_FEED_ROLES.index(category)]] if (
-        category in PRODUCT_DESIGN_FEED_ROLES
-    ) else []
+    tags = (
+        [DESIGN_CATEGORIES[PRODUCT_DESIGN_FEED_ROLES.index(category)]]
+        if (category in PRODUCT_DESIGN_FEED_ROLES)
+        else []
+    )
     if isinstance(skills, list):
         tags.extend(
             skill for skill in skills[:20] if isinstance(skill, str) and 0 < len(skill) <= 100
@@ -247,7 +248,8 @@ class DesignFeedSource(JobSource):
             failures.append(SourceNetworkError("design_feed_originals"))
         available = [jobs[candidate.url] for candidate in ordered if candidate.url in jobs]
         available.extend(
-            candidate for url, candidate in candidates.items()
+            candidate
+            for url, candidate in candidates.items()
             if url not in jobs and url not in self.closed_urls and not known_posting_link(url)
         )
         return finish_fetch(available, failures)

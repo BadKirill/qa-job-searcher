@@ -216,11 +216,13 @@ async def test_each_supported_source_has_a_single_request_probe(kind):
                 200, text='<div class="tgme_channel_info" data-post="test_channel/1">'
             )
         payload = (
-            [{
-                "url": "https://remoteOK.com/remote-jobs/example",
-                "position": "QA Engineer",
-                "company": "Example",
-            }]
+            [
+                {
+                    "url": "https://remoteOK.com/remote-jobs/example",
+                    "position": "QA Engineer",
+                    "company": "Example",
+                }
+            ]
             if kind == "remote_ok"
             else {"data": {"jobs": [{}]}}
             if kind == "remote_com"
