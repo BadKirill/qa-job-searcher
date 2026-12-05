@@ -1,5 +1,5 @@
 import { openWorkspacePage, skipWorkspaceTour } from "./workspace-navigation";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -2578,6 +2578,16 @@ test("public company directories are read by each search and produce vacancy car
   }
 });
 
+async function showRoleReason(card: Locator, reason: string) {
+  const details = card.locator("details.job-card-details");
+  await expect(async () => {
+    if (await details.getAttribute("open") === null) {
+      await details.locator("summary").press("Enter", { timeout: 2500 });
+    }
+    await expect(details.getByText(reason, { exact: true })).toBeVisible({ timeout: 1500 });
+  }).toPass({ timeout: 15000 });
+}
+
 test("design feed is optional and publishes verified employer postings", async ({ page, browser }) => {
   await signIn(page);
   const invitation = await invite(page, "design-feed-search");
@@ -2609,10 +2619,10 @@ test("design feed is optional and publishes verified employer postings", async (
       kind: "design_feed", count: 3, snapshot_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
     })]);
     await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
+    await expect(member.locator(".job-list")).toHaveAttribute("aria-busy", "false");
     await expect(member.getByRole("article", { name: "Senior Designer, Product", exact: true })).toBeVisible();
     const adjacent = member.getByRole("article", { name: "Digital Designer", exact: true });
-    await adjacent.getByText("Подробнее о вакансии", { exact: true }).click();
-    await expect(adjacent.getByText("смежная роль: user journeys, prototypes", { exact: true })).toBeVisible();
+    await showRoleReason(adjacent, "смежная роль: user journeys, prototypes");
     const ukrainianRole = member.getByRole("article", { name: "Experience Designer", exact: true });
     await expect(ukrainianRole).toHaveCount(0);
     await openWorkspacePage(member, "Настройки поиска");
@@ -2622,9 +2632,9 @@ test("design feed is optional and publishes verified employer postings", async (
     await member.getByRole("button", { name: "Вакансии", exact: true }).click();
     await launchSearch(member);
     await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
+    await expect(member.locator(".job-list")).toHaveAttribute("aria-busy", "false");
     await expect(ukrainianRole).toBeVisible();
-    await ukrainianRole.getByText("Подробнее о вакансии", { exact: true }).click();
-    await expect(ukrainianRole.getByText("смежная роль: дизайн системы", { exact: true })).toBeVisible();
+    await showRoleReason(ukrainianRole, "смежная роль: дизайн системы");
     await expect(ukrainianRole.getByText("Требуются · украинский · B2")).toBeVisible();
   } finally {
     await context.close();
