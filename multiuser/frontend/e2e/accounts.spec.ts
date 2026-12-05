@@ -124,6 +124,24 @@ async function accept(page: Page, token: string, showTour = false) {
   ).toBeVisible();
 }
 
+test("workspace headings use Arial and keep keyboard focus without a title outline", async ({ page }) => {
+  await signIn(page);
+  await openWorkspacePage(page, "Выйти из аккаунта");
+  await page.getByLabel("Логин", { exact: true }).fill("admin");
+  const secret = page.getByLabel("Пароль", { exact: true });
+  await secret.fill(password);
+  await secret.press("Enter");
+  const title = page.getByRole("heading", { level: 1, name: "Подходящие вакансии", exact: true });
+  await expect(title).toBeFocused();
+  await expect(title).toHaveCSS("font-family", /^Arial\b/);
+  await expect(title).toHaveCSS("outline-style", "none");
+
+  await page.keyboard.press("Tab");
+  const refresh = page.getByRole("button", { name: "Обновить поиск", exact: true });
+  await expect(refresh).toBeFocused();
+  await expect(refresh).toHaveCSS("outline-style", "solid");
+});
+
 test("first sign-in highlights the main controls, traps focus, and remembers completion and skip", async ({ page, browser }) => {
   await signIn(page);
   const invitation = await invite(page, "tour-new-member");
@@ -1994,7 +2012,7 @@ test("layout stays aligned across workspace pages and viewport sizes", async ({ 
             const editor = member.locator(".facts-editor");
             const icon = await template.locator(".template-symbol").boundingBox();
             expect(icon?.width).toBe(icon?.height);
-            await expect(template.locator("h2")).toHaveCSS("font-family", /Georgia/);
+            await expect(template.locator("h2")).toHaveCSS("font-family", /^Arial\b/);
             await expect(template.locator(".template-summary-text > p").first()).toHaveCSS("font-size", "14px");
             await expect(template.locator(".template-summary-text > p").first()).toHaveCSS("font-weight", "400");
             const [templateBox, editorBox] = await Promise.all([template.boundingBox(), editor.boundingBox()]);
