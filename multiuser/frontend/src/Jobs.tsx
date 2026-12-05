@@ -725,6 +725,7 @@ export function Jobs({
         {tab === "active" && (
           <button
             className="button secondary refresh-button"
+            data-tour-target="refresh"
             onClick={() => void search()}
             disabled={searching || !!searchTask}
           >

@@ -1,4 +1,4 @@
-import { openWorkspacePage } from "./workspace-navigation";
+import { openWorkspacePage, skipWorkspaceTour } from "./workspace-navigation";
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -82,6 +82,7 @@ async function signIn(page: Page, login = "admin", secret = password) {
       exact: true,
     })
     .click();
+  if (session.setup_required) await skipWorkspaceTour(page);
   await expect(
     page.getByLabel(/^Меню аккаунта ·/),
   ).toBeVisible();
@@ -103,7 +104,7 @@ async function invite(page: Page, login: string) {
   return response.json();
 }
 
-async function accept(page: Page, token: string) {
+async function accept(page: Page, token: string, showTour = false) {
   await page.goto(`${origin}/#invite=${encodeURIComponent(token)}`);
   await expect(
     page.getByRole("heading", { name: "Принять приглашение" }),
@@ -113,10 +114,96 @@ async function accept(page: Page, token: string) {
   await page
     .getByRole("button", { name: "Принять приглашение", exact: true })
     .click();
+  if (showTour) {
+    await expect(page.getByRole("dialog", { name: "Настройте поиск" })).toBeVisible();
+    return;
+  }
+  await skipWorkspaceTour(page);
   await expect(
     page.getByLabel(/^Меню аккаунта ·/),
   ).toBeVisible();
 }
+
+test("first sign-in highlights the main controls, traps focus, and remembers completion and skip", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "tour-new-member");
+  const context = await browser.newContext({ viewport: { width: 390, height: 750 } });
+  try {
+    const member = await context.newPage();
+    await accept(member, invitation.token, true);
+    const tour = member.getByRole("dialog");
+    const spot = member.locator(".workspace-tour-spot");
+    async function highlights(name: string) {
+      const target = member.locator(`[data-tour-target="${name}"]`);
+      await expect(async () => {
+        await expect(target).toBeVisible({ timeout: 1000 });
+        await expect(spot).toBeVisible({ timeout: 1000 });
+        const box = (await target.boundingBox())!;
+        const opening = (await spot.boundingBox())!;
+        const panel = (await member.locator(".workspace-tour-panel").boundingBox())!;
+        expect(opening.x).toBeLessThanOrEqual(box.x);
+        expect(opening.y).toBeLessThanOrEqual(box.y);
+        expect(opening.x + opening.width).toBeGreaterThanOrEqual(box.x + box.width);
+        expect(opening.y + opening.height).toBeGreaterThanOrEqual(box.y + box.height);
+        const separate = panel.x + panel.width <= opening.x || opening.x + opening.width <= panel.x
+          || panel.y + panel.height <= opening.y || opening.y + opening.height <= panel.y;
+        expect(separate).toBe(true);
+        expect(panel.x).toBeGreaterThanOrEqual(0);
+        expect(panel.x + panel.width).toBeLessThanOrEqual(member.viewportSize()!.width);
+      }).toPass({ timeout: 4000 });
+    }
+    await highlights("settings");
+    await expect(tour.getByRole("heading")).toBeFocused();
+    await member.keyboard.press("Tab");
+    await expect(tour.getByRole("button", { name: "Далее" })).toBeFocused();
+    await member.keyboard.press("Tab");
+    await expect(tour.getByRole("button", { name: "Пропустить" })).toBeFocused();
+    await member.keyboard.press("Shift+Tab");
+    await expect(tour.getByRole("button", { name: "Далее" })).toBeFocused();
+    await member.mouse.click(3, 740);
+    await expect(tour.getByText("Шаг 1 из 4")).toBeVisible();
+    expect(new URL(member.url()).search).toBe("");
+
+    await spot.click();
+    await expect(tour.getByRole("heading", { name: "Получите вакансии" })).toBeVisible();
+    await highlights("refresh");
+    await member.setViewportSize({ width: 1260, height: 820 });
+    await highlights("refresh");
+    await tour.getByRole("button", { name: "Далее" }).click();
+    await highlights("template");
+    await tour.getByRole("button", { name: "Далее" }).click();
+    await highlights("applied");
+    const finished = member.waitForResponse((response) =>
+      response.url().endsWith("/api/account/onboarding") && response.request().method() === "DELETE");
+    await tour.getByRole("button", { name: "Открыть настройки поиска" }).click();
+    expect((await finished).status()).toBe(204);
+    await expect(member.getByRole("heading", { name: "Настройки поиска", exact: true })).toBeVisible();
+    await member.reload();
+    await expect(member.getByRole("heading", { name: "Настройки поиска", exact: true })).toBeVisible();
+    expect(await (await member.request.get(`${origin}/api/account/onboarding`)).json()).toEqual({ pending: false });
+    await expect(tour).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+
+  const skipInvitation = await invite(page, "tour-skip-member");
+  const nextContext = await browser.newContext();
+  try {
+    const member = await nextContext.newPage();
+    await accept(member, skipInvitation.token, true);
+    const skipped = member.waitForResponse((response) =>
+      response.url().endsWith("/api/account/onboarding") && response.request().method() === "DELETE");
+    await member.keyboard.press("Escape");
+    expect((await skipped).status()).toBe(204);
+    await expect(member.getByRole("heading", { name: "Подходящие вакансии" })).toBeFocused();
+    await openWorkspacePage(member, "Выйти из аккаунта");
+    await signIn(member, "tour-skip-member");
+    await expect(member.getByRole("dialog")).toHaveCount(0);
+    expect(await (await member.request.get(`${origin}/api/account/onboarding`)).json()).toEqual({ pending: false });
+  } finally {
+    await nextContext.close();
+  }
+});
 
 test("search templates update a named draft, and only the bottom save records a revision", async ({ page, browser }) => {
   await signIn(page);

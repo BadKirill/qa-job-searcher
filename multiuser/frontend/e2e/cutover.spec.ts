@@ -1,4 +1,4 @@
-import { openWorkspacePage } from "./workspace-navigation";
+import { openWorkspacePage, skipWorkspaceTour } from "./workspace-navigation";
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, rmSync } from "node:fs";
@@ -177,6 +177,7 @@ test("maintenance, verified import and two-account pilot preserve history and re
     await tester
       .getByRole("button", { name: "Принять приглашение", exact: true })
       .click();
+    await skipWorkspaceTour(tester);
     await expect(tester.getByLabel("Текущий пользователь")).toHaveText(
       "Pilot Designer",
     );
@@ -381,6 +382,7 @@ test("maintenance, verified import and two-account pilot preserve history and re
       await beta.goto(await access.inputValue());
       await beta.getByLabel("Пароль", { exact: true }).fill(password);
       await beta.getByRole("button", { name: "Принять приглашение", exact: true }).click();
+      await skipWorkspaceTour(beta);
       await expect(beta.getByLabel("Текущий пользователь")).toHaveText("Pilot Beta Tester");
       expect((await beta.request.get("/api/admin/pilot")).status()).toBe(403);
       expect((await beta.request.get(`/api/artifacts/${originalArtifact.id}/download`)).status()).toBe(404);

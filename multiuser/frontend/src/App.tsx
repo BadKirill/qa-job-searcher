@@ -7,6 +7,7 @@ import { Jobs } from "./Jobs";
 import { Login } from "./Login";
 import { Profile } from "./Profile";
 import { WorkspaceStatus, type SetupPage } from "./WorkspaceStatus";
+import { WorkspaceTour } from "./WorkspaceTour";
 import { useRefreshEffect } from "./useRefreshEffect";
 import type {
   AccountUser,
@@ -81,6 +82,7 @@ export function Workspace({
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
+  const workspace = useRef<HTMLDivElement>(null);
   const main = useRef<HTMLElement>(null);
   const accountMenu = useRef<HTMLDetailsElement>(null);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
@@ -151,7 +153,7 @@ export function Workspace({
     }
   }
   return (
-    <div className="workspace">
+    <div className="workspace" ref={workspace}>
       <a href="#main-content" className="skip-link">
         К содержимому
       </a>
@@ -159,6 +161,7 @@ export function Workspace({
         <Brand />
         <nav aria-label="Основная навигация">
           <button
+            data-tour-target="jobs"
             className={view === "active" || view === "manual" ? "nav-item selected" : "nav-item"}
             onClick={() => setView("active")}
             aria-current={view === "active" || view === "manual" ? "page" : undefined}
@@ -167,6 +170,7 @@ export function Workspace({
             Вакансии
           </button>
           <button
+            data-tour-target="applied"
             className={view === "applied" ? "nav-item selected" : "nav-item"}
             onClick={() => setView("applied")}
             aria-current={view === "applied" ? "page" : undefined}
@@ -220,10 +224,10 @@ export function Workspace({
                 <button type="button" onClick={() => openFromAccount("account")} aria-current={view === "account" ? "page" : undefined}>
                   <Icon name="access" /> Аккаунт и доступ
                 </button>
-                <button type="button" onClick={() => openFromAccount("profile")} aria-current={view === "profile" ? "page" : undefined}>
+                <button type="button" data-tour-target="template" onClick={() => openFromAccount("profile")} aria-current={view === "profile" ? "page" : undefined}>
                   <Icon name="profile" /> Эталон CV
                 </button>
-                <button type="button" onClick={() => openFromAccount("search_settings")} aria-current={inSearchSettings ? "page" : undefined}>
+                <button type="button" data-tour-target="settings" onClick={() => openFromAccount("search_settings")} aria-current={inSearchSettings ? "page" : undefined}>
                   <Icon name="search" /> Настройки поиска
                 </button>
                 <button type="button" onClick={() => void logout()} disabled={loggingOut}>
@@ -239,6 +243,14 @@ export function Workspace({
           tabIndex={-1}
           ref={main}
         >
+          {user && (
+            <WorkspaceTour
+              workspace={workspace}
+              accountMenu={accountMenu}
+              searchVisible={view === "active"}
+              onStart={() => setView("search_settings")}
+            />
+          )}
           {!connected && (
             <Notice tone="info">
               Связь с обновлениями потеряна. Повторяем подключение; данные
