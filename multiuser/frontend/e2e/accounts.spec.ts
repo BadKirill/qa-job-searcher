@@ -2582,7 +2582,7 @@ async function showRoleReason(card: Locator, reason: string) {
   const details = card.locator("details.job-card-details");
   await expect(async () => {
     if (await details.getAttribute("open") === null) {
-      await details.locator("summary").press("Enter", { timeout: 2500 });
+      await details.locator(":scope > summary").press("Enter", { timeout: 2500 });
     }
     await expect(details.getByText(reason, { exact: true })).toBeVisible({ timeout: 1500 });
   }).toPass({ timeout: 15000 });
