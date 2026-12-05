@@ -25,6 +25,15 @@ from qa_job_bot.models import utcnow
 from qa_job_bot.work_time import time_conflicts, work_time_groups
 from qa_job_bot.workplace import infer_workplace
 
+OFFICE_ONLY = re.compile(
+    r"\b(?:on[ -]?site only|office only|только офис|только в офисе)\b"
+    r"(?!\s+(?:for|during|when|для|во время)\b)|"
+    r"\b(?:no remote work|not (?:a |an )?remote (?:role|position)|"
+    r"remote work (?:is )?not (?:allowed|available|permitted))\b"
+    r"(?!\s+(?:outside|from|in|except)\b)",
+    re.I,
+)
+
 
 def excludes_candidate(text, locations):
     for location in locations:
@@ -45,8 +54,10 @@ def excludes_candidate(text, locations):
     return False
 
 
-def workplace(job):
+def workplace(job, *, infer_office_from_flag=True):
     declared = job.workplace_type.casefold().replace("_", "-")
+    if OFFICE_ONLY.search(f"{job.title}\n{job.location}\n{job.description}"):
+        return "on-site"
     if declared in {"onsite", "on-site", "office"}:
         return "on-site"
     if declared in {"remote", "hybrid"}:
@@ -56,7 +67,7 @@ def workplace(job):
         return inferred
     if job.remote is True or _contains(job.location.casefold(), REMOTE_WORDS):
         return "remote"
-    if job.remote is False or inferred == "on-site":
+    if inferred == "on-site" or infer_office_from_flag and job.remote is False:
         return "on-site"
     return "unknown"
 
@@ -271,7 +282,7 @@ def office_decision(job, places):
 
 
 def geography_decision(job, profile):
-    mode = workplace(job)
+    mode = workplace(job, infer_office_from_flag=False)
     candidates = (
         identified_places(profile.candidate_locations)
         if profile.remote_place_ids is None

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date
 
 import httpx
@@ -460,6 +461,18 @@ def test_qa_keeps_uncertain_matches_and_proven_restrictions(title, place, descri
     assert result.accepted is accepted
     if accepted:
         assert "слабое совпадение по критериям" in result.reasons
+
+
+def test_missing_workplace_from_ats_is_uncertain_and_office_only_is_excluded():
+    profile = SearchSpec(role_keywords=["qa engineer"], remote_place_ids=["city:rs-belgrade"])
+    missing = vacancy(title="QA Engineer", workplace_type="", remote=False, location="Belgrade")
+    result = match_job(missing, profile.runtime())
+    assert result.accepted and result.location_code == "workplace_unconfirmed"
+    visit = replace(missing, description="Fully remote. On-site only for quarterly meetings.")
+    assert match_job(visit, profile.runtime()).accepted
+    for text in ("On-site only.", "No remote work for this role."):
+        result = match_job(replace(missing, description=text), profile.runtime())
+        assert result.rejection == "workplace"
 
 
 @pytest.mark.parametrize(
