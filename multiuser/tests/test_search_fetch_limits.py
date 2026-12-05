@@ -71,8 +71,30 @@ async def test_large_boards_do_not_exhaust_other_sources_and_clients_are_closed(
     )
     assert [len(batch.jobs) for batch in batches] == [300, 260, 1]
     assert all(batch.error is None for batch in batches)
-    assert len(requests) == 264 and all(client.is_closed for client in clients)
+    queries = [request.url.params["query"] for request in requests if "query" in request.url.params]
+    assert queries == ["backend engineer", "backend", "backend services"]
+    assert len(requests) == 263 + len(queries) and all(client.is_closed for client in clients)
     assert len({id(client.run_budget) for client in clients}) == 1
+
+
+async def test_description_query_can_discover_a_role_absent_from_the_title_query():
+    def response(request):
+        jobs = (
+            [{
+                "guid": "new",
+                "title": "Test Analyst",
+                "description": "Run exploratory testing.",
+            }]
+            if request.url.params.get("q") == "software testing" else []
+        )
+        return httpx.Response(200, json={"jobs": jobs})
+
+    profile = SearchSpec(role_keywords=["manual qa"], source_queries=["manual tester"])
+    [batch] = await PersonalSearchPipeline(
+        lambda: SourceClient(transport=httpx.MockTransport(response))
+    ).fetch({**inputs(("himalayas", {})), "profile": profile.model_dump()})
+    assert not batch.error
+    assert [job.title for job in batch.jobs] == ["Test Analyst"]
 
 
 @pytest.mark.parametrize("failure", ["429", "500", "timeout", "json"])

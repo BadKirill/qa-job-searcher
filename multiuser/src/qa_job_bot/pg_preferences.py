@@ -1,3 +1,4 @@
+import os
 import time
 from uuid import uuid4
 
@@ -13,7 +14,7 @@ from qa_job_bot.search_models import (
     source_identity,
     universal_profile,
 )
-from qa_job_bot.source_catalog import DESCRIPTIONS, LABELS, LIMITATIONS
+from qa_job_bot.source_catalog import DESCRIPTIONS, LABELS, LIMITATIONS, shared_source_specs
 from qa_job_bot.web_store import StoreError
 
 
@@ -123,6 +124,7 @@ class PersonalPreferences(OwnedRepository):
         }
 
     def preferences_in(self, connection):
+        self.connect_shared_sources(connection)
         return {
             "search_profile": self.profile_data(connection),
             "sources": {
@@ -209,24 +211,36 @@ class PersonalPreferences(OwnedRepository):
         with self.read() as connection:
             return self.source_identities(connection)
 
+    def connect_shared_sources(self, connection):
+        if os.getenv("PUBLIC_SEARCH_SOURCES", "1") != "1":
+            return
+        version = 1
+        if self.setting(connection, "public_search_sources", 0) >= version:
+            return
+        self.add_source_set_in(connection, shared_source_specs())
+        self.put_setting(connection, "public_search_sources", version)
+
     def add_source_set(self, specs):
         with self.write() as connection:
-            identities = self.source_identities(connection)
-            added = []
-            for spec in specs:
-                try:
-                    identity = source_identity(spec.kind, spec.normalized())
-                except (ValueError, KeyError, TypeError) as error:
-                    raise StoreError(
-                        str(error), 422, fields=getattr(error, "fields", None)
-                    ) from None
-                if identity in identities:
-                    continue
-                added.append(self.source_data(self.add_source_in(connection, spec)))
-                identities.add(identity)
-            if added:
-                self.bump_sources(connection)
-            return {"items": added}
+            return self.add_source_set_in(connection, specs)
+
+    def add_source_set_in(self, connection, specs):
+        identities = self.source_identities(connection)
+        added = []
+        for spec in specs:
+            try:
+                identity = source_identity(spec.kind, spec.normalized())
+            except (ValueError, KeyError, TypeError) as error:
+                raise StoreError(
+                    str(error), 422, fields=getattr(error, "fields", None)
+                ) from None
+            if identity in identities:
+                continue
+            added.append(self.source_data(self.add_source_in(connection, spec)))
+            identities.add(identity)
+        if added:
+            self.bump_sources(connection)
+        return {"items": added}
 
     def update_source(self, source_id, expected_version, enabled=None, config=None):
         with self.write() as connection:

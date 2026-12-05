@@ -23,9 +23,10 @@ KINDS = (
     "telegram",
     "directory",
     "design_feed",
+    "remote_ok",
 )
 AGGREGATORS = KINDS[:5]
-FIXED_SOURCES = (*AGGREGATORS, "design_feed")
+FIXED_SOURCES = (*AGGREGATORS, "design_feed", "remote_ok")
 Kind = Literal[
     "remotive",
     "himalayas",
@@ -38,6 +39,7 @@ Kind = Literal[
     "telegram",
     "directory",
     "design_feed",
+    "remote_ok",
 ]
 Terms = Annotated[list[str], Field(max_length=40)]
 
@@ -102,7 +104,7 @@ class SearchSpec(StrictInput):
     workplace_types: Annotated[
         list[Literal["remote", "hybrid", "on-site"]], Field(min_length=1, max_length=3)
     ] = ["remote"]
-    working_languages: Annotated[list[Literal["ru", "en"]], Field(max_length=2)] = []
+    working_languages: Annotated[list[Literal["ru", "en", "uk"]], Field(max_length=3)] = []
     exclude_entry_level: bool = False
     qa_title_fallback: bool = False
     allow_unknown_remote_location: bool = False

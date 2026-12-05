@@ -34,7 +34,7 @@ export type SearchSpec = {
   candidate_locations: string[];
   hybrid_locations: string[];
   workplace_types: string[];
-  working_languages: ("ru" | "en")[];
+  working_languages: ("ru" | "en" | "uk")[];
   exclude_entry_level: boolean;
   qa_title_fallback: boolean;
   allow_unknown_remote_location: boolean;
@@ -69,13 +69,13 @@ export type Preferences = {
   sources: { version: number; items: Source[] };
 };
 const fields = [
-  ["role_keywords", "Названия ролей и синонимы", "обязательно, через запятую, например product designer, ux designer"],
-  ["source_queries", "Запросы для сайтов вакансий", "до восьми отдельных фраз, например qa engineer, manual tester. Если поле пустое, используем первые восемь названий ролей"],
+  ["role_keywords", "Названия ролей и синонимы", "через запятую. Учитываем смежные названия и обязанности в описании"],
+  ["source_queries", "Запросы для сайтов вакансий", "до восьми фраз. Отправляем их по отдельности и добавляем варианты названий ролей"],
   ["excluded_title_keywords", "Исключения в названиях", "вакансии с этими словами в названии пропускаются, например lead, intern"],
   ["preferred_seniority", "Предпочтительные уровни", "совпадения повышают оценку, например middle, senior"],
   ["focus_qa_keywords", "Приоритетные направления", "совпадения повышают оценку, например design systems, ux research"],
   ["domain_keywords", "Отрасли", "совпадения повышают оценку, например fintech, education"],
-  ["skill_keywords", "Навыки и инструменты", "совпадения повышают оценку, например figma, prototyping"],
+  ["skill_keywords", "Навыки и инструменты", "каждый найденный навык повышает оценку, например Figma, prototyping"],
   ["allowed_locations", "Предпочтения по локации вакансии", "если пусто, география не ограничена этим списком"],
   ["blocked_locations", "Исключения по локации вакансии", "оставьте пустым, если исключений нет"],
   ["candidate_locations", "Откуда могу работать", "ваши страны и города для проверки ограничений работодателя"],
@@ -89,15 +89,11 @@ const workplace = [
 const workingLanguages = [
   ["ru", "Русскоязычные"],
   ["en", "Англоязычные"],
+  ["uk", "Украиноязычные"],
 ] as const;
 const flags = [
   ["exclude_entry_level", "Исключать Junior и стажировки", "пропускать вакансии начального уровня"],
   ["qa_title_fallback", "Учитывать дополнительные QA-названия", "искать также по встроенному списку QA-ролей"],
-  [
-    "allow_unknown_remote_location",
-    "Показывать удалённые вакансии с неясной географией",
-    "включать, когда регион удалённой работы не удалось определить",
-  ],
 ] as const;
 export const emptySearch: SearchSpec = {
   role_keywords: [],
@@ -306,7 +302,7 @@ function ProfileHistory({ onLoad, onAction }: {
                 </div>
               ))}
               <div>
-                <dt>Порог совпадения с критериями</dt>
+                <dt>Отметка слабого совпадения</dt>
                 <dd>{profile.min_score ?? "—"} из 100</dd>
               </div>
             </dl>
@@ -944,7 +940,7 @@ export function SearchSettings({
                     </div>
                   </fieldset>
                   <p className="muted" id={`${historyId}-language`}>
-                    Рабочий язык <small className="field-hint">(без выбора — любой. Когда язык команды не указан, учитываем язык публикации)</small>
+                    Рабочий язык <small className="field-hint">(отметьте рабочие языки, которыми владеете. Без выбора язык не ограничивает поиск)</small>
                   </p>
                   <div className="working-language-choices" role="group" aria-labelledby={`${historyId}-language`}>
                     {workingLanguages.map(([language, label]) => (
@@ -986,8 +982,8 @@ export function SearchSettings({
                       />
                     ))}
                   <CriteriaInput
-                    label="Порог совпадения с критериями"
-                    hint="например, порог 60 скроет вакансию с 59 баллами"
+                    label="Отметка слабого совпадения"
+                    hint="вакансии с меньшей оценкой остаются в выдаче с пометкой"
                     name="min_score"
                     issue={fieldErrors.min_score}
                     type="number"

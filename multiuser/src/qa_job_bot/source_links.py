@@ -7,6 +7,7 @@ SOURCE_HOSTS = {
     "himalayas.app": "himalayas",
     "weworkremotely.com": "weworkremotely",
     "remote.com": "remote_com",
+    "remoteok.com": "remote_ok",
     "hirify.me": "hirify",
     "boards.greenhouse.io": "greenhouse",
     "job-boards.greenhouse.io": "greenhouse",

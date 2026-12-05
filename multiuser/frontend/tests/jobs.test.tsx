@@ -58,6 +58,7 @@ it("shows a preferred spoken language and preferred skills separately from requi
       language_evidence: [
         { kind: "team", languages: ["ru"], evidence: "Команда общается на русском" },
         { kind: "preferred", languages: ["en"], evidence: "English B2 is a plus", level: "B2" },
+        { kind: "required", languages: ["uk"], evidence: "Ukrainian B2 required", level: "B2", alternatives: [["uk"]] },
       ],
       details: { ...base.details, requirements: ["SQL"], preferred_requirements: ["Kafka"] },
     }}
@@ -70,6 +71,7 @@ it("shows a preferred spoken language and preferred skills separately from requi
   />);
   expect(screen.getByText(/Опубликовано · .* · Обновлено · /)).toBeInTheDocument();
   expect(screen.getByText("Будет плюсом · английский · B2")).toBeInTheDocument();
+  expect(screen.getByText("Требуются · украинский · B2")).toHaveAttribute("title", "Ukrainian B2 required");
   await userEvent.click(screen.getByText("Обязанности и требования"));
   expect(screen.getByRole("heading", { name: "Что понадобится" }).parentElement).toHaveTextContent("SQL");
   expect(screen.getByRole("heading", { name: "Будет плюсом" }).parentElement).toHaveTextContent("Kafka");

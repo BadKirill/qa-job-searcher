@@ -17,12 +17,14 @@ from qa_job_bot.posting_details import fetch_posting
 from qa_job_bot.source_http import SourceNetworkError
 from qa_job_bot.source_links import DESIGN_FEED_ROOT, known_posting_link
 from qa_job_bot.sources.base import JobSource, finish_fetch
+from qa_job_bot.sources.directory import career_url
 from qa_job_bot.utils import parse_datetime
 
 MAX_SHARDS = 32
 MAX_ORIGINALS = 40
 ORIGINAL_TIMEOUT = 35
 PRODUCT_DESIGN_FEED_ROLES = ("product-designer", "ux-ui-designer")
+DESIGN_CATEGORIES = ("product designer", "ux ui designer")
 SHARD = re.compile(
     r"(?:na|latam|europe|uk|mena|worldwide|other)/"
     r"(?:[A-Z]{2}(?:-[a-z0-9-]{1,64})?|remote|not-stated(?:-[a-z0-9-]{1,64})?)\.json"
@@ -73,11 +75,12 @@ def shard_priority(shard, places):
         region = shard.get("region")
         if region == "WORLDWIDE":
             return 0
+        if not places:
+            return 1
         if region == "NA":
             return (
                 1
-                if not places
-                or any(
+                if any(
                     preference_covers(country, place)
                     for country in ("country:US", "country:CA")
                     for place in places
@@ -88,10 +91,7 @@ def shard_priority(shard, places):
         return (
             1
             if scope
-            and (
-                not places
-                or any(scope == place or preference_covers(scope, place) for place in places)
-            )
+            and any(scope == place or preference_covers(scope, place) for place in places)
             else 3
         )
     country = f"country:{shard.get('country')}"
@@ -123,23 +123,37 @@ def candidate_job(row, profile):
     ):
         return None
     link = known_posting_link(row["url"])
-    if link is None:
+    url = link.url if link else career_url(row["url"])
+    if not url or not link and row.get("role") not in PRODUCT_DESIGN_FEED_ROLES:
         return None
     published = row.get("publishedAt")
+    mode = row.get("workMode")
+    skills = row.get("skills")
+    category = row.get("role")
+    tags = [DESIGN_CATEGORIES[PRODUCT_DESIGN_FEED_ROLES.index(category)]] if (
+        category in PRODUCT_DESIGN_FEED_ROLES
+    ) else []
+    if isinstance(skills, list):
+        tags.extend(
+            skill for skill in skills[:20] if isinstance(skill, str) and 0 < len(skill) <= 100
+        )
     job = Job(
         source=DesignFeedSource.name,
-        source_id=link.url,
+        source_id=url,
         title=row["title"],
         company=row["company"],
-        location="",
-        url=link.url,
+        location=row["place"][:240] if isinstance(row.get("place"), str) else "",
+        url=url,
         published_at=parse_datetime(published) if isinstance(published, str) else None,
+        workplace_type=mode if mode in ("remote", "hybrid", "on-site") else "",
+        description_quality="missing",
+        tags=tuple(tags) if link is None else (),
     )
     if (
         universal_role_matches(job, job.title.casefold(), profile)
         or related_design_role(job, profile)
         or (
-            row.get("role") in PRODUCT_DESIGN_FEED_ROLES
+            row.get("role") in (*PRODUCT_DESIGN_FEED_ROLES, None)
             and wants_product_design(profile)
             and neutral_design_title(role_text(job.title))
         )
@@ -155,7 +169,7 @@ def original_job(candidate, original):
         candidate,
         title=original["title"],
         company=candidate.company if company == board else company,
-        location=original["location"],
+        location=original["location"] or candidate.location,
         description=original["description"],
         description_quality=original["description_quality"],
         workplace_type=original["workplace_type"],
@@ -200,27 +214,40 @@ class DesignFeedSource(JobSource):
                 for row in batch:
                     if job := candidate_job(row, self.profile):
                         candidates.setdefault(job.url, job)
-        jobs = []
+        jobs = {}
 
         @asynccontextmanager
         async def shared_client():
             yield client
 
-        ordered = sorted(
-            candidates.values(),
+        slots = asyncio.Semaphore(4)
+
+        async def fetch_original(candidate):
+            async with slots:
+                return candidate, await fetch_posting(candidate.url, shared_client)
+
+        originals = sorted(
+            (job for job in candidates.values() if known_posting_link(job.url)),
             key=lambda job: job.published_at.isoformat() if job.published_at else "",
             reverse=True,
-        )[:MAX_ORIGINALS]
+        )
+        ordered = originals[:MAX_ORIGINALS]
         try:
-            async with asyncio.timeout(ORIGINAL_TIMEOUT):
-                for candidate in ordered:
-                    result = await fetch_posting(candidate.url, shared_client)
+            async with asyncio.timeout(ORIGINAL_TIMEOUT), asyncio.TaskGroup() as group:
+                tasks = [group.create_task(fetch_original(candidate)) for candidate in ordered]
+                for task in asyncio.as_completed(tasks):
+                    candidate, result = await task
                     if result.status == "closed":
                         self.closed_urls.add(candidate.url)
                     elif result.job and result.job["description_quality"] == "full":
-                        jobs.append(original_job(candidate, result.job))
+                        jobs[candidate.url] = original_job(candidate, result.job)
                     elif result.status == "unconfirmed":
                         failures.append(SourceNetworkError("design_feed_originals"))
         except TimeoutError:
             failures.append(SourceNetworkError("design_feed_originals"))
-        return finish_fetch(jobs, failures)
+        available = [jobs[candidate.url] for candidate in ordered if candidate.url in jobs]
+        available.extend(
+            candidate for url, candidate in candidates.items()
+            if url not in jobs and url not in self.closed_urls and not known_posting_link(url)
+        )
+        return finish_fetch(available, failures)

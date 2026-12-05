@@ -243,6 +243,18 @@ def fixture_source_client(include_qa=False, **kwargs):
             return directory
         host = request.headers["host"]
         path_segment = request.url.path.rsplit("/", 1)[-1]
+        if host == "remoteok.com":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": index, "position": title, "company": "Shared search fixture",
+                        "location": "United States", "description": "Run exploratory testing.",
+                        "url": f"https://remoteok.com/remote-jobs/fixture-{index}",
+                    }
+                    for index, title in enumerate(("Test Analyst", "Test Analyst · USA only"), 1)
+                ],
+            )
         if host == "example.com" and request.extensions.get("career_page") is True:
             titles = {
                 "/0": "Product Designer",
@@ -562,12 +574,16 @@ def fixture_source_client(include_qa=False, **kwargs):
 
 
 def main():
+    shared = "--shared-sources" in sys.argv
+    os.environ["PUBLIC_SEARCH_SOURCES"] = "1" if shared else "0"
     cutover = "--cutover" in sys.argv
     baseline = "--baseline" in sys.argv
     importing = "--legacy-import" in sys.argv or cutover
-    account_mode = "--accounts" in sys.argv or cutover
+    account_mode = "--accounts" in sys.argv or cutover or shared
     port = (
-        8015
+        8016
+        if shared
+        else 8015
         if cutover
         else 8014
         if account_mode

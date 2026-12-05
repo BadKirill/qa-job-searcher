@@ -40,10 +40,6 @@ def source_key(source, queries=None):
     )
 
 
-def source_queries(profile):
-    return list((profile.source_queries or profile.role_keywords)[:8])
-
-
 def load_job(data):
     values = {key: value for key, value in data.items() if key in Job.__dataclass_fields__}
     for name in ("published_at", "updated_at"):

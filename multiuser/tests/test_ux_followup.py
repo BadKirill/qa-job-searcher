@@ -78,11 +78,11 @@ def test_search_diagnostics_count_unique_rejections_and_unknown_language(pg_stor
     other = replace(found, source_id="3", url="https://example.test/3", title="Backend Engineer")
     assert pg_store.complete_search(task, "worker", [batch(task, [found, unknown, unknown, other])])
     run = pg_store.search_run(task["id"])
-    assert run["count"] == 1
+    assert run["count"] == 2
     assert run["diagnostics"] == {
         "fetched": 4,
         "duplicates": 1,
-        "rejected": {"language_unknown": 1, "role": 1},
+        "rejected": {"role": 1},
         "retained": 0,
         "archived": 0,
         "applied": 0,

@@ -5,7 +5,12 @@ from datetime import UTC, datetime
 import httpx
 
 from qa_job_bot.models import Job
-from qa_job_bot.sources.base import JobSource, collect_responses, finish_fetch
+from qa_job_bot.sources.base import (
+    MAX_AGGREGATOR_QUERIES,
+    JobSource,
+    collect_responses,
+    finish_fetch,
+)
 from qa_job_bot.utils import html_to_text
 
 
@@ -14,7 +19,7 @@ class HimalayasSource(JobSource):
     endpoint = "https://himalayas.app/jobs/api/search"
 
     def __init__(self, queries=("",)):
-        self.queries = tuple(queries[:8]) or ("",)
+        self.queries = tuple(queries[:MAX_AGGREGATOR_QUERIES]) or ("",)
 
     async def fetch(self, client: httpx.AsyncClient) -> list[Job]:
         responses, failures = await collect_responses(

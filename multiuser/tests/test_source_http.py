@@ -200,7 +200,7 @@ async def test_run_total_bytes_across_responses():
 async def test_each_supported_source_has_a_single_request_probe(kind):
     config = (
         {}
-        if kind in KINDS[:5]
+        if kind in (*KINDS[:5], "remote_ok")
         else {"handle": "test_channel"}
         if kind == "telegram"
         else {"token": "acme", "region": "eu" if kind == "lever" else "global"}
@@ -216,7 +216,13 @@ async def test_each_supported_source_has_a_single_request_probe(kind):
                 200, text='<div class="tgme_channel_info" data-post="test_channel/1">'
             )
         payload = (
-            {"data": {"jobs": [{}]}}
+            [{
+                "url": "https://remoteOK.com/remote-jobs/example",
+                "position": "QA Engineer",
+                "company": "Example",
+            }]
+            if kind == "remote_ok"
+            else {"data": {"jobs": [{}]}}
             if kind == "remote_com"
             else {"data": [{}]}
             if kind == "hirify"

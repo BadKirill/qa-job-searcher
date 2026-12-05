@@ -15,6 +15,7 @@ HOSTS = frozenset(
         "himalayas.app",
         "weworkremotely.com",
         "talent-api.remote.com",
+        "remoteok.com",
         "api.hirify.me",
         "boards-api.greenhouse.io",
         "api.lever.co",
