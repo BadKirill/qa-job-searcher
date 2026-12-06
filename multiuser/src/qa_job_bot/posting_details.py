@@ -11,6 +11,7 @@ from qa_job_bot.openai_transport import OpenAITransport, OpenAITransportError, R
 from qa_job_bot.source_http import SourceClient, SourceNetworkError
 from qa_job_bot.source_links import SOURCE_HOSTS, PostingLink, https_parts, posting_link
 from qa_job_bot.source_links import known_posting_link as known_posting_link
+from qa_job_bot.sources.directory import career_url, read_career
 from qa_job_bot.sources.lever import LeverSource
 from qa_job_bot.sources.remote_com import RemoteComSource
 from qa_job_bot.utils import html_to_text
@@ -95,7 +96,11 @@ def original_details(link: PostingLink, payload):
         payload = next((job for job in payload["jobs"] if str(job.get("id")) == link.posting), {})
     if str(payload.get("id", "")).casefold() != link.posting.casefold():
         return check_result("unconfirmed", "Ответ не подтвердил конкретное объявление.", link.url)
-    if payload.get("isActive") is False or payload.get("status") in {"closed", "archived"}:
+    if (
+        payload.get("isActive") is False
+        or payload.get("isListed") is False
+        or payload.get("status") in {"closed", "archived"}
+    ):
         return check_result("closed", "ATS подтверждает, что объявление закрыто.", link.url)
     workplace = str(payload.get("workplaceType") or "").casefold()
     if link.kind == "lever":
@@ -149,6 +154,38 @@ async def fetch_posting(url, factory=SourceClient):
         return original_details(link, response.json())
     except (httpx.HTTPError, SourceNetworkError, ValueError, TypeError, AttributeError, KeyError):
         return check_result("unconfirmed", "Не удалось получить подтверждение от ATS.", "")
+
+
+async def fetch_public_posting(url, factory=SourceClient):
+    if known_posting_link(url):
+        return await fetch_posting(url, factory)
+    address = career_url(url)
+    if not address:
+        return check_result("unconfirmed", "Укажите публичную HTTPS-ссылку на объявление.", "")
+    try:
+        async with factory() as client:
+            _, jobs = await read_career(client, address, "")
+    except (httpx.HTTPError, OSError, TimeoutError, ValueError):
+        return check_result("unconfirmed", "Не удалось прочитать страницу объявления.", address)
+    same_page = [job for job in jobs if job.url == address]
+    if len(same_page) != 1:
+        return check_result("unconfirmed", "Страница не содержит однозначного объявления.", address)
+    job = same_page[0]
+    description = description_text(job.description)
+    return check_result(
+        "open",
+        "Описание получено со страницы объявления.",
+        address,
+        {
+            "title": job.title[:240],
+            "company": job.company[:240],
+            "location": job.location[:240],
+            "description": description,
+            "url": address,
+            "description_quality": "full" if len(description) >= MIN_DESCRIPTION else "fragment",
+            "workplace_type": job.workplace_type,
+        },
+    )
 
 
 def same_posting(public, original):

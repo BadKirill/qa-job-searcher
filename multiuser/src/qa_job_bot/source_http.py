@@ -3,8 +3,11 @@ import ipaddress
 import re
 import socket
 from dataclasses import dataclass
+from string import ascii_lowercase, digits
 
 import httpx
+
+from qa_job_bot.source_links import DESIGN_FEED_PATH
 
 HOSTS = frozenset(
     {
@@ -12,6 +15,7 @@ HOSTS = frozenset(
         "himalayas.app",
         "weworkremotely.com",
         "talent-api.remote.com",
+        "remoteok.com",
         "api.hirify.me",
         "boards-api.greenhouse.io",
         "api.lever.co",
@@ -29,9 +33,26 @@ MAX_TOTAL = 64 * 1024 * 1024
 MAX_REQUESTS = 128
 MAX_RUN_REQUESTS = 2048
 MAX_RUN_SOURCES = 128
-CAREER_HOST = re.compile(
-    r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}"
-)
+HOST_LABEL_CHARACTERS = frozenset(ascii_lowercase + digits + "-")
+
+
+def is_career_host(host: str) -> bool:
+    if not 1 <= len(host) <= 253:
+        return False
+    *labels, suffix = host.split(".")
+    return (
+        bool(labels)
+        and 2 <= len(suffix) <= 63
+        and suffix[0] in ascii_lowercase
+        and HOST_LABEL_CHARACTERS.issuperset(suffix)
+        and all(
+            1 <= len(label) <= 63
+            and not label.startswith("-")
+            and not label.endswith("-")
+            and HOST_LABEL_CHARACTERS.issuperset(label)
+            for label in labels
+        )
+    )
 
 
 class SourceNetworkError(ValueError):
@@ -71,6 +92,8 @@ def source_error_code(error):
             "unsupported_encoding",
             "source_limit",
             "directory_window",
+            "design_feed_stale",
+            "design_feed_originals",
         }:
             return reason
         return "SourceNetworkError"
@@ -117,11 +140,12 @@ class PinnedTransport(httpx.AsyncBaseTransport):
             or url.scheme != "https"
             or (
                 url.host not in HOSTS
-                and not re.fullmatch(r"doc-[a-z0-9-]+-sheets\.googleusercontent\.com", url.host)
                 and not (
-                    request.extensions.get("career_page") is True
-                    and CAREER_HOST.fullmatch(url.host)
+                    url.host == "raw.githubusercontent.com"
+                    and url.path.startswith(DESIGN_FEED_PATH)
                 )
+                and not re.fullmatch(r"doc-[a-z0-9-]+-sheets\.googleusercontent\.com", url.host)
+                and not (request.extensions.get("career_page") is True and is_career_host(url.host))
             )
             or url.port not in {None, 443}
             or url.username

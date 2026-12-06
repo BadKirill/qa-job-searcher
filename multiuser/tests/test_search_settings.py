@@ -18,6 +18,7 @@ from qa_job_bot.models import Job
 from qa_job_bot.pg_store import PostgresStore
 from qa_job_bot.search_models import (
     AGGREGATORS,
+    FIXED_SOURCES,
     KINDS,
     SearchSpec,
     SourceSpec,
@@ -25,7 +26,7 @@ from qa_job_bot.search_models import (
     search_examples,
     universal_profile,
 )
-from qa_job_bot.source_catalog import build_personal_sources
+from qa_job_bot.source_catalog import build_personal_sources, shared_source_specs, source_queries
 from qa_job_bot.source_http import SourceClient
 from qa_job_bot.universal_matching import workplace
 from qa_job_bot.web_store import StoreError
@@ -34,6 +35,25 @@ from qa_job_bot.worker import Worker, build_search
 
 def spec(**changes):
     return SearchSpec(role_keywords=["backend engineer"], **changes)
+
+
+def test_public_sources_are_connected_once_without_copying_personal_sources(api_world, monkeypatch):
+    admin, member, _, _, _ = api_world
+    path = "/api/sources"
+    disabled = member.post(path, json={"kind": "remotive", "enabled": False})
+    assert disabled.status_code == 201
+    private = admin.post(path, json={"kind": "telegram", "config": {"handle": "only_admin_test"}})
+    assert private.status_code == 201
+    monkeypatch.setenv("PUBLIC_SEARCH_SOURCES", "1")
+    existing = member.get(path).json()
+    added = admin.get(path).json()
+    assert len(existing["items"]) == len(shared_source_specs())
+    assert len(added["items"]) == len(shared_source_specs()) + 1
+    assert {item["config"].get("handle") for item in existing["items"]} >= {"forallqa", "qavacant"}
+    assert "only_admin_test" not in {item["config"].get("handle") for item in existing["items"]}
+    remotive = next(item for item in existing["items"] if item["kind"] == "remotive")
+    assert remotive["enabled"] is False
+    assert member.get(path).json() == existing
 
 
 def vacancy(**changes):
@@ -80,7 +100,7 @@ def test_search_spec_is_explicit_and_normalized():
         {"workplace_types": ["office"]},
         {"working_languages": ["de"]},
         {"working_languages": "ru"},
-        {"working_languages": ["ru", "en", "en"]},
+        {"working_languages": ["ru", "en", "uk", "en"]},
         {"extra": "x"},
     ):
         with pytest.raises(ValidationError):
@@ -117,7 +137,7 @@ def test_personal_factory_uses_only_enabled_sources_and_personal_queries():
             "kind": kind,
             "enabled": True,
             "config": {}
-            if index < 5
+            if kind in FIXED_SOURCES
             else {"handle": "@test_channel"}
             if kind == "telegram"
             else {"url": AIR_URL}
@@ -129,15 +149,31 @@ def test_personal_factory_uses_only_enabled_sources_and_personal_queries():
     rows.append({"kind": "lever", "enabled": False, "config": {}})
     sources = build_personal_sources(rows, spec(source_queries=["engineer"]).runtime())
     assert len(sources) == len(KINDS)
-    assert sources[1].queries == ("engineer",) and sources[3].queries == ("engineer",)
-    assert sources[-2].role_keywords == ("backend engineer",)
-    assert sources[-1].url == AIR_URL
+    queries = ("engineer", "backend engineer", "backend", "backend services")
+    assert sources[1].queries == sources[3].queries == queries
+    assert sources[KINDS.index("telegram")].role_keywords == ("backend engineer",)
+    assert sources[KINDS.index("directory")].url == AIR_URL
+    assert sources[KINDS.index("design_feed")].profile.role_keywords == ("backend engineer",)
     templates = search_examples()["items"]
     qa = build_personal_sources(rows, SearchSpec.model_validate(templates["qa"]).runtime())
-    assert "sdet" in qa[-2].role_keywords
+    assert "sdet" in qa[KINDS.index("telegram")].role_keywords
     assert build_personal_sources([], spec().runtime()) == []
-    assert build_personal_sources(rows, spec().runtime())[1].queries == ("backend engineer",)
+    assert build_personal_sources(rows, spec().runtime())[1].queries == (
+        "backend engineer",
+        "backend",
+        "backend services",
+    )
     assert universal_profile(templates["developer"]) == templates["developer"]
+
+
+def test_aggregators_prioritize_user_titles_and_keep_skills_local():
+    explicit = [f"explicit query {index}" for index in range(8)]
+    original = SearchSpec(role_keywords=["manual qa"], source_queries=explicit)
+    expanded = original.model_copy(
+        update={"role_keywords": ["manual qa", "data analyst"], "skill_keywords": ["python"]}
+    )
+    assert source_queries(original.runtime()) == (*explicit, "manual qa", "qa")
+    assert source_queries(expanded.runtime()) == (*explicit, "manual qa", "data analyst")
 
 
 @pytest.mark.parametrize(
@@ -185,14 +221,14 @@ def test_profession_junior_and_workplace_are_personal_choices():
         (
             {"location_restrictions": ("Europe",)},
             {"candidate_locations": ["germany"], "allowed_locations": ["europe"]},
-            False,
+            True,
         ),
         (
             {"description": "Candidates must reside in Germany."},
             {"candidate_locations": ["serbia"], "allowed_locations": ["europe"]},
             False,
         ),
-        ({"location": "India"}, {"allowed_locations": ["europe"]}, False),
+        ({"location": "India"}, {"allowed_locations": ["europe"]}, True),
         ({"location": "India"}, {"allowed_locations": ["india"]}, True),
         ({"location": "United States"}, {"blocked_locations": ["united states"]}, False),
         (
@@ -203,7 +239,7 @@ def test_profession_junior_and_workplace_are_personal_choices():
         (
             {"location": "Remote", "description": "No details."},
             {"allowed_locations": ["europe"]},
-            False,
+            True,
         ),
         (
             {"location": "Remote", "description": "No details."},
@@ -469,12 +505,12 @@ def test_working_language_profile_api_defaults_validates_and_versions(api_world)
         )
 
     assert revise(["fr"]).status_code == 422
-    saved = revise(["ru", "en"])
+    saved = revise(["ru", "en", "uk"])
     assert saved.status_code == 200
-    assert member.get(path).json()["profile"]["working_languages"] == ["en", "ru"]
+    assert member.get(path).json()["profile"]["working_languages"] == ["en", "ru", "uk"]
     assert admin.get(path).json()["profile"] is None
     history = member.get(path + "/history").json()["items"]
-    assert [item["profile"]["working_languages"] for item in history] == [[], ["en", "ru"]]
+    assert [item["profile"]["working_languages"] for item in history] == [[], ["en", "ru", "uk"]]
 
 
 def test_source_check_api_never_publishes_and_marks_concurrent_edits_stale(api_world):

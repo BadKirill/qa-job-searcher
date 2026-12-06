@@ -162,6 +162,8 @@ class PersonalTasks(OwnedRepository):
                 "job_title": job.get("title"),
                 "job_version": context.get("job_version"),
             }
+            if "document_source" in context:
+                data["input_summary"]["document_source"] = context["document_source"]
         if internal:
             data["payload"] = payload
         return data

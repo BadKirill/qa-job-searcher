@@ -16,6 +16,8 @@ from fastapi import Body, Depends, FastAPI, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy.exc import TimeoutError as PoolTimeout
+from starlette.concurrency import run_in_threadpool
 
 from qa_job_bot.account_routes import register_account_routes
 from qa_job_bot.accounts import Accounts, account_changes
@@ -158,6 +160,7 @@ class Generation(Input):
     kind: Literal["cv", "cover_letter"]
     language: Literal["en", "auto"]
     request_id: Text
+    posting_mode: Literal["verify", "saved"] | None = None
 
 
 def public_template(template: dict | None) -> dict | None:
@@ -330,7 +333,8 @@ def create_app(
                     else set()
                 ),
             }:
-                authorized = security.authorize(
+                authorized = await run_in_threadpool(
+                    security.authorize,
                     request.cookies.get(COOKIE, ""),
                     request.headers.get("x-csrf-token", "") if mutation else None,
                 )
@@ -355,6 +359,9 @@ def create_app(
             )
         except StoreError as error:
             response = api_error(error.status, error.detail, error.fields, error.code)
+        except PoolTimeout:
+            response = api_error(503, "Сервис временно перегружен. Повторите попытку чуть позже.")
+            response.headers["Retry-After"] = "5"
         response.headers.update(
             {
                 "Cache-Control": "no-store, no-transform"
@@ -709,6 +716,7 @@ def create_app(
                 data.snapshot_id,
                 data.run_id,
                 data.conversation_id,
+                data.posting_mode,
             )
         request = {
             "operation": "document",

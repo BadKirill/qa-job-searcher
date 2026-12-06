@@ -19,6 +19,11 @@ export default defineConfig({
       testMatch: "accounts.spec.ts",
       use: { baseURL: "http://127.0.0.1:8014" },
     },
+    {
+      name: "shared-search",
+      testMatch: "shared-search.spec.ts",
+      use: { baseURL: "http://127.0.0.1:8016" },
+    },
     { name: "workspace", testMatch: "workspace.spec.ts" },
     {
       name: "search-baseline",
@@ -39,6 +44,13 @@ export default defineConfig({
     viewport: { width: 1440, height: 1050 },
   },
   webServer: [
+    {
+      command: `cd .. && exec ${process.env.QA_E2E_PYTHON || ".venv/bin/python"} tests/e2e_server.py --shared-sources`,
+      url: "http://127.0.0.1:8016/api/session",
+      reuseExistingServer: false,
+      timeout: 60000,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 10000 },
+    },
     {
       command: `cd .. && exec ${process.env.QA_E2E_PYTHON || ".venv/bin/python"} tests/e2e_server.py --cutover`,
       url: "http://127.0.0.1:8015/api/session",

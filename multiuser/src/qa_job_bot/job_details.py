@@ -49,8 +49,8 @@ def extract_details(description: str, title: str = "") -> dict[str, list[str]]:
         elif current and len(details[current]) < 12:
             details[current].append(line[:1200])
         if re.search(
-            r"\b(?:English|German|French|Spanish|Serbian|Russian)\b|"
-            r"английск|немецк|французск|испанск|сербск|русск",
+            r"\b(?:English|German|French|Spanish|Serbian|Russian|Ukrainian)\b|"
+            r"английск|немецк|французск|испанск|сербск|русск|украинск|українськ",
             line,
             re.I,
         ):

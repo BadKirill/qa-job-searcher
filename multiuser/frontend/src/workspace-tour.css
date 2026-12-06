@@ -1,0 +1,81 @@
+:root:has(.workspace-tour[open]) {
+  overflow: hidden;
+}
+
+.workspace-tour {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  overscroll-behavior: contain;
+}
+
+.workspace-tour::backdrop {
+  background: transparent;
+}
+
+.workspace-tour[data-spotlight="missing"] {
+  background: #241c35b8;
+}
+
+.workspace-tour-spot {
+  position: absolute;
+  border: 2px solid #e8d8fc;
+  border-radius: 10px;
+  box-shadow: 0 0 0 100vmax #241c35b8;
+  cursor: pointer;
+}
+
+.workspace-tour-panel {
+  position: absolute;
+  width: min(350px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: var(--shadow-modal);
+}
+
+.workspace-tour-header,
+.workspace-tour-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.workspace-tour-header {
+  justify-content: space-between;
+  color: var(--muted);
+}
+
+.workspace-tour-panel button {
+  min-height: 44px;
+}
+
+.workspace-tour-panel h2 {
+  margin: 0 0 8px;
+  font-size: 22px;
+}
+
+.workspace-tour-panel p {
+  margin: 0 0 16px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.workspace-tour-actions {
+  justify-content: flex-end;
+}

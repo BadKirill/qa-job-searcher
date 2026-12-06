@@ -42,22 +42,44 @@ def save(connection, state):
     )
 
 
-def reserved(connection):
-    return connection.execute(
-        select(func.count()).select_from(s.users).where(s.users.c.disabled.is_(False))
-    ).scalar_one()
+def enabled_users(excluding=None):
+    return select(s.users).where(
+        s.users.c.disabled.is_(False), s.users.c.id.is_distinct_from(excluding)
+    )
 
 
-def guard_admission(connection):
-    state = lock(connection)
+def reserved(connection, *, excluding=None, activated=False):
+    query = enabled_users(excluding).with_only_columns(func.count(), maintain_column_froms=True)
+    if activated:
+        query = query.where(s.users.c.password_hash.is_not(None))
+    return connection.execute(query).scalar_one()
+
+
+def guard_admission(connection, state, user_id, *, invited_by=None):
     limit = state.get("limit")
-    if limit is not None and reserved(connection) >= limit:
-        message = (
-            "Сначала завершите проверку владельца и второго участника."
-            if state.get("phase") == "pair"
-            else "Все 20 мест закрытого пилота заняты."
+    if limit is None:
+        return
+    if state.get("phase") != "pair":
+        if reserved(connection) >= limit:
+            raise StoreError("Все 20 мест закрытого пилота заняты.", 409)
+        return
+    beta_user_id = state.get("beta_user_id")
+    if user_id == beta_user_id or reserved(connection, excluding=beta_user_id) < limit:
+        return
+    if beta_user_id:
+        raise StoreError(
+            "Третье место закреплено за бета-тестером. "
+            "Для расширения нужна проверка двух основных аккаунтов.",
+            409,
         )
-        raise StoreError(message, 409)
+    if invited_by == state["owner_id"] and reserved(connection, activated=True) == limit:
+        save(connection, {**state, "beta_user_id": user_id})
+        return
+    raise StoreError(
+        "Сначала завершите проверку владельца и второго участника. "
+        "Пригласить одного бета-тестера владелец может после активации обоих аккаунтов.",
+        409,
+    )
 
 
 class Pilot:
@@ -73,9 +95,14 @@ class Pilot:
                 or {}
             )
             count = reserved(connection)
+            limit = state.get("limit")
+            if state.get("phase") == "pair" and (
+                state.get("beta_user_id") or reserved(connection, activated=True) == limit
+            ):
+                limit = 3
         return {
             "phase": state.get("phase", "not_started"),
-            "limit": state.get("limit"),
+            "limit": limit,
             "reserved": count,
             "pair_verified": bool(state.get("evidence_hash")),
         }
@@ -129,9 +156,7 @@ class Pilot:
                     raise StoreError("Сначала включите проверку двух аккаунтов.", 409)
             else:
                 users = (
-                    connection.execute(select(s.users).where(s.users.c.disabled.is_(False)))
-                    .mappings()
-                    .all()
+                    connection.execute(enabled_users(state.get("beta_user_id"))).mappings().all()
                 )
                 ids = {row["id"] for row in users if row["password_hash"] is not None}
                 imported = connection.execute(

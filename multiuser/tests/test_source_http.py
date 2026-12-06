@@ -9,9 +9,37 @@ from qa_job_bot.source_http import (
     PinnedTransport,
     SourceClient,
     SourceNetworkError,
+    is_career_host,
     public_addresses,
     public_ip,
 )
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        ("jobs.example.org", True),
+        ("a.my-careers.xn--p1ai", True),
+        (".".join(["a" * 63] * 3 + ["b" * 61]), True),
+        (".".join(["a" * 63] * 3 + ["b" * 62]), False),
+        (f"{'a' * 64}.org", False),
+        (f"a.{'b' * 64}", False),
+        ("", False),
+        ("localhost", False),
+        ("jobs.x", False),
+        ("jobs..org", False),
+        ("jobs.org.", False),
+        ("-jobs.org", False),
+        ("jobs-.org", False),
+        ("my_jobs.org", False),
+        ("jobs.o_rg", False),
+        ("карьера.org", False),
+        ("192.0.2.1", False),
+        ("::1", False),
+    ],
+)
+def test_career_host_checks_dns_labels_and_length(host, expected):
+    assert is_career_host(host) is expected
 
 
 @pytest.mark.parametrize(
@@ -166,11 +194,13 @@ async def test_run_total_bytes_across_responses():
             await client.get("https://remotive.com")
 
 
-@pytest.mark.parametrize("kind", [kind for kind in KINDS if kind != "directory"])
+@pytest.mark.parametrize(
+    "kind", [kind for kind in KINDS if kind not in {"directory", "design_feed"}]
+)
 async def test_each_supported_source_has_a_single_request_probe(kind):
     config = (
         {}
-        if kind in KINDS[:5]
+        if kind in (*KINDS[:5], "remote_ok")
         else {"handle": "test_channel"}
         if kind == "telegram"
         else {"token": "acme", "region": "eu" if kind == "lever" else "global"}
@@ -186,7 +216,15 @@ async def test_each_supported_source_has_a_single_request_probe(kind):
                 200, text='<div class="tgme_channel_info" data-post="test_channel/1">'
             )
         payload = (
-            {"data": {"jobs": [{}]}}
+            [
+                {
+                    "url": "https://remoteOK.com/remote-jobs/example",
+                    "position": "QA Engineer",
+                    "company": "Example",
+                }
+            ]
+            if kind == "remote_ok"
+            else {"data": {"jobs": [{}]}}
             if kind == "remote_com"
             else {"data": [{}]}
             if kind == "hirify"

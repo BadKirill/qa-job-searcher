@@ -7,6 +7,8 @@ import httpx
 
 from qa_job_bot.models import Job
 
+MAX_AGGREGATOR_QUERIES = 10
+
 
 class PartialSourceError(Exception):
     def __init__(self, jobs, cause):
