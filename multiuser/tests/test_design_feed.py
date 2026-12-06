@@ -47,6 +47,25 @@ def test_public_index_can_show_a_design_record_without_a_supported_original():
     assert indexed.tags == ("product designer", "figma")
 
 
+@pytest.mark.parametrize(
+    ("url", "tags"),
+    [("https://apply.workable.com/example/j/ABCD/", ("product designer", "Figma")), (OPEN_URL, ())],
+)
+def test_design_feed_considers_skill_tags_independently_of_the_role(url, tags):
+    row = {
+        "url": url,
+        "role": "product-designer",
+        "title": "Graphics Specialist",
+        "company": "Example",
+        "skills": ["Figma"],
+    }
+    assert candidate_job(row, SearchSpec(role_keywords=["data analyst"]).runtime()) is None
+    candidate = candidate_job(
+        row, SearchSpec(role_keywords=["data analyst"], skill_keywords=["figma"]).runtime()
+    )
+    assert candidate.title == row["title"] and candidate.tags == tags
+
+
 def source_factory(requests, override=lambda _: None):
     async def resolve(_):
         return ["8.8.8.8"]

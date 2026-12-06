@@ -451,6 +451,13 @@ def related_skills(lines, terms):
     return list(matched.values())
 
 
+def skill_evidence(job, terms):
+    if not terms:
+        return []
+    lines = [role_text(line) for line in (job.title, *_geo_segments(job.description), *job.tags)]
+    return related_skills(lines, terms)
+
+
 def role_description_lines(job, *, prefer_duties=True):
     details = extract_details(job.description)
     qualification_lines = details["requirements"] + details.get("preferred_requirements", [])
@@ -604,14 +611,13 @@ def _looks_like_qa_title(title: str, role_keywords: tuple[str, ...]) -> list[str
 
 def universal_role_matches(job, title, profile):
     description = job.description.casefold()
-    matches = _contains_whole_term(title, profile.role_keywords)
-    if not matches:
-        normalized_title = role_text(title)
-        matches = [
-            term
-            for term in profile.role_keywords
-            if _contains_whole_term(normalized_title, (role_text(term),))
-        ]
+    normalized_title = role_text(title)
+    matches = [
+        term
+        for term in profile.role_keywords
+        if _contains_whole_term(title, (term,))
+        or _contains_whole_term(normalized_title, (role_text(term),))
+    ]
     qa_role = _looks_like_qa_title(title, ())
     qa_alias = QA_ALIAS.search(title)
     if profile.qa_title_fallback:
@@ -781,8 +787,13 @@ def match_job(job: Job, profile: SearchProfile, *, day=None) -> MatchResult:
     else:
         role_matches = _contains_whole_term(title, profile.role_keywords)
     related = adjacent_role_matches(job, profile) if not role_matches and universal else []
-    if not role_matches and not related:
-        reason = "не QA-позиция" if profile.matching_mode == "legacy" else "нет признаков роли"
+    skills = (
+        skill_evidence(job, profile.skill_keywords)
+        if universal
+        else _contains(searchable, profile.skill_keywords)
+    )
+    if not (role_matches or related or (universal and skills)):
+        reason = "нет совпадений по роли и навыкам" if universal else "не QA-позиция"
         return MatchResult(
             False,
             0,
@@ -793,9 +804,11 @@ def match_job(job: Job, profile: SearchProfile, *, day=None) -> MatchResult:
     if role_matches:
         score += 35
         reasons.append(f"роль: {role_matches[0]}")
-    else:
+    elif related:
         score += 29
         reasons.append(f"смежная роль: {', '.join(related)}")
+    else:
+        score += 20
 
     decision = None
     if universal:
@@ -869,13 +882,8 @@ def match_job(job: Job, profile: SearchProfile, *, day=None) -> MatchResult:
         reasons.append(f"уровень: {seniority[0]}")
 
     configured_terms = affirmed_terms if universal else _contains
-    skill_lines = (
-        [role_text(line) for line in (job.title, *job.description.splitlines(), *job.tags)]
-        if universal
-        else []
-    )
     focus = (
-        related_skills(skill_lines, profile.focus_qa_keywords)
+        skill_evidence(job, profile.focus_qa_keywords)
         if universal
         else _contains(searchable, profile.focus_qa_keywords)
     )
@@ -888,11 +896,6 @@ def match_job(job: Job, profile: SearchProfile, *, day=None) -> MatchResult:
         score += min(15, 5 * len(domains))
         reasons.append(f"домен: {', '.join(domains[:2])}")
 
-    skills = (
-        related_skills(skill_lines, profile.skill_keywords)
-        if universal
-        else _contains(searchable, profile.skill_keywords)
-    )
     if skills:
         score += min(15, 3 * len(skills))
         reasons.append(f"навыки: {', '.join(skills[:3])}")

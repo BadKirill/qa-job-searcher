@@ -121,8 +121,9 @@ def shared_source_specs():
 
 
 def source_queries(profile):
-    primary = profile.source_queries or profile.role_keywords[:4]
-    terms = dict.fromkeys((*primary, *discovery_aliases(profile), *profile.role_keywords))
+    terms = dict.fromkeys(
+        (*profile.source_queries, *profile.role_keywords, *discovery_aliases(profile))
+    )
     return tuple(terms)[:MAX_AGGREGATOR_QUERIES] or ("",)
 
 

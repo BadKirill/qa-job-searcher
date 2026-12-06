@@ -23,6 +23,7 @@ from qa_job_bot.posting_details import (
 from qa_job_bot.posting_summary import posting_summary
 from qa_job_bot.repository import JobRepository
 from qa_job_bot.source_links import ATS_KINDS, known_posting_link
+from qa_job_bot.sources.telegram_channel import is_telegram_vacancy
 from qa_job_bot.web_store import StoreError, digest
 from qa_job_bot.work_time import display_work_time
 
@@ -493,6 +494,17 @@ class PersonalJobs(OwnedRepository):
             if (tab == "manual" and not manual) or (tab == "active" and manual):
                 continue
             cached_job = card.get("job", {})
+            if (
+                tab == "active"
+                and not run_id
+                and card.get("source", {}).get("kind") == "telegram"
+                and not is_telegram_vacancy(
+                    cached_job["title"],
+                    cached_job.get("description", ""),
+                    cached_job.get("original_url", ""),
+                )
+            ):
+                continue
             check = checks.get(posting_observation_key(key, digest(cached_job)), {})
             if tab == "active" and not run_id and check:
                 if last_confirmed_posting(check).get("status") == "closed":

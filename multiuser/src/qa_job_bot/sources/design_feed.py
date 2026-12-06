@@ -9,6 +9,7 @@ from qa_job_bot.matching import (
     neutral_design_title,
     related_design_role,
     role_text,
+    skill_evidence,
     universal_role_matches,
     wants_product_design,
 )
@@ -153,6 +154,7 @@ def candidate_job(row, profile):
     if (
         universal_role_matches(job, job.title.casefold(), profile)
         or related_design_role(job, profile)
+        or skill_evidence(replace(job, tags=tuple(tags)), profile.skill_keywords)
         or (
             row.get("role") in (*PRODUCT_DESIGN_FEED_ROLES, None)
             and wants_product_design(profile)

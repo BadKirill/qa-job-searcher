@@ -437,6 +437,59 @@ def test_individual_focus_and_skill_matches_raise_score_without_a_required_combi
     assert scores == [60, 80, 86, 91]
 
 
+def test_appending_roles_and_skills_adds_independent_matches():
+    original = SearchSpec(
+        role_keywords=["ui ux engineer"],
+        skill_keywords=["figma"],
+        working_languages=["ru"],
+        remote_place_ids=["city:rs-belgrade"],
+        min_score=100,
+    )
+    expanded = original.model_copy(
+        update={
+            "role_keywords": [*original.role_keywords, "backend engineer"],
+            "skill_keywords": [*original.skill_keywords, "prototyping", "playwright"],
+        }
+    )
+    jobs = {
+        "normalized_title": vacancy(
+            title="Backend Engineer / UI/UX Engineer", description="Frontend only."
+        ),
+        "previous_skill": vacancy(title="Graphics Specialist", tags=("Figma",)),
+        "new_role": vacancy(title="Backend Engineer"),
+        "skill_alias": vacancy(title="Service Designer", description="Create prototypes."),
+        "new_skill": vacancy(title="Release Specialist", tags=("Playwright",)),
+        "negated": vacancy(title="Support Specialist", description="We do not use Playwright."),
+        "unrelated": vacancy(title="Coordinator", description="Coordinate research."),
+        "restricted": vacancy(title="Web Specialist", description="Playwright. USA only."),
+        "language": vacancy(
+            title="Review Specialist", description="Playwright. Working language: Ukrainian."
+        ),
+    }
+
+    def matches(profile):
+        return {key: match_job(job, profile.runtime()) for key, job in jobs.items()}
+
+    before, after = matches(original), matches(expanded)
+    assert {key for key, result in before.items() if result.accepted} == {
+        "normalized_title",
+        "previous_skill",
+    }
+    assert {key for key, result in after.items() if result.accepted} == {
+        "normalized_title",
+        "previous_skill",
+        "new_role",
+        "skill_alias",
+        "new_skill",
+    }
+    assert after["normalized_title"].reasons[0] == "роль: ui ux engineer"
+    assert "навыки: prototypes" in after["skill_alias"].reasons
+    assert after["new_role"].score > after["new_skill"].score
+    assert after["negated"].rejection == "role"
+    assert after["restricted"].rejection == "geography"
+    assert after["language"].rejection == "language"
+
+
 @pytest.mark.parametrize(
     ("title", "place", "description", "accepted"),
     [

@@ -26,7 +26,7 @@ from qa_job_bot.search_models import (
     search_examples,
     universal_profile,
 )
-from qa_job_bot.source_catalog import build_personal_sources, shared_source_specs
+from qa_job_bot.source_catalog import build_personal_sources, shared_source_specs, source_queries
 from qa_job_bot.source_http import SourceClient
 from qa_job_bot.universal_matching import workplace
 from qa_job_bot.web_store import StoreError
@@ -149,7 +149,7 @@ def test_personal_factory_uses_only_enabled_sources_and_personal_queries():
     rows.append({"kind": "lever", "enabled": False, "config": {}})
     sources = build_personal_sources(rows, spec(source_queries=["engineer"]).runtime())
     assert len(sources) == len(KINDS)
-    queries = ("engineer", "backend", "backend services", "backend engineer")
+    queries = ("engineer", "backend engineer", "backend", "backend services")
     assert sources[1].queries == sources[3].queries == queries
     assert sources[KINDS.index("telegram")].role_keywords == ("backend engineer",)
     assert sources[KINDS.index("directory")].url == AIR_URL
@@ -164,6 +164,16 @@ def test_personal_factory_uses_only_enabled_sources_and_personal_queries():
         "backend services",
     )
     assert universal_profile(templates["developer"]) == templates["developer"]
+
+
+def test_aggregators_prioritize_user_titles_and_keep_skills_local():
+    explicit = [f"explicit query {index}" for index in range(8)]
+    original = SearchSpec(role_keywords=["manual qa"], source_queries=explicit)
+    expanded = original.model_copy(
+        update={"role_keywords": ["manual qa", "data analyst"], "skill_keywords": ["python"]}
+    )
+    assert source_queries(original.runtime()) == (*explicit, "manual qa", "qa")
+    assert source_queries(expanded.runtime()) == (*explicit, "manual qa", "data analyst")
 
 
 @pytest.mark.parametrize(

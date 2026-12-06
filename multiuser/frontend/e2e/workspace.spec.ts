@@ -367,7 +367,6 @@ test("cancellation survives a late worker response and refresh preserves state",
   await expect(
     page.getByRole("button", { name: "Обновить поиск" }),
   ).toBeEnabled();
-  await page.getByRole("button", { name: /Показать свежую выдачу/ }).click();
   await page.reload();
   await expect(card.getByText("Отменено", { exact: true })).toBeVisible();
   await expect(card.getByRole("link", { name: /Скачать/ })).toHaveCount(0);
@@ -519,6 +518,7 @@ test("PDF references preserve paragraphs, show original pages and require confir
     .getByRole("textbox", { name: `Факт ${summaryIndex + 1}`, exact: true })
     .fill(`${draft.facts[summaryIndex].text} Comfortable working remotely.`);
   await expect(page.getByRole("checkbox")).not.toBeChecked();
+  await expect(page.locator(".editor-actions ~ .source-preview")).toHaveCSS("margin-top", "18px");
   await page.getByRole("button", { name: "Сохранить эталон", exact: true }).click();
   await expect(page.getByRole("checkbox")).toHaveAccessibleDescription("Подтвердите достоверность фактов.");
   await page
