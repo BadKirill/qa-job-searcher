@@ -94,8 +94,8 @@ test("comparison distinguishes required and preferred and shows the supporting c
   job.details.preferred_requirements = ["SQL", "5 years with design systems"];
   render(<JobCard personal job={job} revision={0} tasks={[]} hasTemplate cvFacts={facts}
     onProfile={vi.fn()} onState={vi.fn()} onTask={vi.fn()} />);
-  await userEvent.click(screen.getByText("Подробнее о вакансии"));
-  await userEvent.click(screen.getByText("Сравнить с моим CV"));
+  await userEvent.click(screen.getByRole("button", { name: "Показать оценку по блокам" }));
+  await userEvent.click(screen.getByText("Сравнить отдельные требования"));
   expect(screen.getByRole("heading", { name: "Обязательные требования" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Желательные требования" })).toBeVisible();
   const required = screen.getByRole("heading", { name: "Обязательные требования" }).closest("section")!;

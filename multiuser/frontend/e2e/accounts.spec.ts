@@ -2714,7 +2714,7 @@ test("a pasted vacancy shows score evidence after the CV is confirmed and suppor
     await expect(hideScore).toHaveAttribute("aria-expanded", "true");
     await expect(hideScore).toBeFocused();
     await expect(scorePanel).toBeVisible();
-    await expect(scorePanel.getByText("Для оценки загрузите и подтвердите CV в профиле.")).toBeVisible();
+    await expect(scorePanel.getByText("Для оценки загрузите и подтвердите CV в профиле.")).toBeInViewport();
     await expect(scorePanel.getByText("Figma", { exact: true })).toBeVisible();
     const withoutCv = await member.request.get("/api/jobs?tab=manual");
     expect(withoutCv.ok()).toBe(true);
