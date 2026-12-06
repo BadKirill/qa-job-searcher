@@ -242,13 +242,15 @@ test.each([
 ] as const)("shows the %s outcome of the search beside its controls", async (outcome, published, message) => {
   const backend = server();
   const view = render(<Jobs personal tab="active" {...props} />);
+  await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(10));
   await userEvent.click(await screen.findByRole("button", { name: "Обновить поиск" }));
-  const refresh = () => screen.queryByRole("button", { name: /Показать свежую выдачу/ });
-  expect(refresh()).not.toBeInTheDocument();
+  expect(await screen.findByText(/Поиск запущен/)).toBeVisible();
+  expect(screen.queryAllByRole("article")).toHaveLength(0);
+  if (published) backend.state.jobs = outcome === "empty" ? [] : [makeJob("fresh", { title: "Новая выдача" })];
   const task: Task = { ...backend.state.tasks[0], status: "ready", result: { outcome, published } };
   view.rerender(<Jobs personal tab="active" {...props} tasks={[task]} />);
   expect(await screen.findByText(message)).toBeVisible();
-  expect(!!refresh()).toBe(published);
+  expect(screen.queryAllByRole("article")).toHaveLength(published ? outcome === "empty" ? 0 : 1 : 10);
 });
 
 test("a failed source run retains the current cards and can be started again", async () => {
@@ -260,6 +262,15 @@ test("a failed source run retains the current cards and can be started again", a
   await userEvent.click(screen.getByRole("button", { name: "Повторить поиск" }));
   expect(await screen.findByText(/Поиск запущен/)).toBeVisible();
   expect(backend.calls.some((call) => call.path === "/search-runs" && call.method === "POST")).toBe(true);
+});
+
+test("a search already queued on sign-in leaves the saved job list visible", async () => {
+  server();
+  const task = makeTask({ kind: "search", status: "queued" });
+  render(<Jobs personal tab="active" {...props} tasks={[task]} />);
+  await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(10));
+  expect(screen.getByRole("button", { name: "Поиск в очереди" })).toBeDisabled();
+  expect(screen.queryByText(/Поиск запущен/)).not.toBeInTheDocument();
 });
 
 test("aborted history reads do not replace a newly selected account", async () => {

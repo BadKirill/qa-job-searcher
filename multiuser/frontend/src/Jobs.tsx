@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, forgetOperation, isPending, operationKey, request, safeJobUrl, taskLabel } from "./api";
-import { SearchHistory, SearchRunSummary } from "./SearchHistory";
+import { SearchDiagnostics, SearchHistory, SearchRunSummary } from "./SearchHistory";
 import { Chat } from "./Chat";
 import { ManualJob } from "./ManualJob";
+import { compareRequirement } from "./cvEvidence";
 import {
   formatCreatedAt,
   Icon,
@@ -10,7 +11,7 @@ import {
   Notice,
   TaskStatus,
 } from "./components";
-import type { Job, JobPage, PostingStatus, Task } from "./types";
+import type { Fact, Job, JobPage, PostingStatus, Task } from "./types";
 import { useRefreshEffect } from "./useRefreshEffect";
 
 const summaryLabels: Record<string, string> = {
@@ -25,10 +26,36 @@ const languageEvidenceLabels: Record<string, string> = {
   team: "Язык команды",
   company_inferred: "Предположение по компании",
 };
-const languageNames: Record<string, string> = { ru: "русский", en: "английский" };
+const languageNames: Record<string, string> = { ru: "русский", en: "английский", uk: "украинский" };
 const postingLabels = { open: "Вакансия открыта", closed: "Вакансия закрыта", unconfirmed: "Не удалось подтвердить оригинал" };
 const vacancyPlural = new Intl.PluralRules("ru");
 const vacancyUnits = { one: "вакансия", few: "вакансии", many: "вакансий", other: "вакансии", zero: "вакансий", two: "вакансии" };
+
+function CvComparison({ job, facts }: { job: Job; facts: Fact[] }) {
+  const groups = [
+    ["Обязательные требования", job.details.requirements],
+    ["Желательные требования", job.details.preferred_requirements ?? []],
+  ] as const;
+  return (
+    <details className="job-description cv-comparison">
+      <summary>Сравнить с моим CV</summary>
+      <p>Сверяем формулировки с подтверждёнными фактами вашего эталона.</p>
+      {groups.filter(([, requirements]) => requirements.length).map(([title, requirements]) => (
+        <section key={title}>
+          <h3>{title}</h3>
+          <ul>{requirements.map((requirement, index) => {
+            const { label, fact } = compareRequirement(requirement, facts);
+            return <li key={index}>
+              <p>{requirement}</p>
+              <strong>{label}</strong>
+              {fact && <blockquote>{fact.text}</blockquote>}
+            </li>;
+          })}</ul>
+        </section>
+      ))}
+    </details>
+  );
+}
 
 export function JobCard({
   snapshotId,
@@ -36,6 +63,7 @@ export function JobCard({
   job,
   tasks,
   hasTemplate,
+  cvFacts,
   onProfile,
   onState,
   onTask,
@@ -47,6 +75,7 @@ export function JobCard({
   job: Job;
   tasks: Task[];
   hasTemplate: boolean;
+  cvFacts?: Fact[];
   onProfile: () => void;
   onState: () => void;
   onTask: () => void;
@@ -109,7 +138,7 @@ export function JobCard({
       setBusy("");
     }
   }
-  async function generate(kind: "cv" | "cover_letter") {
+  async function generate(kind: "cv" | "cover_letter", saved = false) {
     if (!hasTemplate) {
       if (job.manual_version) setNeedsTemplate(true);
       else onProfile();
@@ -118,20 +147,22 @@ export function JobCard({
     if (busy) return;
     setBusy(kind);
     setError("");
+    const operation = saved ? `${kind}:saved` : kind;
     try {
       await request(`/jobs/${encodeURIComponent(job.id)}/documents`, {
         method: "POST",
         body: {
           kind,
           language: kind === "cv" ? "en" : "auto",
-          request_id: operationKey(operations.current, kind),
+          request_id: operationKey(operations.current, operation),
+          ...(personal && url ? { posting_mode: saved ? "saved" : "verify" } : {}),
           ...(snapshotId ? { snapshot_id: snapshotId } : {}),
         },
       });
-      forgetOperation(operations.current, kind);
+      forgetOperation(operations.current, operation);
       onTask();
     } catch (failure) {
-      forgetOperation(operations.current, kind, failure);
+      forgetOperation(operations.current, operation, failure);
       setError(errorMessage(failure));
     } finally {
       setBusy("");
@@ -301,6 +332,8 @@ export function JobCard({
           <p>{job.description}</p>
         </details>
       )}
+      {!!cvFacts?.length && (job.details.requirements.length > 0 || !!job.details.preferred_requirements?.length)
+        && <CvComparison job={job} facts={cvFacts} />}
       {!job.description && (
         <p className="muted small">
           Полное описание пока недоступно. Откройте оригинал вакансии.
@@ -359,12 +392,7 @@ export function JobCard({
           {job.location_status === "unknown" && " · Географию нужно проверить"}
         </p>
       )}
-      {personal ? (
-        <details className="job-card-details">
-          <summary>Подробнее о вакансии</summary>
-          {vacancyDetails}
-        </details>
-      ) : vacancyDetails}
+      {!personal && vacancyDetails}
       {needsTemplate && (
         <Notice tone="info">
           Для документов нужен подтверждённый шаблон CV. Вакансия сохранена в разделе «Добавленные вручную».
@@ -435,23 +463,6 @@ export function JobCard({
           <span className="muted small">Ссылка недоступна</span>
         )}
       </div>
-      {documents.length > 0 && (
-        <div className="document-tasks">
-          {documents.map((task) => (
-            <TaskStatus
-              key={task.id}
-              task={task}
-              onDiscuss={() => {
-                setChatDocumentKind(task.kind as "cv" | "cover_letter");
-                setChatOpen(true);
-              }}
-              onCancel={() => void cancel(task.id)}
-              onDelete={() => void remove(task.id)}
-              deleting={deletingTask === task.id}
-            />
-          ))}
-        </div>
-      )}
       <footer className="job-footer">
         <button
           className="text-button reject-button"
@@ -471,11 +482,37 @@ export function JobCard({
           </button>
         )}
       </footer>
+      {documents.length > 0 && (
+        <div className="document-tasks">
+          {documents.map((task) => (
+            <TaskStatus
+              key={task.id}
+              task={task}
+              onDiscuss={() => {
+                setChatDocumentKind(task.kind as "cv" | "cover_letter");
+                setChatOpen(true);
+              }}
+              onCancel={() => void cancel(task.id)}
+              onDelete={() => void remove(task.id)}
+              deleting={deletingTask === task.id}
+              onUseSaved={task.result?.posting_confirmation && job.description.length >= 40
+                ? () => void generate(task.kind as "cv" | "cover_letter", true) : undefined}
+            />
+          ))}
+        </div>
+      )}
+      {personal && (
+        <details className="job-card-details">
+          <summary>Подробнее о вакансии</summary>
+          {vacancyDetails}
+        </details>
+      )}
       {chatOpen && (
         <Chat
           snapshotId={snapshotId}
           jobId={job.id}
           documentKind={chatDocumentKind}
+          verifyOriginal={personal && !!url}
           revision={revision}
           onGenerated={onTask}
           onClose={() => setChatOpen(false)}
@@ -489,7 +526,7 @@ export function JobCard({
             aria-modal="true"
             aria-labelledby={`applied-question-${job.id}`}
           >
-            <p className="eyebrow">СТАТУС ВАКАНСИИ</p>
+            <p>Статус вакансии</p>
             <h2 id={`applied-question-${job.id}`}>Ты откликнулся?</h2>
             <p className="muted">
               Если да, вакансия перейдёт из общего списка во вкладку Applied.
@@ -534,6 +571,7 @@ export function Jobs({
   revision,
   tasks,
   hasTemplate,
+  cvFacts,
   onProfile,
   onTask,
 }: {
@@ -546,6 +584,7 @@ export function Jobs({
   revision: number;
   tasks: Task[];
   hasTemplate: boolean;
+  cvFacts?: Fact[];
   onProfile: () => void;
   onTask: () => void;
 }) {
@@ -568,6 +607,8 @@ export function Jobs({
   const [cancelingSearch, setCancelingSearch] = useState(false);
   const [dismissedSearchId, setDismissedSearchId] = useState("");
   const [startedSearch, setStartedSearch] = useState<Task | null>(null);
+  const [refreshingSearch, setRefreshingSearch] = useState(false);
+  const displayedSearch = useRef("");
   const [undo, setUndo] = useState(false);
 
   const loadJobs = useCallback(async (signal: AbortSignal) => {
@@ -597,7 +638,10 @@ export function Jobs({
     } catch (failure) {
       if (!signal.aborted) setError(errorMessage(failure));
     } finally {
-      if (!signal.aborted) setLoading(false);
+      if (!signal.aborted) {
+        setLoading(false);
+        setRefreshingSearch(false);
+      }
     }
   }, [tab, page, run, refresh, setPage]);
   useRefreshEffect(loadJobs, revision);
@@ -640,6 +684,22 @@ export function Jobs({
   const searchTask = tasks.find(
     (task) => task.kind === "search" && isPending(task.status),
   ) ?? (currentSearch && isPending(currentSearch.status) ? currentSearch : null);
+  const completedSearch = tab === "active" && currentSearch?.status === "ready" && !unpublished
+    ? currentSearch.id : "";
+  const showSearchSkeleton = tab === "active" && (searching || refreshingSearch
+    || (searchTask && (searchTask.id === startedSearch?.id
+      || (!run && page === 1 && searchTask.status === "running")))
+    || (!!completedSearch && displayedSearch.current !== completedSearch) || (loading && !result));
+
+  useEffect(() => {
+    if (!completedSearch || displayedSearch.current === completedSearch) return;
+    displayedSearch.current = completedSearch;
+    snapshot.current = "";
+    setRefreshingSearch(true);
+    setRun("");
+    setPage(1, true);
+    setRefresh((value) => value + 1);
+  }, [completedSearch, setPage]);
   async function cancelSearch(task: Task) {
     setCancelingSearch(true);
     setError("");
@@ -686,6 +746,7 @@ export function Jobs({
         {tab === "active" && (
           <button
             className="button secondary refresh-button"
+            data-tour-target="refresh"
             onClick={() => void search()}
             disabled={searching || !!searchTask}
           >
@@ -715,7 +776,7 @@ export function Jobs({
         }} />
       )}
       {manualFeedback && <Notice tone="success">{manualFeedback}</Notice>}
-      <div className="list-meta">
+      {!showSearchSkeleton && <div className="list-meta">
         <span>
           {result ? `${result.total} ${vacancyUnits[vacancyPlural.select(result.total)]}` : "Ваши вакансии"}
           {result && result.pages > 1 && <><span className="dot-separator">·</span>По 10 на странице</>}
@@ -733,7 +794,7 @@ export function Jobs({
             ? `Следующее автообновление · ${formatCreatedAt(new Date(result.schedule.next_run_at * 1000).toISOString())}`
             : "Автоматическое обновление выключено"}</small>}
         </span>}
-      </div>
+      </div>}
       {error && (
         <Notice>
           {error}
@@ -742,8 +803,13 @@ export function Jobs({
           </button>
         </Notice>
       )}
-      {tab === "active" && result?.criteria_changed && <Notice tone="info">Критерии изменились. Запустите новый поиск, чтобы обновить выдачу.</Notice>}
-      {(run ||
+      {tab === "active" && !showSearchSkeleton && result?.criteria_changed && <Notice tone="info">
+        Критерии изменились. Сейчас показана выдача по прежним настройкам.
+        <button type="button" className="text-button" onClick={() => void search()} disabled={searching || !!searchTask}>
+          Запустить поиск с этими настройками
+        </button>
+      </Notice>}
+      {!showSearchSkeleton && (run ||
         (result?.latest_run_id &&
           result.search_run?.id !== result.latest_run_id)) && (
         <Notice tone="info">
@@ -753,7 +819,6 @@ export function Jobs({
           </button>
         </Notice>
       )}
-      {tab === "active" && !currentSearch && searchTask && <TaskStatus task={searchTask} />}
       {tab === "active" && currentSearch?.status === "failed" && (
         <Notice onClose={() => dismissSearch(currentSearch)}>
           {currentSearch.error || "Не удалось завершить поиск. Попробуйте запустить его ещё раз."}
@@ -768,19 +833,12 @@ export function Jobs({
       {tab === "active" && currentSearch?.status === "cancelled" && (
         <Notice tone="info" onClose={() => dismissSearch(currentSearch)}>Поиск отменён.</Notice>
       )}
-      {tab === "active" && currentSearch &&
-        (isPending(currentSearch.status) || currentSearch.status === "ready") && (
+      {tab === "active" && !showSearchSkeleton && currentSearch?.status === "ready" && (
         <Notice tone="info">
-          {currentSearch.status !== "ready" ? "Поиск запущен. Новые результаты появятся после завершения."
-            : unpublished ? "Настройки изменились во время поиска. Результаты сохранены в истории."
+          {unpublished ? "Настройки изменились во время поиска. Результаты сохранены в истории."
               : searchResult?.outcome === "partial" ? "Поиск завершён частично. Доступные результаты сохранены."
                 : searchResult?.outcome === "empty" ? "Поиск завершён. Совпадений по вашим критериям нет."
                   : "Поиск завершён."}
-          {(!personal || (currentSearch.status === "ready" && !unpublished)) && (
-            <button className="text-button" onClick={fresh}>
-              Показать свежую выдачу <span aria-hidden="true">→</span>
-            </button>
-          )}
         </Notice>
       )}
       {undo && (
@@ -788,7 +846,22 @@ export function Jobs({
           Изменения сохранены.
         </Notice>
       )}
-      {loading && !result ? (
+      {showSearchSkeleton ? (
+        <div className="search-loading">
+          <p className="search-loading-status" role="status">
+            {searching ? "Запускаем поиск вакансий…" : searchTask ? "Поиск запущен. Проверяем источники и подбираем вакансии…" : "Загружаем выдачу…"}
+          </p>
+          <div className="job-list" aria-busy="true" aria-hidden="true">
+            {[1, 2, 3].map((card) => <div className="job-card job-card-compact job-skeleton" key={card}>
+              <div className="job-skeleton-company"><span /><span /></div>
+              <span className="job-skeleton-title" />
+              <span className="job-skeleton-meta" />
+              <div className="job-skeleton-actions"><span /><span /><span /></div>
+              <span className="job-skeleton-footer" />
+            </div>)}
+          </div>
+        </div>
+      ) : loading && !result ? (
         <Loading text="Подбираем ваше рабочее пространство…" />
       ) : result && result.items.length === 0 ? (
         <div className="empty-state">
@@ -850,6 +923,7 @@ export function Jobs({
                   job={job}
                   tasks={tasks}
                   hasTemplate={hasTemplate}
+                  cvFacts={cvFacts}
                   onProfile={onProfile}
                   onState={changed}
                   onContentChange={fresh}
@@ -909,6 +983,7 @@ export function Jobs({
           </>
         )
       )}
+      {tab === "active" && !showSearchSkeleton && result?.search_run && <SearchDiagnostics run={result.search_run} visibleCount={result.total} />}
       {personal && tab === "active" && (
         <SearchHistory
           revision={revision + refresh}
@@ -920,7 +995,7 @@ export function Jobs({
           }}
         />
       )}
-      {tab === "active" && result?.search_run && <SearchRunSummary run={result.search_run} />}
+      {tab === "active" && !showSearchSkeleton && result?.search_run && <SearchRunSummary run={result.search_run} />}
     </div>
   );
 }

@@ -18,6 +18,7 @@ from qa_job_bot.search_models import (
 from qa_job_bot.source_catalog import catalog, probe_source
 from qa_job_bot.source_http import SourceClient
 from qa_job_bot.source_import import MAX_CSV_BYTES, csv_rows, link_spec, sheets_csv
+from qa_job_bot.source_links import directory_link
 from qa_job_bot.web_store import StoreError
 
 
@@ -35,6 +36,7 @@ class ProfileChange(StrictInput):
     variant_id: Annotated[str, Field(max_length=40)] | None = None
     name: Annotated[str, Field(min_length=1, max_length=120)] | None = None
     create: bool = False
+    preset_id: Annotated[str, Field(max_length=60)] | None = None
 
 
 class VariantChange(StrictInput):
@@ -92,6 +94,8 @@ def register_preferences_routes(app):
     def save_profile(data: ProfileChange, store: PersonalStore):
         if data.create and data.name is None:
             raise field_error("name", "Введите имя варианта.")
+        if data.preset_id is not None and data.preset_id not in search_examples()["items"]:
+            raise StoreError("Шаблон поиска не найден.", 422)
         return store.save_search_profile(
             data.profile,
             data.expected_version,
@@ -99,6 +103,7 @@ def register_preferences_routes(app):
             variant_id=data.variant_id,
             name=profile_name(data.name),
             create=data.create,
+            preset_id=data.preset_id,
         )
 
     @app.post("/api/search-profile/history/{version}")
@@ -124,6 +129,10 @@ def register_preferences_routes(app):
     @app.get("/api/search-profile/history")
     def profile_history(store: PersonalStore):
         return {"items": store.search_profile_history()}
+
+    @app.get("/api/search-profile/versions")
+    def profile_versions(store: PersonalStore):
+        return {"items": store.search_profile_versions()}
 
     @app.get("/api/source-types")
     def source_types():
@@ -179,18 +188,41 @@ def register_preferences_routes(app):
 
     @app.post("/api/sources/import/link")
     async def preview_source_link(data: SourceLink, request: Request, store: PersonalStore):
+        if not data.url.strip():
+            raise field_error("url", "Введите ссылку.")
+        try:
+            provider, url = directory_link(data.url.strip())
+        except ValueError as error:
+            raise field_error("url", str(error)) from None
+        identities = store.source_import_identities()
         factory = getattr(
             request.app.state,
             "source_client_factory",
             lambda: SourceClient(max_requests=3, max_response=MAX_CSV_BYTES),
         )
-        if not data.url.strip():
-            raise field_error("url", "Введите ссылку.")
-        try:
-            raw = await sheets_csv(data.url.strip(), factory)
-        except StoreError as error:
-            raise field_error("url", str(error), error.status) from None
-        return {"items": source_rows(raw, store, "url")}
+        if provider == "sheets":
+            try:
+                items = csv_rows(await sheets_csv(url, factory), identities)
+                if not items or any(item["status"] != "invalid" for item in items):
+                    return {"items": items}
+            except StoreError:
+                pass
+        spec = SourceSpec(kind="directory", config={"url": url})
+        config = spec.normalized()
+        duplicate = source_identity(spec.kind, config) in identities
+        return {
+            "items": [
+                {
+                    "row": 1,
+                    "status": "duplicate" if duplicate else "new",
+                    "name": config["name"],
+                    "spec": spec.model_dump(),
+                    "message": "Источник уже есть в списке."
+                    if duplicate
+                    else "Подключить каталог для поиска вакансий.",
+                }
+            ]
+        }
 
     @app.post("/api/sources/import")
     def confirm_source_import(data: SourceBatch, store: PersonalStore):

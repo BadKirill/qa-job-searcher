@@ -38,7 +38,7 @@ export type Task = {
   kind: string;
   status: string;
   error?: string | null;
-  result?: { outcome?: SearchOutcome; published?: boolean };
+  result?: { outcome?: SearchOutcome; published?: boolean; posting_confirmation?: boolean };
   job_id?: string;
   artifacts: Artifact[];
   created_at: string;
@@ -50,6 +50,7 @@ export type Task = {
     template_filename?: string;
     confirmed_at?: string | null;
     job_title?: string;
+    document_source?: { kind: "original" | "saved"; checked_at?: string; url?: string };
     job_version?: {
       snapshot_id?: string | null;
       run_id?: string | null;
@@ -148,6 +149,7 @@ export type SearchRun = {
   created_at: string;
   completed_at: string | null;
   profile_version?: string | null;
+  inputs?: { profile_name?: string | null };
   state?: string;
   outcome?: SearchOutcome;
   published?: boolean;
@@ -155,11 +157,20 @@ export type SearchRun = {
   task_error?: string | null;
   count?: number;
   errors?: string[];
+  diagnostics?: {
+    fetched: number;
+    duplicates: number;
+    rejected: Record<string, number>;
+    retained: number;
+    archived: number;
+    applied: number;
+  };
   sources?: {
     id: string;
     name: string;
     fetched_at: string;
     count?: number;
+    snapshot_date?: string;
     error: string | null;
     limited: boolean;
     cached: boolean;

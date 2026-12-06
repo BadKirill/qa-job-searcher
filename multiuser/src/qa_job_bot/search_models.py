@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from qa_job_bot.config import SearchProfile
 from qa_job_bot.form_validation import field_error, validation_issue
 from qa_job_bot.geography import PLACES, preference_covers
+from qa_job_bot.source_links import directory_link
 
 KINDS = (
     "remotive",
@@ -20,8 +21,12 @@ KINDS = (
     "lever",
     "ashby",
     "telegram",
+    "directory",
+    "design_feed",
+    "remote_ok",
 )
 AGGREGATORS = KINDS[:5]
+FIXED_SOURCES = (*AGGREGATORS, "design_feed", "remote_ok")
 Kind = Literal[
     "remotive",
     "himalayas",
@@ -32,6 +37,9 @@ Kind = Literal[
     "lever",
     "ashby",
     "telegram",
+    "directory",
+    "design_feed",
+    "remote_ok",
 ]
 Terms = Annotated[list[str], Field(max_length=40)]
 
@@ -96,7 +104,7 @@ class SearchSpec(StrictInput):
     workplace_types: Annotated[
         list[Literal["remote", "hybrid", "on-site"]], Field(min_length=1, max_length=3)
     ] = ["remote"]
-    working_languages: Annotated[list[Literal["ru", "en"]], Field(max_length=2)] = []
+    working_languages: Annotated[list[Literal["ru", "en", "uk"]], Field(max_length=3)] = []
     exclude_entry_level: bool = False
     qa_title_fallback: bool = False
     allow_unknown_remote_location: bool = False
@@ -184,7 +192,7 @@ class SourceSpec(StrictInput):
 
     def normalized(self):
         value = self.config
-        if self.kind in AGGREGATORS:
+        if self.kind in FIXED_SOURCES:
             if value:
                 raise ValueError("У агрегатора нет параметров подключения")
             return {}
@@ -201,6 +209,21 @@ class SourceSpec(StrictInput):
             if "tags" in value:
                 result["tags"] = source_tags(value)
             return result
+        if self.kind == "directory":
+            if set(value) - {"url", "name", "tags"}:
+                raise ValueError("Недопустимые параметры каталога.")
+            try:
+                provider, url = directory_link(value.get("url"))
+            except ValueError as error:
+                raise field_error("config.url", str(error)) from None
+            label = {"sheets": "Google Sheets", "airtable": "Airtable", "buildin": "Buildin"}[
+                provider
+            ]
+            return {
+                "url": url,
+                "name": source_text(value.get("name", label), "name", "Введите название каталога."),
+                "tags": source_tags(value),
+            }
         if set(value) - {"name", "token", "region", "tags"} or "token" not in value:
             raise ValueError("Недопустимые параметры доски")
         token = source_text(value["token"], "token", "Введите идентификатор доски.")
@@ -245,10 +268,12 @@ def source_tags(value):
 
 
 def source_identity(kind, config):
-    if kind in AGGREGATORS:
+    if kind in FIXED_SOURCES:
         return kind
     if kind == "telegram":
         return kind + ":" + config["handle"].casefold()
+    if kind == "directory":
+        return kind + ":" + config["url"]
     return f"{kind}:{config.get('region', 'global')}:{config['token'].casefold()}"
 
 
@@ -405,7 +430,15 @@ def search_examples():
         ),
         "designer": profession_template(
             "Продуктовый и UX/UI-дизайн",
-            ["product designer", "ux designer", "ui/ux designer", "продуктовый дизайнер"],
+            [
+                "product designer",
+                "ux designer",
+                "ui/ux designer",
+                "продуктовый дизайнер",
+                "designer product",
+                "ux/ui designer",
+                "ui designer",
+            ],
             ["design systems", "interaction design", "user flows", "ux research"],
             [
                 "figma",

@@ -1,3 +1,4 @@
+import { openWorkspacePage } from "./workspace-navigation";
 import { expect, test } from "@playwright/test";
 
 test("imported owner signs in with the old password and keeps history, checked files and refused unsafe documents", async ({ page }) => {
@@ -44,7 +45,7 @@ test("imported owner signs in with the old password and keeps history, checked f
   await page.reload();
   await page.getByRole("button", { name: "Архив", exact: true }).click();
   await expect(page.getByRole("article", { name: "Legacy Archived QA", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Профиль и шаблон", exact: true }).click();
+  await openWorkspacePage(page, "Эталон CV");
   await expect(page.getByText("Активный эталон", { exact: true })).toBeVisible();
   const originalEvent = page.waitForEvent("download");
   await page.getByRole("link", { name: /Скачать исходный PDF/ }).click();

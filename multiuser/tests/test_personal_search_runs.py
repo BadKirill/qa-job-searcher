@@ -14,6 +14,7 @@ from sqlalchemy import func, select, update
 from test_accounts import api_world as api_world
 
 from qa_job_bot import pg_schema as s
+from qa_job_bot.matching import match_job
 from qa_job_bot.models import Job, utcnow
 from qa_job_bot.pg_jobs import PublicJobRepository
 from qa_job_bot.search_models import SearchSpec, SourceSpec
@@ -152,6 +153,7 @@ def test_working_language_filters_fresh_and_retained_jobs_with_saved_profile(pg_
     assert {(row["description"], row["freshness"], row["russian_company"]) for row in items} == {
         (russian.description, "retained", False),
         (russian_company.description, "retained", True),
+        (unknown.description, "retained", False),
     }
 
     pg_store.save_search_profile(SearchSpec(**roles, working_languages=["en", "ru"]), 2)
@@ -164,9 +166,52 @@ def test_working_language_filters_fresh_and_retained_jobs_with_saved_profile(pg_
         russian.description,
         english.description,
         russian_company.description,
+        unknown.description,
     }
     assert all(row["score"] == 60 for row in items)
     assert pg_store.list_jobs("active", 1, run_id=first)["total"] == 4
+
+
+def test_recent_raw_records_can_match_a_new_profile_after_the_feed_window_moves(pg_store):
+    configure(pg_store)
+    raw = job(8, title="Test Analyst", description="Run exploratory testing.")
+    first = started(pg_store)
+    assert pg_store.complete_search(first, "worker", [batch(first, [raw])])
+    assert pg_store.list_jobs("active", 1)["total"] == 0
+    pg_store.save_search_profile(SearchSpec(role_keywords=["manual qa"]), 1)
+    second = started(pg_store)
+    assert pg_store.complete_search(second, "worker", [batch(second)])
+    [found] = pg_store.list_jobs("active", 1)["items"]
+    assert (found["title"], found["freshness"]) == ("Test Analyst", "unconfirmed")
+    assert pg_store.search_run(second["id"])["diagnostics"]["retained"] == 1
+
+
+def test_expanding_saved_criteria_keeps_prior_cards_and_rechecks_recent_raw_records(pg_store):
+    configure(pg_store, remote_place_ids=["city:rs-belgrade"])
+    old = job(0)
+    skill_only = job(1, title="Release Specialist", description="Run Playwright tests.")
+    new_title = job(2, title="Data Analyst", description="Analyze customer surveys.")
+    restricted = job(3, title="Release Specialist", location="USA only", tags=("Playwright",))
+    first = complete(pg_store, [old, skill_only, new_title, restricted])
+    original = pg_store.list_jobs("active", 1)
+    assert {card["id"] for card in original["items"]} == {old.fingerprint}
+
+    settings = {"role_keywords": ["backend engineer"], "remote_place_ids": ["city:rs-belgrade"]}
+    pg_store.save_search_profile(SearchSpec(**settings, skill_keywords=["playwright"]), 1)
+    complete(pg_store)
+    with_skill = pg_store.list_jobs("active", 1)["items"]
+    assert {card["id"] for card in with_skill} == {old.fingerprint, skill_only.fingerprint}
+    assert all(card["freshness"] == "unconfirmed" for card in with_skill)
+
+    settings["role_keywords"].append("data analyst")
+    pg_store.save_search_profile(SearchSpec(**settings, skill_keywords=["playwright"]), 2)
+    complete(pg_store, [new_title, restricted])
+    assert {card["id"] for card in pg_store.list_jobs("active", 1)["items"]} == {
+        old.fingerprint,
+        skill_only.fingerprint,
+        new_title.fingerprint,
+    }
+    assert pg_store.list_jobs("active", 1, run_id=first)["items"] == original["items"]
 
 
 def test_inputs_are_pinned_at_enqueue_deduplicated_and_new_settings_allow_new_run(pg_store):
@@ -812,9 +857,13 @@ async def test_malformed_provider_text_is_a_source_failure_before_the_publish_tr
 def test_partial_source_publication_keeps_new_jobs_old_jobs_and_channel_identity(pg_store):
     pg_store.save_search_profile(SearchSpec(role_keywords=["backend engineer"]), 0)
     source = pg_store.add_source(SourceSpec(kind="telegram", config={"handle": "public_jobs"}))
-    first = complete(pg_store, [job()])
+    first = complete(pg_store, [job(description="Backend Engineer\nRemote Worldwide")])
     task = started(pg_store)
-    assert pg_store.complete_search(task, "worker", [batch(task, [job(1)], error="HTTP_429")])
+    assert pg_store.complete_search(
+        task,
+        "worker",
+        [batch(task, [job(1, description="Backend Engineer\nRemote Worldwide")], error="HTTP_429")],
+    )
     result = pg_store.list_jobs("active", 1)
     assert result["total"] == 2
     assert {row["freshness"] for row in result["items"]} == {"fresh", "retained"}
@@ -832,6 +881,30 @@ def test_partial_source_publication_keeps_new_jobs_old_jobs_and_channel_identity
         )
     assert pg_store.search_run(first)["errors"] == ["Telegram · @public_jobs: SourceNetworkError"]
     assert source["config"]["handle"] == "public_jobs"
+
+
+def test_current_search_hides_old_telegram_ads_and_does_not_retain_them(pg_store, monkeypatch):
+    pg_store.save_search_profile(SearchSpec(role_keywords=["qa engineer"]), 0)
+    pg_store.add_source(SourceSpec(kind="telegram", config={"handle": "public_jobs"}))
+    real = job(1, title="QA Engineer", description="QA Engineer\nRemote Worldwide")
+    ad = job(
+        2,
+        title="QA Engineer — оффер на удалёнку за 3 дня",
+        description="QA Engineer — оффер на удалёнку за 3 дня\nПишите @course",
+    )
+    with monkeypatch.context() as old:
+        old.setattr(
+            "qa_job_bot.pg_search_runs.personal_match",
+            lambda record, source, profile, day: match_job(record, profile, day=day),
+        )
+        first = complete(pg_store, [real, ad])
+
+    assert pg_store.list_jobs("active", 1, run_id=first)["total"] == 2
+    current = pg_store.list_jobs("active", 1)
+    assert [card["id"] for card in current["items"]] == [real.fingerprint]
+    complete(pg_store)
+    [retained] = pg_store.list_jobs("active", 1)["items"]
+    assert (retained["id"], retained["freshness"]) == (real.fingerprint, "unconfirmed")
 
 
 def test_enqueue_rejects_excess_sources_before_creating_task(pg_store, monkeypatch):

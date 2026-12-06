@@ -9,7 +9,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { App, Workspace } from "../src/App";
 import { Login } from "../src/Login";
-import { server, TestEvents, makeTask } from "./fixtures";
+import { server, TestEvents, makeJob, makeTask } from "./fixtures";
 
 it("loads ten cards, paginates, persists applied/archive and restores a vacancy", async () => {
   const backend = server();
@@ -147,13 +147,11 @@ it("handles empty search, starts a search and refreshes results while retaining 
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Поиск в очереди" })).toBeDisabled(),
   );
-  await userEvent.click(
-    screen.getByRole("button", { name: /Показать свежую выдачу/ }),
-  );
-  await waitFor(() =>
-    expect(screen.queryByText(/Поиск запущен/)).not.toBeInTheDocument(),
-  );
-  expect(screen.getByText("Обновление поиска")).toBeInTheDocument();
+  backend.state.jobs = [makeJob("fresh", { title: "Свежая вакансия" })];
+  backend.state.tasks[0] = { ...backend.state.tasks[0], status: "ready" };
+  act(() => TestEvents.latest.change?.());
+  expect(await screen.findByRole("article", { name: "Свежая вакансия" })).toBeVisible();
+  expect(screen.queryByText(/Поиск запущен/)).not.toBeInTheDocument();
 });
 
 it("generates CV in English and letters in vacancy language then shows checked downloads", async () => {
@@ -208,7 +206,7 @@ it("routes generation without an active template into web profile setup", async 
     screen.getAllByRole("button", { name: "Сделать CV" })[0],
   );
   expect(
-    await screen.findByRole("heading", { name: "Профиль и шаблон" }),
+    await screen.findByRole("heading", { name: "Эталон CV" }),
   ).toBeInTheDocument();
   expect(
     backend.calls.filter((call) => call.path.endsWith("/documents")),
@@ -355,11 +353,11 @@ it("shows a new search failure beside the search controls without resurfacing ol
   await userEvent.click(screen.getByRole("button", { name: "Закрыть уведомление" }));
   expect(screen.queryByText("Search timeout")).not.toBeInTheDocument();
   await userEvent.click(
-    screen.getByRole("button", { name: "Изменить эталонный шаблон" }),
+    screen.getByRole("button", { name: "Эталон CV" }),
   );
-  await screen.findByRole("heading", { name: "Профиль и шаблон" });
+  await screen.findByRole("heading", { name: "Эталон CV" });
   await userEvent.click(
-    screen.getByRole("button", { name: "Профиль и шаблон" }),
+    screen.getByRole("button", { name: "Эталон CV" }),
   );
   expect(screen.getByText("Candidate.docx")).toBeInTheDocument();
 });
@@ -393,7 +391,7 @@ it("waits for the existing profile before allowing template changes", async () =
   render(<App />);
   await screen.findByText(/11 вакансий/);
   await userEvent.click(
-    screen.getByRole("button", { name: "Профиль и шаблон" }),
+    screen.getByRole("button", { name: "Эталон CV" }),
   );
   expect(screen.getByRole("status")).toHaveTextContent("Загружаем профиль");
   expect(screen.queryByLabelText("Файл эталонного CV")).not.toBeInTheDocument();

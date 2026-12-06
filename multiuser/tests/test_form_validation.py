@@ -269,10 +269,18 @@ def test_sources_and_csv_validation(api_world):
     rejects(
         member,
         "POST",
+        route,
+        {"kind": "directory", "config": {"url": "https://airtable.com/appPrivate"}},
+        "config.url",
+        "Укажите публичную ссылку на каталог Google Sheets, Airtable или Buildin.",
+    )
+    rejects(
+        member,
+        "POST",
         f"{route}/import/link",
         {"url": "https://example.test/source"},
         "url",
-        "Укажите публичную ссылку Google Sheets с доступным CSV-экспортом.",
+        "Укажите публичную ссылку на каталог Google Sheets, Airtable или Buildin.",
     )
     added = member.post(route, json={"kind": "lever", "config": board}).json()
     rejects(

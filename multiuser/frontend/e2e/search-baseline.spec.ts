@@ -1,3 +1,4 @@
+import { openWorkspacePage } from "./workspace-navigation";
 import { expect, test } from "@playwright/test";
 import baseline from "../../tests/fixtures/search-baseline.json" with { type: "json" };
 
@@ -68,7 +69,7 @@ test("browser session cannot read or mutate another owner's objects in the same 
   expect((await page.request.post("/api/conversations/foreign-conversation/messages", {
     headers, data: { text: "forged", request_id: "foreign-message" },
   })).status()).toBe(404);
-  await page.getByRole("button", { name: "Профиль и шаблон", exact: true }).click();
+  await openWorkspacePage(page, "Эталон CV");
   await expect(page.getByText("Foreign CV.pdf")).toHaveCount(0);
   await expect(page.getByText("Foreign private fact")).toHaveCount(0);
   expect(await (await page.request.get("/api/profile")).json()).toEqual({ active: null, drafts: [] });

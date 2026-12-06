@@ -69,6 +69,14 @@ def register_account_routes(app, accounts, session_response, cookie):
     def update_profile(data: AccountProfile, user: User):
         return accounts.update_profile(user, data.display_name)
 
+    @app.get("/api/account/onboarding")
+    def onboarding(user: User):
+        return {"pending": accounts.onboarding_pending(user)}
+
+    @app.delete("/api/account/onboarding", status_code=204)
+    def complete_onboarding(user: User):
+        accounts.complete_onboarding(user)
+
     @app.post("/api/account/password")
     def change_password(data: PasswordChange, request: Request, user: User):
         issued = accounts.change_password(user, data.current_password, data.password)

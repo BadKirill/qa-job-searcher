@@ -15,7 +15,10 @@ export function sourceErrorMessage(value: string) {
     JSONDecodeError: "не удалось разобрать ответ источника",
     ValueError: "не удалось разобрать ответ источника",
     request_limit: "достигнут лимит запросов к источнику",
+    design_feed_stale: "лента дизайна не обновлялась больше трёх дней",
+    design_feed_originals: "часть оригиналов вакансий в ленте дизайна недоступна",
     run_request_limit: "достигнут лимит запросов этого поиска",
+    directory_window: "достигнут лимит ссылок или времени обработки каталога",
     response_limit: "ответ источника превышает допустимый размер",
     run_response_limit: "достигнут допустимый объём данных этого поиска",
     blocked_address: "адрес источника не прошёл проверку безопасности",
@@ -154,6 +157,45 @@ export function SearchHistory({
   );
 }
 
+const rejectionLabels: Record<string, [string, string]> = {
+  not_vacancy: ["Публикации без вакансии", "Из Telegram в выдачу попадают объявления о конкретных вакансиях."],
+  excluded: ["Исключённые названия и уровни", "Проверьте исключения по названиям и уровням."],
+  role: ["Роль, обязанности и навыки", "Добавьте в критерии варианты названия роли или навыки, по которым хотите находить вакансии."],
+  workplace: ["Формат работы", "Проверьте, какие форматы включены для подходящих вам мест."],
+  geography: ["География найма", "Проверьте выбранные места работы и ограничения найма."],
+  geography_unknown: ["Место найма не определено", "Выполните новый поиск для проверки этих вакансий."],
+  schedule: ["Обязательные рабочие часы", "Сверьте доступное время и часовой пояс."],
+  language: ["Рабочий язык не подходит", "Проверьте выбранные рабочие языки."],
+  language_unknown: ["Рабочий язык не определён", "В новом поиске такие вакансии показываются с пометкой."],
+  score: ["Оценка совпадения", "В новом поиске слабые совпадения остаются в выдаче."],
+};
+
+export function SearchDiagnostics({ run, visibleCount }: { run: SearchRun; visibleCount: number }) {
+  const details = run.diagnostics;
+  if (!details) return null;
+  const rejected = Object.entries(details.rejected).sort(([, a], [, b]) => b - a);
+  const leading = rejectionLabels[rejected[0]?.[0]];
+  const partial = run.outcome === "partial" || run.outcome === "failed";
+  const hint = partial ? "Часть источников или оригиналов недоступна. Посмотрите состояние источников."
+    : !details.fetched ? "Подключённые источники не вернули объявления. Проверьте источники или поисковые запросы."
+      : leading?.[1] ?? (details.archived || details.applied
+        ? "Часть совпадений уже в архиве или откликах."
+        : "Подключённые источники вернули мало объявлений для этого запуска.");
+  return (
+    <details className="search-run-summary">
+      <summary>Как получилась эта выдача</summary>
+      {visibleCount < 5 && <p>{hint}</p>}
+      <p>Получено {details.fetched} объявлений · дублей {details.duplicates} · совпадений {run.count ?? 0}</p>
+      {(details.retained > 0 || details.archived > 0 || details.applied > 0) && (
+        <p>На момент запуска из прежней выдачи {details.retained}, в архиве {details.archived}, в откликах {details.applied}.</p>
+      )}
+      {rejected.length > 0 && <ul>{rejected.map(([code, count]) => (
+        <li key={code}>{rejectionLabels[code]?.[0] ?? code} · {count}</li>
+      ))}</ul>}
+    </details>
+  );
+}
+
 export function SearchRunSummary({ run }: { run: SearchRun }) {
   const errors = run.sources?.some((source) => source.error)
     ? run.sources.filter((source) => source.error).map((source) => `${source.name}: ${source.error}`)
@@ -164,10 +206,11 @@ export function SearchRunSummary({ run }: { run: SearchRun }) {
       aria-label="Результат поискового запуска"
     >
       <p>
-        Профиль поиска v{run.profile_version ?? "—"}
+        {run.inputs?.profile_name ?? `Профиль поиска v${run.profile_version ?? "—"}`}
         {run.published === false &&
           " · Сохранён в истории, текущая выдача не заменена"}
       </p>
+      {run.completed_at && <time dateTime={run.completed_at}>{formatCreatedAt(run.completed_at)}</time>}
       {errors.length > 0 && (
         <Notice>
           Не все источники загружены полностью. Доступные результаты сохранены.
@@ -183,6 +226,7 @@ export function SearchRunSummary({ run }: { run: SearchRun }) {
             <li key={source.id}>
               {source.name} · {source.error ? (source.count ? "получено частично" : "ошибка получения") : "получено"}
               {source.count !== undefined && ` · объявлений: ${source.count}`}
+              {source.snapshot_date && ` · снимок от ${source.snapshot_date}`}
               {" · "}{formatCreatedAt(source.fetched_at)}
               {source.cached && " · из кэша"}
             </li>
