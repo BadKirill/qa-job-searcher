@@ -101,6 +101,8 @@ test("shared QA sources are available to both accounts and adding criteria widen
     expect(profile.status()).toBe(200);
     const old = member.getByRole("article", { name: "Test Analyst", exact: true });
     const bySkill = member.getByRole("article", { name: "Release Specialist", exact: true });
+    const bySkillQuery = member.getByRole("article", { name: "Delivery Coordinator", exact: true });
+    const deniedSkill = member.getByRole("article", { name: "Release Assistant", exact: true });
     const byTitle = member.getByRole("article", { name: "Data Analyst", exact: true });
     await refreshSearch(member);
     await expect(old).toContainText("Географию нужно проверить");
@@ -108,12 +110,21 @@ test("shared QA sources are available to both accounts and adding criteria widen
     await expect(member.getByRole("article", { name: /БОЛЬШЕ ВСЕГО|оффер|QA-митап/ })).toHaveCount(0);
     await expect(member.getByRole("article", { name: "Test Analyst · USA only", exact: true })).toHaveCount(0);
     await expect(bySkill).toHaveCount(0);
+    await expect(bySkillQuery).toHaveCount(0);
     await expect(byTitle).toHaveCount(0);
 
-    await editCriterion(member, "Навыки и инструменты", "playwright");
+    await editCriterion(member, "Навыки и инструменты", "playwright, регрессионное тестирование");
     await refreshSearch(member, "Test Analyst");
     await expect(old).toBeVisible();
     await expect(bySkill).toBeVisible();
+    await expect(bySkillQuery).toBeVisible();
+    await expect(deniedSkill).toHaveCount(0);
+    await bySkillQuery.getByText("Подробнее о вакансии", { exact: true }).click();
+    const heading = bySkillQuery.locator("summary").filter({ hasText: /^Обязанности и требования$/ });
+    await heading.click();
+    const details = heading.locator("..");
+    await expect(details.getByText("Run smoke and regression tests.", { exact: true })).toBeVisible();
+    await expect(details.getByText("Swagger UI.", { exact: true })).toBeVisible();
     await expect(byTitle).toHaveCount(0);
     await expect(member.getByRole("article", { name: "Release Specialist · USA only", exact: true })).toHaveCount(0);
 

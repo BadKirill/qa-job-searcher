@@ -2,11 +2,20 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
+from functools import lru_cache
 
 from qa_job_bot.config import EUROPE_CIS_LOCATION_TERMS, SearchProfile
 from qa_job_bot.job_details import extract_details
 from qa_job_bot.job_language import matches_working_languages, working_language_status
 from qa_job_bot.models import Job, MatchResult
+from qa_job_bot.qa_skills import (
+    QA_DISCOVERY_SKILLS,
+    QA_SKILL_GROUPS,
+    SCOPE_START,
+    normalize_skill,
+    skill_alias_index,
+    skill_segments,
+)
 
 REMOTE_WORDS = (
     "remote",
@@ -139,7 +148,7 @@ NEGATIVE_BEFORE = re.compile(
 )
 NEGATIVE_AFTER = re.compile(
     r"^\s+(?:(?:experience|knowledge|skills?)\s+)?(?:(?:is|are)\s+)?"
-    r"(?:not\s+(?:required|used|needed)|не\s+(?:нуж\w*|требу\w*))\b",
+    r"(?:not\s+(?:required|used|needed)|не\s+(?:нуж\w*|требу\w*|потрібн\w*))\b",
     re.I,
 )
 SOFTWARE_QA_TERMS = (
@@ -307,7 +316,7 @@ SKILL_GROUPS = (
     ("responsive design", "responsive interfaces", "responsive web interfaces"),
     ("postgresql", "postgres"),
 )
-SKILL_ALIASES = {term: group for group in SKILL_GROUPS for term in group}
+SKILL_ALIASES = skill_alias_index((*SKILL_GROUPS, *QA_SKILL_GROUPS))
 ROLE_INTRO = re.compile(
     r"^(?:(?:we(?: are|['’]re) (?:hiring|looking for)|join us as|you(?: will|['’]ll) join as|"
     r"as|this role is for) (?:an? |our )?|(?:ищем|нанимаем) )"
@@ -444,25 +453,52 @@ def related_design_role(job, profile):
     return signals[:2] if len(signals) >= 2 else (evidence[0] or evidence[1])
 
 
-def related_skills(lines, terms):
-    matched = {}
+@lru_cache(maxsize=128)
+def skill_groups(terms: tuple[str, ...]) -> tuple[tuple[str, ...], ...]:
+    return tuple(
+        dict.fromkeys(
+            group
+            for term in terms
+            if (normalized := normalize_skill(term))
+            for group in SKILL_ALIASES.get(normalized, ((normalized,),))
+        )
+    )
+
+
+def qa_skill_queries(terms):
+    return tuple(
+        group[0] for group in skill_groups(tuple(terms)) if group[0] in QA_DISCOVERY_SKILLS
+    )
+
+
+def first_skill_evidence(lines, terms):
+    return next((found[0] for line in lines if (found := affirmed_terms(line, terms))), None)
+
+
+def related_skills(lines, terms, tags=()):
+    matches = []
     searchable = "\n".join(lines)
-    for term in terms:
-        normalized = role_text(term)
-        equivalents = SKILL_ALIASES.get(normalized, (normalized,))
-        if equivalents not in matched and any(value in searchable for value in equivalents):
-            for line in lines:
-                if found := affirmed_terms(line, equivalents):
-                    matched[equivalents] = found[0]
-                    break
-    return list(matched.values())
+    tag_text = "\n".join(tags)
+    affirmative_lines = tuple(line for line in lines if not SCOPE_START.match(line))
+    for equivalents in skill_groups(tuple(terms)):
+        if any(value in searchable for value in equivalents):
+            if evidence := first_skill_evidence(affirmative_lines, equivalents):
+                matches.append(evidence)
+                continue
+            if tags and _contains_whole_term(searchable, equivalents):
+                continue
+        if any(value in tag_text for value in equivalents) and (
+            evidence := first_skill_evidence(tags, equivalents)
+        ):
+            matches.append(evidence)
+    return matches
 
 
 def skill_evidence(job, terms):
     if not terms:
         return []
-    lines = [role_text(line) for line in (job.title, *_geo_segments(job.description), *job.tags)]
-    return related_skills(lines, terms)
+    lines = skill_segments((job.title, *_geo_segments(job.description)))
+    return related_skills(lines, terms, skill_segments(job.tags))
 
 
 def role_description_lines(job, *, prefer_duties=True):
@@ -691,8 +727,8 @@ def role_duty_matches(job, title, profile):
     heading = generic["role"]
     if not any(_contains_whole_term(role_text(term), (heading,)) for term in profile.role_keywords):
         return []
-    duties = (role_text(line) for line in role_description_lines(job) if OWNED_DUTY.match(line))
-    return related_skills(tuple(duties), profile.focus_qa_keywords)[:2]
+    duties = (line for line in role_description_lines(job) if OWNED_DUTY.match(line))
+    return related_skills(skill_segments(duties), profile.focus_qa_keywords)[:2]
 
 
 def _has_junior_level(job: Job) -> bool:

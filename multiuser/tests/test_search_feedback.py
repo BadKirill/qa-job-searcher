@@ -59,6 +59,60 @@ def criteria(**fields):
 
 
 @pytest.mark.parametrize(
+    ("skill", "description", "tags", "rejection"),
+    [
+        ("regression testing", "Проводить регрессионное тестирование.", (), None),
+        ("smoke testing", "Проводити димове тестування.", (), None),
+        ("exploratory testing", "Run exploratory test sessions.", (), None),
+        ("boundary value analysis", "Применять анализ граничных значений.", (), None),
+        ("DevTools", "Use Chrome Developer Tools to investigate app behavior.", (), None),
+        ("release coordination", "Experience coordinating releases.", (), None),
+        ("android testing", "Experience with Android/iOS testing.", (), None),
+        ("smoke testing", "Run smoke, regression and exploratory tests.", (), None),
+        ("web testing", "Experience with web and mobile testing.", (), None),
+        ("e2e testing", "Build checks.", ("End-to-end tests",), None),
+        ("project coordination", "Займатись координацією проєктів.", (), None),
+        ("swagger", "Document APIs using Swagger UI.", (), None),
+        ("swagger", "No Swagger experience is required.", ("Swagger",), "role"),
+        ("regression testing", "No smoke and regression testing experience needed.", (), "role"),
+        ("smoke testing", "Smoke and regression testing is not required.", (), "role"),
+        ("postman", "No Swagger, but we use Postman.", (), None),
+        ("smoke testing", "Plan smoke alarm installation.", (), "role"),
+        ("web testing", "Build for the web. Testing focuses on embedded hardware.", (), "role"),
+        ("regression testing", "Run regression tests. Remote, USA only.", (), "geography"),
+        ("regression testing", "Run regression tests. Russian is required.", (), "language"),
+    ],
+)
+def test_qa_skill_search_uses_explicit_vacancy_evidence_and_existing_filters(
+    skill, description, tags, rejection
+):
+    profile = SearchSpec(
+        role_keywords=["manual qa"],
+        skill_keywords=[skill],
+        remote_place_ids=["city:rs-belgrade"],
+        working_languages=["en"],
+    ).runtime()
+    result = match_job(
+        vacancy(title="Release Specialist", description=description, tags=tags), profile
+    )
+    assert result.accepted == (rejection is None)
+    assert result.rejection == rejection
+    assert (not rejection) == any(reason.startswith("навыки:") for reason in result.reasons)
+
+
+def test_qa_aliases_score_once_and_two_platforms_are_distinct():
+    job = vacancy(title="Release Specialist", description="Run Android/iOS and regression tests.")
+    terms = ["Android testing", "регрессионное тестирование", "regression tests"]
+    matches = [
+        match_job(job, SearchSpec(role_keywords=["manual qa"], skill_keywords=selected).runtime())
+        for selected in (terms, terms[:2], [*terms, "iOS testing"])
+    ]
+    assert all(result.accepted for result in matches)
+    assert matches[0].score == matches[1].score
+    assert matches[2].score == matches[0].score + 3
+
+
+@pytest.mark.parametrize(
     ("job_data", "settings", "status", "reason"),
     [
         ({"location": "Europe only"}, {}, "unknown", "geography_unconfirmed"),

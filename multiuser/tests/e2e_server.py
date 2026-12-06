@@ -243,6 +243,25 @@ def fixture_source_client(include_qa=False, **kwargs):
             return directory
         host = request.headers["host"]
         path_segment = request.url.path.rsplit("/", 1)[-1]
+        if host == "himalayas.app" and request.url.params.get("q") == "regression testing":
+            return httpx.Response(
+                200,
+                json={
+                    "jobs": [
+                        {
+                            "guid": "fixture-regression-skill-query",
+                            "title": "Delivery Coordinator",
+                            "companyName": "Himalayas search fixture",
+                            "applicationLink": "https://himalayas.app/companies/fixture/jobs/delivery-coordinator",
+                            "description": (
+                                "<p>Responsibilities: Coordinate releases.</p>"
+                                "<p>Requirements: Run smoke and regression tests.</p>"
+                                "<p>Nice to have: Swagger UI.</p>"
+                            ),
+                        }
+                    ]
+                },
+            )
         if host == "remoteok.com":
             return httpx.Response(
                 200,
@@ -253,6 +272,7 @@ def fixture_source_client(include_qa=False, **kwargs):
                         "company": "Shared search fixture",
                         "location": "United States",
                         "description": description,
+                        "tags": ["regression tests"] if title == "Release Assistant" else [],
                         "url": f"https://remoteok.com/remote-jobs/fixture-{index}",
                     }
                     for index, (title, description) in enumerate(
@@ -265,6 +285,7 @@ def fixture_source_client(include_qa=False, **kwargs):
                                 "Release Specialist · USA only",
                                 "Build browser checks with Playwright.",
                             ),
+                            ("Release Assistant", "No smoke and regression testing is required."),
                         ),
                         1,
                     )

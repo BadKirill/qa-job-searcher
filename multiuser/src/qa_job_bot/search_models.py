@@ -96,7 +96,7 @@ class SearchSpec(StrictInput):
     preferred_seniority: Terms = []
     focus_qa_keywords: Terms = []
     domain_keywords: Terms = []
-    skill_keywords: Terms = []
+    skill_keywords: Annotated[list[str], Field(max_length=200)] = []
     allowed_locations: Terms = []
     blocked_locations: Terms = []
     candidate_locations: Terms = []

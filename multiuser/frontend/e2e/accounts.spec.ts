@@ -2609,6 +2609,49 @@ test("design feed is optional and publishes verified employer postings", async (
   }
 });
 
+test("QA specialties expand into selectable search skills and persist after save", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "qa-specialties-search");
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const member = await context.newPage();
+    await accept(member, invitation.token);
+    const original = await activatePersonalCV(member, "QA Example",
+      "Specialities: Manual QA, web testing, Android/iOS testing, API testing, test documentation, JavaScript, Cypress, Python, Playwright, Postman, project\tcoordination.");
+    await openWorkspacePage(member, "Настройки поиска");
+    const preview = member.locator("details.settings-presets");
+    await preview.getByText("Заполнить из CV", { exact: true }).click();
+    const direct = preview.getByRole("group", { name: "Навыки и инструменты", exact: true });
+    await expect(direct.getByRole("checkbox", { name: "Manual testing", exact: true })).toBeChecked();
+    await expect(direct.getByRole("checkbox", { name: "Android testing", exact: true })).toBeChecked();
+    await expect(direct.getByRole("checkbox", { name: "iOS testing", exact: true })).toBeChecked();
+    await preview.getByText(/^Дополнительные навыки по специальностям/).click();
+    const smoke = preview.getByRole("checkbox", { name: "Smoke testing", exact: true });
+    await expect(smoke).not.toBeChecked();
+    await preview.getByRole("button", { name: "Выбрать все дополнительные навыки" }).click();
+    await expect(smoke).toBeChecked();
+    await smoke.uncheck();
+    await preview.getByRole("button", { name: "Добавить в черновик" }).click();
+    const skills = member.getByLabel("Навыки и инструменты");
+    await expect(skills).toHaveValue(/regression testing, sanity testing, exploratory testing/);
+    expect((await (await member.request.get(`${origin}/api/search-profile`)).json()).configured).toBe(false);
+    const draft = await skills.inputValue();
+    await member.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await expect(member.getByText(/^Сохранено ·/)).toBeVisible();
+    const saved = (await (await member.request.get(`${origin}/api/search-profile`)).json()).profile.skill_keywords;
+    expect(saved.length).toBeGreaterThan(80);
+    expect(saved).toEqual(expect.arrayContaining(["decision tables", "devtools", "swagger", "test plans", "project coordination", "release coordination"]));
+    expect(saved).not.toContain("smoke testing");
+    const profile = await (await member.request.get(`${origin}/api/profile`)).json();
+    expect(profile.active.facts).toEqual(original.facts);
+    await member.reload();
+    if (!await skills.isVisible()) await openWorkspacePage(member, "Настройки поиска");
+    await expect(skills).toHaveValue(draft);
+  } finally {
+    await context.close();
+  }
+});
+
 test("confirmed CV fills the draft and supports requirement comparison for a pasted vacancy", async ({ page, browser }) => {
   await signIn(page);
   const invitation = await invite(page, "cv-evidence-search");

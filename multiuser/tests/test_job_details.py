@@ -158,3 +158,19 @@ def test_explicit_preferred_qualifications_are_separate() -> None:
 def test_go_in_navigation_is_not_a_programming_language():
     assert extract_details("Go to our careers page.")["programming_languages"] == []
     assert extract_details("Write tools in Go.")["programming_languages"] == ["Go"]
+
+
+def test_inline_ukrainian_sections_and_spaced_bullets_keep_original_evidence():
+    details = extract_details(
+        "**Обов’язки:** Перевіряти мобільний застосунок.\n"
+        "Вимоги： практичний досвід Swagger UI.\n\n"
+        "- Регресійне тестування\n\n2. Робота з тестовими сценаріями\n"
+        "Буде перевагою: DevTools.\nМи пропонуємо: гнучкий графік.\nСпортзал."
+    )
+    assert details["responsibilities"] == ["Перевіряти мобільний застосунок."]
+    assert details["requirements"] == [
+        "практичний досвід Swagger UI.",
+        "Регресійне тестування",
+        "2. Робота з тестовими сценаріями",
+    ]
+    assert details["preferred_requirements"] == ["DevTools."]
