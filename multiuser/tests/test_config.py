@@ -24,6 +24,9 @@ def test_load_project_config() -> None:
     assert "manual qa" in profile.focus_qa_keywords
     assert "full stack qa" in profile.focus_qa_keywords
     assert not profile.allow_unknown_remote_location
-    assert len(channels) == 13
+    assert len(channels) == 19
     assert "opento_dev" in channels
     assert "holder_job_devs" in channels
+    assert {"forallqa", "qavacant", "qajoboffer", "testerrjob", "qa_work", "qamatch"} <= set(
+        channels
+    )

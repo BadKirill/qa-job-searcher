@@ -50,7 +50,7 @@ class OwnedRepository:
     def _account(self, connection, lock=False):
         query = select(s.users).where(s.users.c.id == self.user_id)
         if lock:
-            query = query.with_for_update()
+            query = query.with_for_update(key_share=True)
         row = connection.execute(query).mappings().first()
         if row is None or row["disabled"]:
             raise StoreError("Аккаунт недоступен.", 403)

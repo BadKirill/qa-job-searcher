@@ -2,6 +2,7 @@ import asyncio
 import multiprocessing
 import time
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest.mock import AsyncMock
 
 import httpx
@@ -12,17 +13,19 @@ from pg_fixtures import personal_store
 from sqlalchemy import inspect, select
 from test_accounts import api_world as api_world
 from test_personal_documents import seed
-from test_personal_search_runs import configure
+from test_personal_search_runs import configure, job
 
 from qa_job_bot import pg_schema as s
 from qa_job_bot.accounts import CurrentUser
 from qa_job_bot.openai_transport import OpenAITransport, OpenAITransportError, retry_delay
 from qa_job_bot.pg_database import Database
+from qa_job_bot.pg_jobs import PublicJobRepository
 from qa_job_bot.pg_queue import QueueRepository
 from qa_job_bot.pg_store import PostgresStore
 from qa_job_bot.runtime_limits import DEFAULTS, QuotaExceeded, RuntimeLimits
 from qa_job_bot.runtime_worker import RuntimeWorker
 from qa_job_bot.scheduler import Scheduler, schedule_in
+from qa_job_bot.search_pipeline import SourceBatch
 from qa_job_bot.web_security import WebSettings
 
 
@@ -287,6 +290,58 @@ async def test_heartbeat_keeps_slow_task_live_and_cancellation_stops_late_result
     await running
     assert pg_store.task(queued["id"])["status"] == "cancelled"
     assert pg_store.task(queued["id"])["artifacts"] == []
+
+
+async def test_search_renews_lease_while_writing_public_results(pg_store, tmp_path, monkeypatch):
+    ready(pg_store)
+    configure(pg_store)
+    queued = pg_store.enqueue_search()
+    publishing, release = Event(), Event()
+    renewed = asyncio.Event()
+    clock = [time.time()]
+    monkeypatch.setattr("qa_job_bot.pg_queue.time.time", lambda: clock[0])
+    original_save, original_heartbeat = PublicJobRepository.save, QueueRepository.heartbeat
+    renewals = []
+
+    def paused_save(self, *args, **kwargs):
+        publishing.set()
+        if not release.wait(4):
+            raise TimeoutError("Publication prevented search heartbeat")
+        return original_save(self, *args, **kwargs)
+
+    def heartbeat(self, *args):
+        if publishing.is_set():
+            clock[0] += 0.08
+        result = original_heartbeat(self, *args)
+        if publishing.is_set():
+            renewals.append(result)
+            if len(renewals) == 3:
+                renewed.set()
+        return result
+
+    async def fetch(inputs):
+        return [SourceBatch(inputs["sources"][0], [job()], "2026-12-06T10:31:14+00:00")]
+
+    monkeypatch.setattr(PublicJobRepository, "save", paused_save)
+    monkeypatch.setattr(QueueRepository, "heartbeat", heartbeat)
+    pipeline = AsyncMock()
+    pipeline.fetch.side_effect = fetch
+    worker = RuntimeWorker(
+        pg_store.database,
+        WebSettings(tmp_path),
+        search_pipeline=pipeline,
+        heartbeat_seconds=0.01,
+        lease_seconds=0.12,
+    )
+    running = asyncio.create_task(worker.once("search"))
+    try:
+        await asyncio.wait_for(renewed.wait(), 5)
+        assert renewals == [True, True, True]
+        assert pg_store.task(queued["id"])["status"] == "running"
+    finally:
+        release.set()
+        await running
+    assert pg_store.search_run(queued["id"])["state"] == "published"
 
 
 def test_scheduler_spreads_defaults_and_multiple_ticks_cannot_duplicate(pg_store):

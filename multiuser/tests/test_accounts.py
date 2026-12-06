@@ -309,6 +309,36 @@ def api_world(pg_database, tmp_path):
             yield admin, other, app, user["user_id"], invitation["user_id"]
 
 
+def test_first_login_tour_is_personal_and_stays_complete_after_relogin(api_world):
+    admin, member_client, _, admin_id, _ = api_world
+    path = "/api/account/onboarding"
+    assert admin.get(path).json() == {"pending": True}
+    assert member_client.get(path).json() == {"pending": True}
+    invalid_completion = member_client.delete(path, headers={"x-csrf-token": "wrong"})
+    assert invalid_completion.status_code == 403
+    assert member_client.get(path).json() == {"pending": True}
+
+    completion = member_client.delete(path, params={"user_id": admin_id})
+    repeated_completion = member_client.delete(path)
+    assert completion.status_code == repeated_completion.status_code == 204
+    assert member_client.get(path).json() == {"pending": False}
+    logout = member_client.post("/api/logout")
+    assert logout.status_code == 200
+    assert member_client.get(path).status_code == 401
+    login = member_client.post("/api/login", json={"login": "member", "password": PASSWORD})
+    assert login.is_success
+    assert member_client.get(path).json() == {"pending": False}
+
+    reset = admin.post(f"/api/admin/users/{admin_id}/password-resets").json()
+    recovered = admin.post(
+        "/api/password-resets/accept", json={"token": reset["token"], "password": NEW_PASSWORD}
+    )
+    assert recovered.is_success
+    admin_login = admin.post("/api/login", json={"login": "admin", "password": NEW_PASSWORD})
+    assert admin_login.is_success
+    assert admin.get(path).json() == {"pending": True}
+
+
 def test_api_login_me_rotation_password_revoke_and_csrf(api_world):
     admin, other, app, admin_id, member_id = api_world
     assert admin.get("/api/me").json()["id"] == admin_id

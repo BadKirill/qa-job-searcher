@@ -13,6 +13,54 @@ from qa_job_bot.sources.base import JobSource, PartialSourceError
 from qa_job_bot.utils import parse_datetime
 from qa_job_bot.workplace import infer_workplace
 
+NON_VACANCY_HEADING = re.compile(
+    r"\b(?:дайджест|digest|job roundup|подборка вакансий|больше всего вакансий|"
+    r"вакансии? (?:в (?:нашем )?канале|по ссылке|за (?:неделю|месяц))|"
+    r"подпишитесь|подпишись|ищу работу|ищу вакансию|looking for a job|"
+    r"(?:как я|как мы) (?:получил\w*|наш[её]л\w*|искал\w*)|"
+    r"оффер (?:в qa |на удал[её]нку )?за|(?:получил\w*|получить) оффер|"
+    r"(?:каждая|каждый) \w+ (?:\w+ ){0,2}ваканси\w*|"
+    r"открытое собеседование|свежие кейсы на|в прямом эфире|"
+    r"(?:приглаша\w*|регистраци\w*) (?:вас )?на.{0,35}(?:митап|вебинар|конференци\w*)|"
+    r"(?:qa[ -]?)?(?:митап|вебинар|meetup|webinar)(?=\s*[:!]))\b",
+    re.I,
+)
+HIRING_INTRO = re.compile(
+    r"^\W*(?:мы\s+)?(?:ищем|нанимаем|открыта вакансия|вакансия(?=\s*[.:—])|"
+    r"(?:we are |we're )?hiring|we(?: are|'re) looking for|open position)\b",
+    re.I | re.M,
+)
+ROLE_HEADING = re.compile(
+    r"\b(?:qa|aqa|quality assurance|sdet|tester|(?:авто)?тестировщик\w*|специалист\w*|"
+    r"инженер\w*|разработчик\w*|дизайнер\w*|"
+    r"аналитик\w*|engineer|developer|designer|analyst|manager|recruiter|researcher|specialist|"
+    r"product owner|scrum master|sre|devops|copywriter|accountant|support)\b",
+    re.I,
+)
+VACANCY_DETAILS = re.compile(
+    r"^\W*(?:company|компания|работодатель|формат|локация|location|зарплата|salary|"
+    r"стек|stack|задачи|обязанности|responsibilities|требования|requirements|что нужно|"
+    r"условия|отклик(?:нуться)?|контакты|apply|пишите|присылайте|remote|удал[её]н\w*|"
+    r"office|on[ -]site|офис|hybrid|гибрид|можно удал[её]нно|ищет(?!\s+(?:работу|вакансию)\b)|"
+    r"you(?: will|'ll)|вы будете|вам предстоит|предстоит|job description|"
+    r"company['’]s post on linkedin|more details in .{1,90}post on linkedin)\b"
+    r"(?:\s*[:.!—–/-]|\s+\S|\s*$)",
+    re.I | re.M,
+)
+
+
+def is_telegram_vacancy(title: str, description: str, original_url: str = "") -> bool:
+    if not title or NON_VACANCY_HEADING.search(title):
+        return False
+    lines = description.splitlines()
+    introduction = "\n".join((title, *lines[:3]))
+    details = "\n".join(lines[1:] if lines and lines[0] == title else lines)
+    return bool(
+        original_url
+        or HIRING_INTRO.search(introduction)
+        or (ROLE_HEADING.search(title) and VACANCY_DETAILS.search(details))
+    )
+
 
 class _MessageTextParser(HTMLParser):
     block_tags = {"br", "div", "li", "p", "blockquote"}
@@ -130,16 +178,17 @@ class TelegramChannelSource(JobSource):
             parser.feed(text_match.group(1))
             lines = parser.lines()
             title = self._title(lines)
-            if not title:
-                continue
             full_text = "\n".join(lines)
+            originals = {link.url for url in parser.links if (link := known_posting_link(url))}
+            original_url = next(iter(originals)) if len(originals) == 1 else ""
+            if not is_telegram_vacancy(title, full_text, original_url):
+                continue
             source_id = f"{canonical_handle}/{message_id}"
             datetime_match = re.search(r'<time[^>]+datetime="([^"]+)"', block)
             location = self._location(lines)
             workplace = infer_workplace("", full_text)
             if not workplace and self.remote_pattern.search(full_text):
                 workplace = "remote"
-            originals = {link.url for url in parser.links if (link := known_posting_link(url))}
             jobs[source_id] = Job(
                 source=self.name,
                 source_id=source_id,
@@ -147,7 +196,7 @@ class TelegramChannelSource(JobSource):
                 company=self._company(lines),
                 location=location,
                 url=f"https://t.me/{source_id}",
-                original_url=next(iter(originals)) if len(originals) == 1 else "",
+                original_url=original_url,
                 description=full_text,
                 published_at=parse_datetime(datetime_match.group(1) if datetime_match else None),
                 remote=(workplace == "remote") if workplace else None,
@@ -168,14 +217,18 @@ class TelegramChannelSource(JobSource):
             and not re.match(r"requirements|требования|задачи", line, re.I)
             and line.casefold() not in {"тестировщик", "qa", "вакансия"}
         ]
-        if candidates and re.fullmatch(r"we are hiring|hiring|ищем|вакансии?", candidates[0], re.I):
+        if candidates and re.fullmatch(
+            r"we are hiring|hiring|ищем|ваканси[яи]", candidates[0], re.I
+        ):
             return next(
                 (
                     line
                     for line in candidates[1:4]
                     if any(term.casefold() in line.casefold() for term in self.role_keywords)
                 ),
-                candidates[0],
+                next(
+                    (line for line in candidates[1:4] if ROLE_HEADING.search(line)), candidates[0]
+                ),
             )
         return candidates[0] if candidates else ""
 

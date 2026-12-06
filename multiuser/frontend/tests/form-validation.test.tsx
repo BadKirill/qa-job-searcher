@@ -78,6 +78,8 @@ test("manual vacancy checks both entry points and displays field-specific server
   fill("Ссылка на вакансию", "not-a-url");
   submit("Получить предпросмотр");
   issue("Ссылка на вакансию", "Укажите публичную ссылку HTTPS без данных входа.");
+  fireEvent.click(screen.getByRole("button", { name: "Вставить текст вакансии" }));
+  fireEvent.click(screen.getByRole("button", { name: "Заполнить вручную" }));
   submit("Сохранить вакансию");
   issue("Название вакансии", "Введите название вакансии.");
   issue("Компания", "Введите название компании.");
@@ -131,10 +133,10 @@ test("sources mark board, company, tags, Telegram, file and URL errors independe
   submit("Отмена");
   fireEvent.click(screen.getByText("Импортировать компании и источники"));
   submit("Предпросмотр импорта");
-  issue("Файл CSV", "Выберите файл CSV или вставьте ссылку Google Sheets.");
-  fill("Или публичная ссылка Google Sheets", "not-a-url");
+  issue("Файл CSV", "Выберите файл CSV или вставьте ссылку на каталог.");
+  fill("Или публичная ссылка на таблицу или каталог", "not-a-url");
   submit("Предпросмотр импорта");
-  issue("Или публичная ссылка Google Sheets", "Укажите публичную ссылку HTTPS без данных входа.");
+  issue("Или публичная ссылка на таблицу или каталог", "Укажите публичную ссылку HTTPS без данных входа.");
   for (const [file, text] of [
     [new File(["name,url"], "import.txt"), "Выберите файл CSV."],
     [new File([], "import.csv"), "Файл CSV пуст."],

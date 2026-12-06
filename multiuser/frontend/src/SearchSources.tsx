@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { errorMessage, request } from "./api";
+import { ApiError, errorMessage, request } from "./api";
 import { collect, httpsIssue, invalidBoard, invalidTelegram, textIssue, useIssues } from "./formValidation";
 import { formatCreatedAt, Notice } from "./components";
 import type { Preferences, Source } from "./SearchSettings";
@@ -9,13 +9,40 @@ export type SourceType = {
   name: string;
   limitations: string;
   builtin?: boolean;
+  recommended?: boolean;
   description?: string;
 };
 type Spec = { kind: string; config: Record<string, unknown>; enabled: boolean };
 type ImportRow = { row: number; status: string; message: string; name?: string; spec?: Spec };
-type SourceCheck = { status: string; items: number; reason: string | null; stale: boolean; checked_at: string };
+type SourceCheck = { status: string; items: number; reason: string | null; stale: boolean; checked_at: string; snapshot_date?: string };
 type SourceMessage = { message: string; loading?: boolean; error?: boolean };
-const aggregateKinds = ["remotive", "himalayas", "weworkremotely", "remote_com", "hirify"];
+const aggregateKinds = ["remotive", "himalayas", "weworkremotely", "remote_com", "hirify", "design_feed"];
+const designBoards = [
+  ["UI/UX Jobs Board", "https://uiuxjobsboard.com/"],
+  ["Design Jobs Board", "https://www.designjobsboard.com/"],
+  ["Design Engineer Jobs", "https://designengineer.io/"],
+  ["Dribbble Jobs", "https://dribbble.com/jobs"],
+  ["DesignerJobs", "https://designerjobs.co/"],
+  ["DesignX Jobs", "https://designx.community/jobs"],
+  ["Uxcel Jobs", "https://app.uxcel.com/jobs"],
+  ["UX Jobs Board", "https://www.uxjobsboard.com/"],
+  ["Design Code Jobs", "https://designcodejobs.com/"],
+  ["Woody Jobs", "https://www.woodyjobs.com/"],
+  ["Authentic Jobs", "https://authenticjobs.com/"],
+  ["WeLoveProduct", "https://weloveproduct.co/"],
+  ["Wellfound", "https://wellfound.com/jobs"],
+  ["EU Remote Jobs", "https://euremotejobs.com/"],
+  ["Get on Board", "https://getonbrd.com/"],
+  ["NoDesk", "https://nodesk.co/remote-jobs/"],
+  ["Startup Jobs", "https://startup.jobs/"],
+  ["TopStartups", "https://topstartups.io/jobs/"],
+  ["JobFluent", "https://www.jobfluent.com/"],
+  ["Work in Startups", "https://workinstartups.com/"],
+  ["Working Nomads", "https://www.workingnomads.com/jobs"],
+  ["Y Combinator Jobs", "https://www.ycombinator.com/jobs/"],
+  ["Accel Job Board", "https://jobs.accel.com/jobs"],
+  ["Khosla Ventures Job Board", "https://jobs.khoslaventures.com/jobs"],
+];
 
 export function SearchSources({
   sources,
@@ -47,8 +74,11 @@ export function SearchSources({
   const linkIssues = useIssues();
   const importIssues = useIssues();
   const sourceIssues = useIssues();
-  const tokenKey = kind === "telegram" ? "config.handle" : "config.token";
-  const tokenLabel = kind === "telegram" ? "Канал Telegram" : "Идентификатор доски";
+  const isTelegram = kind === "telegram";
+  const isDirectory = kind === "directory";
+  const tokenKey = isTelegram ? "config.handle" : isDirectory ? "config.url" : "config.token";
+  const tokenLabel = isTelegram ? "Канал Telegram" : isDirectory ? "Ссылка на каталог" : "Идентификатор доски";
+  const nameLabel = isDirectory ? "Название каталога" : "Название компании";
   useEffect(() => {
     if (action) dialog.current?.showModal();
     else dialog.current?.close();
@@ -57,6 +87,7 @@ export function SearchSources({
   const builtins = types.filter((type) => type.builtin ?? aggregateKinds.includes(type.kind));
   const ownTypes = types.filter((type) => !(type.builtin ?? aggregateKinds.includes(type.kind)));
   const connected = (type: SourceType) => sources.items.find((source) => source.kind === type.kind);
+  const recommended = builtins.filter((type) => type.recommended !== false && !connected(type));
   const specLabel = (spec: Spec) => types.find((type) => type.kind === spec.kind)?.name ?? spec.kind;
   async function perform(operation: () => Promise<void>, id?: string, fieldError?: (failure: unknown) => boolean) {
     if (busy) return;
@@ -86,9 +117,13 @@ export function SearchSources({
       });
       const feedback = data.stale
         ? "Настройки изменились во время проверки. Проверьте снова."
-        : data.status === "ok" ? `Источник доступен. Объявлений в пробном ответе: ${data.items}.`
+        : data.snapshot_date ? `Снимок ленты от ${data.snapshot_date}. Записей во всём снимке: ${data.items}.`
+        : data.status === "ok" ? (source.kind === "directory"
+          ? `Каталог доступен. Карьерных ссылок: ${data.items}.`
+          : `Источник доступен. Объявлений в пробном ответе: ${data.items}.`)
         : data.status === "empty" ? "Источник ответил. Пробная выборка пуста."
         : data.reason === "rate_limited" ? "Источник ограничил запросы. Повторите позже."
+        : data.reason === "design_feed_stale" ? "Лента не обновлялась больше трёх дней."
         : data.reason === "redirect" ? "Источник перенаправляет запрос. Автоматический переход запрещён."
         : "Не удалось проверить источник. Повторите позже.";
       result = { message: `${feedback} ${data.checked_at ? formatCreatedAt(data.checked_at) : ""}`, error: !["ok", "empty"].includes(data.status) };
@@ -110,7 +145,7 @@ export function SearchSources({
     sourceIssues.show({});
     setEditing(source ?? null);
     setKind(source?.kind ?? ownTypes[0]?.kind ?? "greenhouse");
-    setToken(String(source?.config.token ?? source?.config.handle ?? ""));
+    setToken(String(source?.config.token ?? source?.config.handle ?? source?.config.url ?? ""));
     setName(String(source?.config.name ?? ""));
     setRegion(String(source?.config.region ?? "global"));
     setTags(Array.isArray(source?.config.tags) ? source.config.tags.join(", ") : "");
@@ -119,15 +154,15 @@ export function SearchSources({
   async function changeSource() {
     const extra = tags.split(",").map((value) => value.trim()).filter(Boolean);
     const normalized = token.normalize("NFKC").trim();
-    const isTelegram = kind === "telegram";
     if (action === "new" || action === "edit") {
       const validToken = isTelegram ? /^@?[A-Za-z0-9_]{5,32}$/.test(normalized) : /^[A-Za-z0-9_-]{1,80}$/.test(normalized);
       const local = collect({
         kind: ownTypes.some((type) => type.kind === kind) ? "" : "Выберите поддерживаемый тип источника.",
-        [tokenKey]: !normalized ? (isTelegram ? "Введите имя канала Telegram." : "Введите идентификатор доски.")
+        [tokenKey]: isDirectory ? httpsIssue(token.trim())
+          : !normalized ? (isTelegram ? "Введите имя канала Telegram." : "Введите идентификатор доски.")
           : validToken ? "" : isTelegram ? invalidTelegram : invalidBoard,
         "config.name": !isTelegram && ([...name.normalize("NFKC").trim()].length > 120 || /[\u0000-\u001f]/u.test(name.trim()))
-          ? "Название компании: максимум 120 символов без управляющих знаков." : "",
+          ? `${nameLabel}: максимум 120 символов без управляющих знаков.` : "",
         "config.tags": extra.length > 12 ? "Укажите не более 12 тегов."
           : extra.some((tag) => [...tag.normalize("NFKC")].length > 120 || /[\u0000-\u001f]/u.test(tag))
             ? "Каждый тег: от 1 до 120 символов без управляющих знаков." : "",
@@ -143,7 +178,8 @@ export function SearchSources({
       } else if (action === "delete" && editing) {
         await request(`/sources/${editing.id}`, { method: "DELETE", body: { expected_version: editing.version } });
       } else {
-        const config = kind === "telegram" ? { handle: token, ...(extra.length ? { tags: extra } : {}) }
+        const config = isTelegram ? { handle: token, ...(extra.length ? { tags: extra } : {}) }
+          : isDirectory ? { url: token.trim(), ...(name.trim() ? { name: name.trim() } : {}), tags: extra }
           : { token, name: name.trim() || token, region, tags: extra };
         if (editing) await request(`/sources/${editing.id}`, { method: "PATCH", body: { expected_version: editing.version, config } });
         else await request("/sources", { method: "POST", body: { kind, config } });
@@ -176,7 +212,7 @@ export function SearchSources({
       <p>Источник — сайт вакансий, карьерная доска компании или публичный канал, откуда сервис берёт объявления.</p>
       <a className="source-jump" href="#personal-sources">К моим источникам</a>
       <h2>Встроенные</h2>
-      {builtins.some((type) => !connected(type)) && (
+      {recommended.length > 0 && (
         <button type="button" className="button secondary" onClick={() => setAction("recommend")}>Подключить рекомендованный набор</button>
       )}
       <ul className="source-list">
@@ -225,6 +261,7 @@ export function SearchSources({
         ))}
       </ul>
       <div className="source-connect">
+        <p>Поддерживаются публичные каталоги Google Sheets, Airtable и Buildin.</p>
         <form noValidate className="inline-form-fields" onSubmit={(event) => {
           event.preventDefault();
           const form = event.currentTarget;
@@ -233,9 +270,18 @@ export function SearchSources({
           const issue = url.startsWith("@") ? textIssue(url, 2048) : httpsIssue(url);
           if (linkIssues.show(collect({ url: issue }), form)) return;
           void perform(async () => {
-            const data = await request<{ spec: Spec; existing: Source | null }>("/sources/resolve", {
+            let data;
+            try {
+              data = await request<{ spec: Spec; existing: Source | null }>("/sources/resolve", {
               method: "POST", body: { url: link.trim() },
             });
+            } catch (failure) {
+              if (!(failure instanceof ApiError) || failure.status !== 422) throw failure;
+              const hasFieldIssue = linkIssues.capture(failure, ["url"], form);
+              const hint = "Проверьте, что ссылка открывается без входа. Для списка компаний можно загрузить CSV ниже.";
+              setError(hasFieldIssue ? hint : `${errorMessage(failure)} ${hint}`);
+              return;
+            }
             if (aggregateKinds.includes(data.spec.kind)) {
               setPreview(null);
               revealBuiltin(data.spec.kind);
@@ -252,7 +298,9 @@ export function SearchSources({
         </form>
         {preview && (
           <div>
-            <p>{specLabel(preview)} · {String(preview.config.token ?? preview.config.handle ?? "")}</p>
+            <p className="source-link-preview">{[
+              specLabel(preview), preview.config.token ?? preview.config.handle ?? preview.config.url,
+            ].filter(Boolean).join(" · ")}</p>
             <button type="button" className="button primary" disabled={busy} onClick={() => void perform(async () => {
               await request("/sources", { method: "POST", body: preview });
               await reload();
@@ -277,7 +325,7 @@ export function SearchSources({
           const local = file ? collect({ file: !/\.csv$/i.test(file.name) ? "Выберите файл CSV."
             : !file.size ? "Файл CSV пуст."
             : file.size > 256 * 1024 ? "Максимальный размер CSV — 256 КБ." : "" })
-            : collect(url ? { url: httpsIssue(url) } : { file: "Выберите файл CSV или вставьте ссылку Google Sheets." });
+            : collect(url ? { url: httpsIssue(url) } : { file: "Выберите файл CSV или вставьте ссылку на каталог." });
           if (importIssues.show(local, form)) return;
           void perform(async () => {
             let data: { items: ImportRow[] };
@@ -295,7 +343,7 @@ export function SearchSources({
           <label>Файл CSV<input aria-label="Файл CSV" type="file" accept=".csv,text/csv" {...importIssues.props("file")}
             onChange={(event) => { setCsvFile(event.target.files?.[0] ?? null); importIssues.show({}); setRows(null); }} />
             {importIssues.message("file")}</label>
-          <label>Или публичная ссылка Google Sheets<input aria-label="Или публичная ссылка Google Sheets" type="url" value={sheet} {...importIssues.props("url")}
+          <label>Или публичная ссылка на таблицу или каталог<input aria-label="Или публичная ссылка на таблицу или каталог" type="url" value={sheet} {...importIssues.props("url")}
             onChange={(event) => { setSheet(event.target.value); importIssues.show({}); setRows(null); }} disabled={!!csvFile} />
             {importIssues.message("url")}</label>
           <button type="submit" className="button secondary" disabled={busy}>Предпросмотр импорта</button>
@@ -336,13 +384,20 @@ export function SearchSources({
           </>
         )}
       </details>
+      <details>
+        <summary>Площадки для ручного поиска</summary>
+        <p>Доски из справочника Job Finder. Некоторые площадки могут попросить войти в аккаунт.</p>
+        <ul>{designBoards.map(([label, url]) => (
+          <li key={url}><a href={url} target="_blank" rel="noreferrer">{label}</a></li>
+        ))}</ul>
+      </details>
       <p role="status">{message}</p>
       {error && !action && <Notice>{error}</Notice>}
       <dialog ref={dialog} className="workspace-dialog" aria-labelledby="source-dialog-title" onCancel={(event) => { event.preventDefault(); setAction(null); }}>
         <form noValidate onSubmit={(event) => { event.preventDefault(); void changeSource(); }}>
           <h2 id="source-dialog-title">{action === "recommend" ? "Рекомендованные источники"
             : action === "delete" ? `Удалить ${editing?.name}?` : action === "new" ? "Добавить подключение" : "Изменить подключение"}</h2>
-          {action === "recommend" && <ul>{builtins.filter((type) => !connected(type)).map((type) => <li key={type.kind}>{type.name}</li>)}</ul>}
+          {action === "recommend" && <ul>{recommended.map((type) => <li key={type.kind}>{type.name}</li>)}</ul>}
           {(action === "new" || action === "edit") && (
             <>
               <label>Тип источника<select aria-label="Тип источника" value={kind} {...sourceIssues.props("kind")} disabled={action === "edit"}
@@ -353,7 +408,7 @@ export function SearchSources({
                 <input aria-label={tokenLabel} required value={token} {...sourceIssues.props(tokenKey)}
                   onChange={(event) => { setToken(event.target.value); sourceIssues.clear(tokenKey); }} />
                 {sourceIssues.message(tokenKey)}</label>
-              {kind !== "telegram" && <label>Название компании<input aria-label="Название компании" value={name} {...sourceIssues.props("config.name")}
+              {!isTelegram && <label>{nameLabel}<input aria-label={nameLabel} value={name} {...sourceIssues.props("config.name")}
                 onChange={(event) => { setName(event.target.value); sourceIssues.clear("config.name"); }} />
                 {sourceIssues.message("config.name")}</label>}
               {kind === "lever" && <label>Регион<select aria-label="Регион" value={region} {...sourceIssues.props("config.region")}

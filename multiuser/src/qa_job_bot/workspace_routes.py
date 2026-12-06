@@ -7,8 +7,8 @@ from qa_job_bot.runtime_limits import RuntimeLimits
 
 
 def workspace_summary(store):
+    preferences = store.preferences()
     with store.read() as connection:
-        preferences = store.preferences_in(connection)
         template = connection.execute(
             select(s.templates.c.payload).where(
                 store.owned(s.templates), s.templates.c.status == "active"

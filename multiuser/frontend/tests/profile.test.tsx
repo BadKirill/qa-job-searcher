@@ -16,7 +16,7 @@ it("uploads a template, reviews facts, saves the draft and confirms an active ve
   render(<App />);
   await screen.findByText(/11 вакансий/);
   await userEvent.click(
-    screen.getByRole("button", { name: "Профиль и шаблон" }),
+    screen.getByRole("button", { name: "Эталон CV" }),
   );
   const main = screen.getByRole("main");
   await userEvent.click(
@@ -89,7 +89,7 @@ it("preserves the active template on upload failure, cancellation and version co
   render(<App />);
   await screen.findByText(/11 вакансий/);
   await userEvent.click(
-    screen.getByRole("button", { name: "Профиль и шаблон" }),
+    screen.getByRole("button", { name: "Эталон CV" }),
   );
   backend.failures.push({
     path: "/template-drafts",

@@ -18,7 +18,7 @@ SHEETS_DOWNLOAD_LABEL_CHARS = frozenset(ascii_lowercase + digits + "-")
 
 def link_spec(value, name="", tags=()):
     kind, config = source_link(value)
-    if kind in {"greenhouse", "lever", "ashby"} and name:
+    if kind in {"greenhouse", "lever", "ashby", "directory"} and name:
         config["name"] = name
     if config and tags:
         config["tags"] = list(tags)
