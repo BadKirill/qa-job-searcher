@@ -362,7 +362,7 @@ class PersonalJobs(OwnedRepository):
     def list_jobs(self, tab, page, snapshot_id=None, run_id=None):
         if tab not in {"active", "applied", "archive", "manual"} or page < 1:
             raise StoreError("Некорректная страница.", 422)
-        with self.write() as connection:
+        with self.read() as connection:
             if snapshot_id:
                 snapshot = (
                     connection.execute(

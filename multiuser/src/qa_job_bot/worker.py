@@ -140,7 +140,7 @@ class Worker:
                         timeout=Settings.from_env(require_token=False).http_timeout_seconds
                     )
                     batches = await pipeline.fetch(task["payload"]["search_inputs"])
-                    self.store.complete_search(task, self.id, batches)
+                    await asyncio.to_thread(self.store.complete_search, task, self.id, batches)
                 elif (
                     task["kind"] == "search"
                     and isinstance(self.store, PostgresStore)

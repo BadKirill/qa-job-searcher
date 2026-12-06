@@ -9,6 +9,8 @@ from uuid import uuid4
 
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
+from starlette.concurrency import run_in_threadpool
 
 from qa_job_bot import pg_schema as s
 from qa_job_bot.form_validation import field_error
@@ -473,6 +475,13 @@ class Accounts:
             return None
 
 
+def session_revision(accounts, token, user_id):
+    current = accounts.session(token)
+    if current is None or current["user"].id != user_id:
+        return None
+    return PostgresStore(accounts.database, user_id).get_setting("revision", 0)
+
+
 async def account_changes(request, accounts, token, user_id):
     import asyncio
 
@@ -485,13 +494,13 @@ async def account_changes(request, accounts, token, user_id):
         if maintenance_active(accounts.settings.data_dir):
             yield "event: maintenance\ndata: {}\n\n"
             return
-        current = accounts.session(token)
-        if current is None or current["user"].id != user_id:
-            yield "event: session-ended\ndata: {}\n\n"
-            return
         try:
-            revision = PostgresStore(accounts.database, user_id).get_setting("revision", 0)
+            revision = await run_in_threadpool(session_revision, accounts, token, user_id)
         except StoreError:
+            revision = None
+        except PoolTimeout:
+            return
+        if revision is None:
             yield "event: session-ended\ndata: {}\n\n"
             return
         if revision != previous:

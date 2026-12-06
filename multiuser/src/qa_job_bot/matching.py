@@ -387,12 +387,18 @@ def _contains(text: str, terms: tuple[str, ...]) -> list[str]:
 
 
 def _contains_whole_term(text: str, terms: tuple[str, ...]) -> list[str]:
-    return [term for term in terms if re.search(rf"(?<!\w){re.escape(term)}(?!\w)", text)]
+    return [
+        term
+        for term in terms
+        if term in text and re.search(rf"(?<!\w){re.escape(term)}(?!\w)", text)
+    ]
 
 
 def affirmed_terms(text: str, terms: tuple[str, ...]) -> list[str]:
     matches = []
     for term in terms:
+        if term not in text:
+            continue
         for match in re.finditer(rf"(?<!\w){re.escape(term)}(?!\w)", text):
             before = text[max(0, match.start() - 64) : match.start()]
             after = text[match.end() : match.end() + 40]
@@ -440,10 +446,11 @@ def related_design_role(job, profile):
 
 def related_skills(lines, terms):
     matched = {}
+    searchable = "\n".join(lines)
     for term in terms:
         normalized = role_text(term)
         equivalents = SKILL_ALIASES.get(normalized, (normalized,))
-        if equivalents not in matched:
+        if equivalents not in matched and any(value in searchable for value in equivalents):
             for line in lines:
                 if found := affirmed_terms(line, equivalents):
                     matched[equivalents] = found[0]
