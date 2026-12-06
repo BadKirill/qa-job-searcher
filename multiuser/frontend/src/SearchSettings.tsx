@@ -2,6 +2,7 @@ import {
   useEffect,
   useCallback,
   useId,
+  useMemo,
   useRef,
   useState,
   type InputHTMLAttributes,
@@ -86,6 +87,7 @@ const workplace = [
   ["hybrid", "Гибрид", "часть времени в офисе", "hybrid_place_ids", "Где готов ездить в офис при гибриде", "country,city"],
   ["on-site", "В офисе", "работа на месте", "office_place_ids", "Где готов работать в офисе", "country,city"],
 ] as const;
+const termLimits = { source_queries: 8, skill_keywords: 200 } as const;
 const workingLanguages = [
   ["ru", "Русскоязычные"],
   ["en", "Англоязычные"],
@@ -320,34 +322,54 @@ function CvCriteriaPreview({ facts, templates, onProfile, onApply }: {
   onProfile?: () => void;
   onApply: (values: Record<string, string>) => void;
 }) {
-  const choices = criteriaFromCv(facts ?? [], Object.values(templates.items));
-  const [omitted, setOmitted] = useState<string[]>([]);
+  const { relatedSkills, ...choices } = useMemo(() => criteriaFromCv(facts ?? [], Object.values(templates.items)), [facts, templates]);
+  const [checked, setChecked] = useState<Record<string, boolean>>({});
   if (!facts) return <p>Сначала загрузите и подтвердите эталон CV. {onProfile && (
     <button type="button" className="text-button" onClick={onProfile}>Открыть эталон CV</button>
   )}</p>;
   const groups = fields.filter(([field]) => field in choices).map(([field, label]) => ({
-    field, label, values: choices[field as keyof typeof choices],
+    field, label, values: choices[field as keyof typeof choices], byDefault: true,
   })).filter(({ values }) => values.length);
   if (!groups.length) return <p>Подтверждённых формулировок для подстановки пока нет.</p>;
-  const selected = groups.map(({ field, values }) => ({
-    field, values: values.filter((value) => !omitted.includes(`${field}:${value}`)),
-  })).filter(({ values }) => values.length);
+  const extraGroups = relatedSkills.map(({ label, skills }) => ({
+    label, field: "skill_keywords", values: skills, byDefault: false,
+  }));
+  const isChecked = (field: string, value: string, byDefault: boolean) => checked[`${field}:${value}`] ?? byDefault;
+  const extras = extraGroups.flatMap(({ values }) => values);
+  const allExtrasChecked = extras.every((value) => isChecked("skill_keywords", value, false));
+  const selected: Record<string, string[]> = {};
+  for (const { field, values, byDefault } of [...groups, ...extraGroups]) {
+    const chosen = values.filter((value) => isChecked(field, value, byDefault));
+    if (chosen.length) (selected[field] ??= []).push(...chosen);
+  }
+  function renderGroup({ field, label, values, byDefault }: typeof extraGroups[number]) {
+    return (
+      <fieldset key={label} className="cv-criteria-group">
+        <legend>{label}</legend>
+        {values.map((value) => (
+          <label key={value} className="checkbox-row"><input type="checkbox" checked={isChecked(field, value, byDefault)}
+            onChange={(event) => {
+              const valueChecked = event.target.checked;
+              setChecked((current) => ({ ...current, [`${field}:${value}`]: valueChecked }));
+            }} /> {value}</label>
+        ))}
+      </fieldset>
+    );
+  }
   return (
-    <div>
+    <div className="cv-criteria-preview">
       <p>Выбранные предложения добавятся к вашим критериям в черновике.</p>
-      {groups.map(({ field, label, values }) => (
-        <fieldset key={field}>
-          <legend>{label}</legend>
-          {values.map((value) => {
-            const key = `${field}:${value}`;
-            return <label key={key}><input type="checkbox" checked={!omitted.includes(key)}
-              onChange={(event) => setOmitted(event.target.checked
-                ? omitted.filter((item) => item !== key) : [...omitted, key])} /> {value}</label>;
-          })}
-        </fieldset>
-      ))}
-      <button type="button" className="button secondary" disabled={!selected.length} onClick={() =>
-        onApply(Object.fromEntries(selected.map(({ field, values }) => [field, values.join(", ")])))}>
+      {groups.map(renderGroup)}
+      {extraGroups.length > 0 && <details className="cv-related-skills">
+        <summary>Дополнительные навыки по специальностям · {extras.length}</summary>
+        <p>Отметьте навыки, которые хотите добавить в поиск.</p>
+        <button type="button" className="button secondary" onClick={() => setChecked((current) => ({
+          ...current, ...Object.fromEntries(extras.map((value) => [`skill_keywords:${value}`, !allExtrasChecked])),
+        }))}>{allExtrasChecked ? "Снять выбор со всех дополнительных навыков" : "Выбрать все дополнительные навыки"}</button>
+        {extraGroups.map(renderGroup)}
+      </details>}
+      <button type="button" className="button secondary" disabled={!Object.keys(selected).length} onClick={() =>
+        onApply(Object.fromEntries(Object.entries(selected).map(([field, values]) => [field, values.join(", ")]))) }>
         Добавить в черновик
       </button>
     </div>
@@ -509,7 +531,7 @@ export function SearchSettings({
       field, (terms[field] ?? "").split(",").map((value) => value.trim()).filter(Boolean),
     ] as const);
     const termIssues = entries.map(([key, values]) => {
-      const max = key === "source_queries" ? 8 : 40;
+      const max = key === "source_queries" || key === "skill_keywords" ? termLimits[key] : 40;
       const invalid = values.some((value) => [...value.normalize("NFKC")].length > 120 || /[\u0000-\u001f]/u.test(value));
       return [key, values.length > max ? `Максимум ${max} значений.`
         : invalid ? "Каждое значение: от 1 до 120 символов без управляющих знаков."

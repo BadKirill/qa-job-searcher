@@ -5,7 +5,7 @@ import httpx
 from defusedxml import ElementTree as ET
 
 from qa_job_bot.config import Board, load_boards, load_telegram_channels
-from qa_job_bot.matching import discovery_aliases
+from qa_job_bot.matching import discovery_aliases, qa_skill_queries
 from qa_job_bot.search_models import AGGREGATORS, FIXED_SOURCES, KINDS, SourceSpec
 from qa_job_bot.source_http import SourceClient, SourceNetworkError
 from qa_job_bot.sources import (
@@ -124,6 +124,9 @@ def source_queries(profile):
     terms = dict.fromkeys(
         (*profile.source_queries, *profile.role_keywords, *discovery_aliases(profile))
     )
+    if len(terms) < MAX_AGGREGATOR_QUERIES:
+        candidates = qa_skill_queries(profile.skill_keywords)
+        terms.update(dict.fromkeys(tuple(query for query in candidates if query not in terms)[:2]))
     return tuple(terms)[:MAX_AGGREGATOR_QUERIES] or ("",)
 
 

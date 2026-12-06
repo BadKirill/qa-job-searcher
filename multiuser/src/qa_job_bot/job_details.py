@@ -14,34 +14,47 @@ def extract_details(description: str, title: str = "") -> dict[str, list[str]]:
     headings = {
         "responsibilities": r"^(?:(?:(?:key|main|core|primary)\s+)?responsibilities|"
         r"what you(?:'ll| will) do|your (?:tasks|role)|"
-        r"обязанности|задачи|что (?:делать|предстоит делать))\s*[:：]?\s*$",
+        r"обязанности|задачи|что (?:делать|предстоит делать)|"
+        r"обов['’]язки|завдання|що ви будете робити)\s*$",
         "requirements": r"^(?:(?:(?:key|technical|essential)\s+)?requirements|"
         r"(?:(?:required|minimum|basic|essential)\s*)?qualifications|"
         r"what (?:we(?:'re| are) looking for|you bring)|"
-        r"требования|что (?:нужно|ожидаем)|навыки)\s*[:：]?\s*$",
+        r"требования|что (?:нужно|ожидаем)|навыки|must[ -]have|required skills|вимоги|навички)\s*$",
         "preferred_requirements": r"^(?:nice[ -]to[ -]have|"
-        r"(?:preferred|desired)\s*qualifications|хорошо,? если есть|будет плюсом)\s*[:：]?\s*$",
+        r"(?:preferred|desired)\s*qualifications|хорошо,? если есть|будет плюсом|"
+        r"буде (?:перевагою|плюсом)|бажані вимоги)\s*$",
     }
     current = ""
-    for line in description.splitlines():
-        line = line.strip(" \t•*-#")
+    separated = False
+    for raw_line in description.splitlines():
+        line = raw_line.strip(" \t•*–—-#")
         if not line:
-            current = ""
+            separated = True
             continue
+        label, *body = re.split(r"[:：]", line, maxsplit=1)
+        label = label.strip(" *")
         heading = next(
-            (key for key, pattern in headings.items() if re.match(pattern, line, re.I)), ""
+            (key for key, pattern in headings.items() if re.match(pattern, label, re.I)),
+            "",
         )
         if heading:
             current = heading
             details.setdefault(heading, [])
-            continue
+            separated = False
+            line = body[0].strip(" \t•*") if body else ""
+            if not line:
+                continue
+        if separated and not re.match(r"^\s*(?:[•*–—-]\s|\d+[.)]\s)", raw_line):
+            current = ""
+        separated = False
         if re.match(
             r"^(?:(?:benefits|culture(?:\s*(?:&|and)\s*benefits)?|"
             r"hiring process|recruitment process|about (?:us|(?:the )?company)|"
             r"we offer|what we offer|"
             r"compensation|salary|perks|(?:how to|ready to) apply|equal[ -]opportunity|"
             r"условия|культура и преимущества|этапы (?:найма|отбора)|"
-            r"о компании|мы предлагаем)\b|apply(?: now| today)?\s*[:：]?\s*$)",
+            r"о компании|мы предлагаем|про компанію|ми пропонуємо|умови)\b|"
+            r"apply(?: now| today)?\s*[:：]?\s*$)",
             line,
             re.I,
         ):

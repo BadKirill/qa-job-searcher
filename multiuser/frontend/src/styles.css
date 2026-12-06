@@ -2378,6 +2378,30 @@ small {
 .search-settings .settings-presets > .button {
   grid-column: auto;
 }
+.cv-criteria-preview,
+.cv-related-skills[open] {
+  display: grid;
+  gap: 16px;
+  justify-items: start;
+}
+.cv-criteria-preview {
+  margin-top: 16px;
+}
+.cv-criteria-preview > p,
+.cv-related-skills > p {
+  margin: 0;
+}
+.cv-related-skills,
+.search-settings .cv-criteria-group {
+  width: 100%;
+}
+.search-settings .cv-criteria-group {
+  margin: 0;
+  gap: 0 20px;
+}
+.search-settings .cv-criteria-group .checkbox-row {
+  overflow-wrap: anywhere;
+}
 .account-settings label,
 .search-settings label,
 .runtime-settings label {

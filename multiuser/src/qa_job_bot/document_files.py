@@ -85,11 +85,12 @@ def _docx(content: bytes) -> tuple[str, dict]:
                         if not re.match(r"^(https?://|mailto:)", element.get("Target", "")):
                             raise DocumentFileError("Unsafe hyperlink")
         root = _xml(archive.read("word/document.xml"))
+        whitespace = {f"{W}br": "\n", f"{W}cr": "\n", f"{W}tab": "\t"}
         paragraphs = [
             "".join(
-                "\n" if node.tag == f"{W}br" else (node.text or "")
+                whitespace.get(node.tag, node.text or "")
                 for node in paragraph.iter()
-                if node.tag in {f"{W}t", f"{W}br"}
+                if node.tag == f"{W}t" or node.tag in whitespace
             )
             for paragraph in root.iter(f"{W}p")
         ]

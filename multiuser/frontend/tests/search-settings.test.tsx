@@ -367,6 +367,34 @@ test("CV preview adds only checked suggestions to existing criteria and keeps pr
   expect(api.calls.some((call) => call.path === "/api/search-profile" && call.body)).toBe(false);
 });
 
+test("QA suggestions support bulk and individual selection and merge only into the draft", async () => {
+  const api = preferencesServer({ search_profile: {
+    configured: true, version: 1, profile: { ...examples.qa, skill_keywords: ["regression testing", "sql"] },
+  } });
+  const cvFacts = [{ id: "qa", source: "CV", text: "Manual QA, API testing" }];
+  const user = userEvent.setup();
+  render(<SearchSettings section="criteria" cvFacts={cvFacts} />);
+  await ready();
+  await user.click(screen.getByText("Заполнить из CV"));
+  const preview = within(screen.getByText("Заполнить из CV").closest("details")!);
+  expect(preview.getByRole("checkbox", { name: "Manual testing" })).toBeChecked();
+  await user.click(preview.getByText(/^Дополнительные навыки по специальностям/));
+  const swagger = preview.getByRole("checkbox", { name: "Swagger" });
+  const smoke = preview.getByRole("checkbox", { name: "Smoke testing" });
+  expect(swagger).not.toBeChecked();
+  await user.click(preview.getByRole("button", { name: "Выбрать все дополнительные навыки" }));
+  expect(smoke).toBeChecked();
+  expect(swagger).toBeChecked();
+  await user.click(preview.getByRole("button", { name: "Снять выбор со всех дополнительных навыков" }));
+  expect(smoke).not.toBeChecked();
+  expect(swagger).not.toBeChecked();
+  await user.click(swagger);
+  await user.click(preview.getByRole("checkbox", { name: "Regression testing" }));
+  await user.click(preview.getByRole("button", { name: "Добавить в черновик" }));
+  expect(screen.getByLabelText("Навыки и инструменты")).toHaveValue("regression testing, sql, manual testing, api testing, swagger");
+  expect(api.calls.some((call) => call.path === "/api/search-profile" && call.body)).toBe(false);
+});
+
 test("new accounts have an empty profile history", async () => {
   const api = preferencesServer();
   render(<SearchSettings />);

@@ -83,6 +83,16 @@ def test_pdf_text_and_process_isolation():
     assert files.parse_template(docx_bytes(), "CV.docx")["facts"][0]["id"] == "fact-1"
 
 
+def test_docx_preserves_tabs_and_explicit_lines_in_searchable_facts():
+    result = files.parse_template(
+        docx_bytes("Regression\ttesting\nAndroid and iOS testing"), "CV.docx"
+    )
+    assert result["facts"] == [
+        {"id": "fact-1", "text": "Regression\ttesting", "source": "paragraph:1"},
+        {"id": "fact-2", "text": "Android and iOS testing", "source": "paragraph:2"},
+    ]
+
+
 def test_isolated_pdf_parser_returns_complete_visual_payload():
     output = io.BytesIO()
     document = canvas.Canvas(output)

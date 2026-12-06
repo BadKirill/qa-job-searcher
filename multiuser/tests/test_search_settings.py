@@ -176,6 +176,34 @@ def test_aggregators_prioritize_user_titles_and_keep_skills_local():
     assert source_queries(expanded.runtime()) == (*explicit, "manual qa", "data analyst")
 
 
+def test_aggregators_use_free_queries_for_specific_qa_skills_once():
+    profile = SearchSpec(
+        role_keywords=["manual qa"],
+        source_queries=["swagger"],
+        skill_keywords=[
+            "Swagger UI",
+            "регрессионное тестирование",
+            "regression tests",
+            "Python",
+            "DevTools",
+            "Cypress",
+        ],
+    )
+    assert source_queries(profile.runtime()) == (
+        "swagger",
+        "manual qa",
+        "qa",
+        "tester",
+        "software testing",
+        "quality assurance",
+        "тестировщик",
+        "regression testing",
+        "devtools",
+    )
+    full_budget = profile.model_copy(update={"source_queries": [f"source {i}" for i in range(8)]})
+    assert source_queries(full_budget.runtime()) == (*full_budget.source_queries, "manual qa", "qa")
+
+
 @pytest.mark.parametrize(
     "case", [c for c in BASELINE["cases"] if c["profile"] == "qa"], ids=lambda c: c["id"]
 )
@@ -511,6 +539,29 @@ def test_working_language_profile_api_defaults_validates_and_versions(api_world)
     assert admin.get(path).json()["profile"] is None
     history = member.get(path + "/history").json()["items"]
     assert [item["profile"]["working_languages"] for item in history] == [[], ["en", "ru", "uk"]]
+
+
+def test_search_profile_api_saves_the_expanded_skill_list_and_rejects_overflow(api_world):
+    _, member, _, _, _ = api_world
+    path = "/api/search-profile"
+    skills = [f"QA skill {index}" for index in range(199)] + ["Swagger"]
+    profile = {"role_keywords": ["manual qa"], "skill_keywords": skills}
+    saved = member.put(path, json={"expected_version": 0, "profile": profile})
+    assert saved.status_code == 200
+    expected = [skill.lower() for skill in skills]
+    assert saved.json()["profile"]["skill_keywords"] == expected
+    rejected = member.put(
+        path,
+        json={
+            "expected_version": 1,
+            "profile": {**profile, "skill_keywords": [*skills, "DevTools"]},
+        },
+    )
+    assert rejected.status_code == 422
+    assert rejected.json()["fields"]["skill_keywords"] == "Максимум 200 значений."
+    stored = member.get(path).json()
+    assert stored["version"] == 1 and stored["profile"]["skill_keywords"] == expected
+    assert "swagger" in SearchSpec.model_validate(stored["profile"]).runtime().skill_keywords
 
 
 def test_source_check_api_never_publishes_and_marks_concurrent_edits_stale(api_world):

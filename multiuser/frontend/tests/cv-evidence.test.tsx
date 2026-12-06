@@ -27,6 +27,67 @@ test("confirmed CV terms retain role and skill evidence without contact or negat
   expect(compareRequirement("SQL", facts)).toEqual({ label: "Нет подтверждения", fact: null });
 });
 
+test("QA specialties yield explicit skills and a comprehensive set of related search criteria", () => {
+  const specialties = [{ id: "qa", source: "CV", text: "Specialities: Manual QA, web testing, Android and iOS testing, API testing, test documentation, JavaScript, Cypress, Python, Playwright, Postman, project coordination." }];
+  const choices = criteriaFromCv(specialties, [{
+    role_keywords: ["manual qa"], focus_qa_keywords: ["api testing"], skill_keywords: ["cypress", "postman", "javascript"],
+  }]);
+  expect(choices.skill_keywords).toEqual(expect.arrayContaining([
+    "Manual testing", "Web testing", "Android testing", "iOS testing", "API testing", "Test documentation",
+    "JavaScript", "Cypress", "Python", "Playwright", "Postman", "Project coordination",
+  ]));
+  const related = choices.relatedSkills.flatMap(({ skills }) => skills);
+  expect(related).toEqual(expect.arrayContaining([
+    "Regression testing", "Smoke testing", "Sanity testing", "Exploratory testing", "Ad hoc testing",
+    "Equivalence partitioning", "Boundary value analysis", "Decision tables", "Pairwise testing",
+    "DevTools", "Swagger", "Test plans", "Bug reporting", "Test execution reports", "Real device testing",
+    "Push notification testing", "Dependency tracking", "Stakeholder communication", "Release coordination",
+  ]));
+  expect(related.length).toBeGreaterThan(80);
+  const combined = [...choices.skill_keywords, ...related];
+  expect(new Set(combined.map((skill) => skill.toLowerCase())).size).toBe(combined.length);
+  expect(choices.relatedSkills.map(({ label }) => label)).toHaveLength(8);
+  expect(compareRequirement("Swagger", specialties)).toEqual({ label: "Нет подтверждения", fact: null });
+});
+
+test("localized synonyms are deduplicated and unrelated or negated specialties do not activate groups", () => {
+  const choices = criteriaFromCv([
+    { id: "manual", source: "CV", text: "Ручное тестирование, smoke-tests, регрессионное тестирование, тест-дизайн." },
+    { id: "negated", source: "CV", text: "Нет опыта в тестировании API." },
+    { id: "contact", source: "CV", kind: "contact", text: "Mobile testing and project coordination" },
+    { id: "unrelated", source: "CV", text: "Web developer and project manager." },
+  ], [{ role_keywords: [], focus_qa_keywords: [], skill_keywords: ["test design", "регрессионное тестирование"] }]);
+  expect(choices.skill_keywords).toEqual(["Manual testing", "Regression testing", "Smoke testing", "Test design"]);
+  expect(choices.relatedSkills.map(({ label }) => label)).toEqual(["Ручное тестирование", "Техники тест-дизайна"]);
+});
+
+test("explicit tools from search templates are not truncated after sixteen matches", () => {
+  const terms = Array.from({ length: 20 }, (_, index) => `synthetic tool ${index}`);
+  const choices = criteriaFromCv([{ id: "tools", source: "CV", text: terms.join(", ") }], [
+    { role_keywords: [], focus_qa_keywords: [], skill_keywords: terms },
+  ]);
+  expect(choices.skill_keywords).toEqual(terms);
+  expect(choices.relatedSkills).toEqual([]);
+});
+
+test("CV parsing keeps affirmative clauses and expands shared test-list endings", () => {
+  const facts = [
+    { id: "qa", source: "CV", text: "Run smoke, regression and exploratory tests on web and mobile. API testing, no Swagger, but use Postman and Chrome Developer Tools." },
+    { id: "mobile", source: "CV", text: "Android/iOS testing; без досвіду з Python; функціональне й регресійне тестування." },
+    { id: "technical", source: "CV", text: "No sanity and compatibility testing experience." },
+  ];
+  const choices = criteriaFromCv(facts, []);
+  expect(choices.skill_keywords).toEqual(expect.arrayContaining([
+    "Regression testing", "Smoke testing", "Exploratory testing", "Functional testing", "Android testing", "iOS testing", "API testing", "DevTools", "Postman",
+  ]));
+  for (const absent of ["Swagger", "Python", "Sanity testing", "Compatibility testing"]) {
+    expect(choices.skill_keywords).not.toContain(absent);
+  }
+  expect(compareRequirement("Exploratory testing", facts)).toEqual({ label: "Совпадает", fact: facts[0] });
+  expect(compareRequirement("DevTools", facts)).toEqual({ label: "Совпадает", fact: facts[0] });
+  expect(compareRequirement("Swagger", facts)).toEqual({ label: "Нет подтверждения", fact: null });
+});
+
 test("comparison distinguishes required and preferred and shows the supporting confirmed fact", async () => {
   const job = makeJob("compare");
   job.details.requirements = ["Figma"];

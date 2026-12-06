@@ -1,0 +1,227 @@
+{
+  "groups": [
+    {
+      "label": "Ручное тестирование",
+      "specialties": ["Manual testing"],
+      "skills": [
+        ["Manual testing", "manual QA", "manual tester", "ручное тестирование", "ручной тестировщик", "ручне тестування", "manual software testing", "manual quality assurance", "qa manual", "ручного тестирования", "мануальное тестирование"],
+        ["Functional testing", "функциональное тестирование", "functional tests", "функціональне тестування"],
+        ["Regression testing", "regression tests", "регрессионное тестирование", "regression test", "regression checks", "регрессионного тестирования", "регресійне тестування"],
+        ["Smoke testing", "smoke tests", "смоук-тестирование", "дымовое тестирование", "smoke test", "smoke checks", "смоук тесты", "димове тестування"],
+        ["Sanity testing", "sanity tests", "sanity test", "sanity checks"],
+        ["Exploratory testing", "исследовательское тестирование", "дослідницьке тестування", "exploratory tests", "exploratory test sessions", "исследовательского тестирования"],
+        ["Ad hoc testing"],
+        ["End-to-end testing", "e2e testing", "e2e tests", "end-to-end tests", "сквозное тестирование"],
+        ["Integration testing", "integration tests", "интеграционное тестирование", "інтеграційне тестування"],
+        ["System testing"],
+        ["Acceptance testing"],
+        ["User acceptance testing", "UAT", "приёмочное тестирование"],
+        ["Compatibility testing"],
+        ["Usability testing"],
+        ["Accessibility testing"],
+        ["Localization testing"],
+        ["Positive testing"],
+        ["Negative testing"],
+        ["Defect retesting", "confirmation testing", "повторная проверка дефектов"],
+        ["Risk-based testing"],
+        ["Session-based testing"]
+      ]
+    },
+    {
+      "label": "Техники тест-дизайна",
+      "specialties": ["Manual testing", "Test design", "Test cases"],
+      "skills": [
+        ["Test design", "тест-дизайн"],
+        ["Equivalence partitioning", "классы эквивалентности", "разбиение на классы эквивалентности", "equivalence classes", "equivalence class partitioning", "класи еквівалентності"],
+        ["Boundary value analysis", "анализ граничных значений", "граничные значения", "boundary-value testing", "метод граничных значений", "аналіз граничних значень"],
+        ["Decision tables", "decision table testing", "таблицы принятия решений", "decision table", "таблицы решений"],
+        ["State transition testing", "тестирование переходов состояний"],
+        ["Pairwise testing", "all-pairs testing", "попарное тестирование", "pairwise test design", "попарне тестування"],
+        ["Error guessing", "предугадывание ошибок"],
+        ["Use case testing", "тестирование вариантов использования"],
+        ["Combinatorial testing"],
+        ["Cause-effect graphing"]
+      ]
+    },
+    {
+      "label": "Веб-тестирование",
+      "specialties": ["Web testing"],
+      "skills": [
+        ["Web testing", "web application testing", "testing web applications", "веб-тестирование", "тестирование веб-приложений", "web app testing", "browser testing", "тестирование веб приложений", "тестування вебзастосунків"],
+        ["DevTools", "chrome devtools", "dev tools", "browser developer tools", "chrome developer tools", "browser devtools", "браузерные инструменты разработчика"],
+        ["Cross-browser testing", "кроссбраузерное тестирование"],
+        ["Responsive testing"],
+        ["UI testing"],
+        ["Network debugging"],
+        ["Console log analysis"],
+        ["HTTP debugging"],
+        ["Cookie and session testing"],
+        ["Form validation testing"],
+        ["BrowserStack"],
+        ["Charles Proxy"]
+      ]
+    },
+    {
+      "label": "Мобильное тестирование",
+      "specialties": ["Mobile testing", "Android testing", "iOS testing"],
+      "skills": [
+        ["Mobile testing", "mobile QA", "mobile app testing", "testing mobile apps", "тестирование мобильных приложений", "тестирование мобилок", "тестування мобільних застосунків", "mobile application testing", "mobile device testing", "mobile app QA", "тестирования мобильных приложений", "мобильное тестирование", "тестування мобільних додатків"],
+        ["Android testing", "android and ios testing", "ios and android testing", "android ios testing", "ios android testing", "testing on android", "тестирование android", "тестирование android и ios", "android app testing", "android application testing", "тестування android", "тестування android та ios", "тестирование ios и android"],
+        ["iOS testing", "android and ios testing", "ios and android testing", "android ios testing", "ios android testing", "testing on ios", "тестирование ios", "тестирование android и ios", "ios app testing", "ios application testing", "тестування ios", "тестування android та ios", "тестирование ios и android"],
+        ["Real device testing"],
+        ["Emulator testing"],
+        ["Simulator testing"],
+        ["Cross-device testing"],
+        ["Installation and upgrade testing"],
+        ["App permissions testing"],
+        ["Push notification testing"],
+        ["Deep link testing"],
+        ["Offline testing"],
+        ["Network interruption testing"],
+        ["App lifecycle testing"],
+        ["Screen orientation testing"],
+        ["Mobile crash log analysis"],
+        ["Android Studio"],
+        ["ADB"],
+        ["Logcat"],
+        ["Xcode"],
+        ["TestFlight"]
+      ]
+    },
+    {
+      "label": "API-тестирование",
+      "specialties": ["API testing"],
+      "skills": [
+        ["API testing", "testing APIs", "тестирование API", "тестування API", "api tests", "testing the api", "тестирования api"],
+        ["Postman"],
+        ["Swagger", "swagger ui", "swagger editor"],
+        ["OpenAPI", "open api specification"],
+        ["REST API testing", "RESTful API testing"],
+        ["API contract testing"],
+        ["Request and response validation"],
+        ["JSON schema validation"],
+        ["HTTP status code validation"],
+        ["API authentication testing"],
+        ["API authorization testing"],
+        ["API pagination testing"],
+        ["API error handling testing"],
+        ["API integration testing"]
+      ]
+    },
+    {
+      "label": "Тестовая документация",
+      "specialties": ["Test documentation", "Test cases"],
+      "skills": [
+        ["Test documentation", "testing documentation", "документация по тестированию", "тестовая документация", "тестова документація", "qa documentation", "тестовой документации"],
+        ["Test cases", "test case", "test case design", "тест-кейсы", "тест-кейсов", "тест-кейси"],
+        ["Checklists", "checklist", "чек-листы", "чеклисты"],
+        ["Test plans", "test plan", "тест-планы", "test planning", "план тестирования", "планування тестування"],
+        ["Test strategy", "testing strategy", "стратегия тестирования"],
+        ["Test scenarios", "тестовые сценарии"],
+        ["Test suites"],
+        ["Test charters"],
+        ["Bug reporting", "bug reports", "defect reporting", "баг-репорты", "отчёты о дефектах", "bug report", "defect reports", "баг репорт", "баг репортов"],
+        ["Steps to reproduce"],
+        ["Test execution reports"],
+        ["Test summary reports"],
+        ["Test coverage analysis"],
+        ["Requirements traceability matrix"],
+        ["Test data preparation"],
+        ["TestRail"],
+        ["Qase"],
+        ["Zephyr"],
+        ["Confluence"]
+      ]
+    },
+    {
+      "label": "Координация проектов",
+      "specialties": ["Project coordination"],
+      "skills": [
+        ["Project coordination", "project coordinator", "координация проектов", "координатор проектов", "координація проєктів", "координацією проєктів", "coordinating projects", "project co-ordination", "координации проектов"],
+        ["Task coordination"],
+        ["Project planning"],
+        ["Sprint planning"],
+        ["Backlog refinement"],
+        ["Milestone tracking"],
+        ["Dependency tracking"],
+        ["Issue tracking"],
+        ["Risk tracking"],
+        ["Status reporting"],
+        ["Stakeholder communication", "communicating with stakeholders", "коммуникация со стейкхолдерами"],
+        ["Cross-functional collaboration"],
+        ["Meeting facilitation"],
+        ["Release coordination", "coordinating releases", "release coordinator", "координация релизов", "координація релізів"],
+        ["Defect triage"],
+        ["Agile"],
+        ["Scrum"],
+        ["Kanban"],
+        ["Jira"]
+      ]
+    },
+    {
+      "label": "Автоматизация тестирования",
+      "specialties": ["Test automation", "Cypress", "Playwright"],
+      "skills": [
+        ["Test automation", "automated testing", "automation testing", "QA automation", "автоматизация тестирования", "automation of tests", "автоматизації тестування", "автоматизація тестування"],
+        ["Cypress"],
+        ["Playwright"],
+        ["JavaScript"],
+        ["Python"],
+        ["Automated regression testing"],
+        ["Page Object Model"],
+        ["Test fixtures"],
+        ["Parameterized testing"],
+        ["Data-driven testing"],
+        ["UI test automation"],
+        ["API test automation"],
+        ["CI/CD test integration"],
+        ["Flaky test analysis"]
+      ]
+    }
+  ],
+  "testing_lists": {
+    "testing": [
+      "end-to-end",
+      "cross-browser",
+      "integration",
+      "functional",
+      "exploratory",
+      "regression",
+      "acceptance",
+      "usability",
+      "accessibility",
+      "localization",
+      "compatibility",
+      "positive",
+      "negative",
+      "manual",
+      "sanity",
+      "smoke",
+      "system",
+      "mobile",
+      "android",
+      "web",
+      "ios",
+      "api",
+      "ui",
+      "e2e",
+      "user acceptance"
+    ],
+    "тестирование": [
+      "функциональное",
+      "регрессионное",
+      "исследовательское",
+      "интеграционное",
+      "ручное",
+      "кроссбраузерное"
+    ],
+    "тестування": [
+      "функціональне",
+      "регресійне",
+      "дослідницьке",
+      "інтеграційне",
+      "ручне"
+    ]
+  },
+  "discovery": ["Manual testing", "Mobile testing", "Android testing", "iOS testing", "API testing", "Web testing", "Test automation", "Regression testing", "Test design", "Release coordination", "Project coordination", "Swagger", "DevTools", "Playwright", "Cypress", "Postman"]
+}
