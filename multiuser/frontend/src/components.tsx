@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { errorMessage, isPending, request, taskLabel } from "./api";
 import type { DocumentPreview, Task } from "./types";
+import { useRevealOn } from "./revealElement";
 
 export function Brand() {
   return (
@@ -69,13 +70,17 @@ export function Notice({
   children,
   tone = "error",
   onClose,
+  reveal = false,
 }: {
   children: ReactNode;
   tone?: "error" | "success" | "info";
   onClose?: () => void;
+  reveal?: string | boolean;
 }) {
+  const target = useRevealOn<HTMLDivElement>(reveal);
   return (
     <div
+      ref={target}
       className={`notice notice-${tone}`}
       role={tone === "error" ? "alert" : "status"}
     >
@@ -110,6 +115,7 @@ export function TaskStatus({
   onDelete,
   onUseSaved,
   deleting = false,
+  reveal = false,
 }: {
   task: Task;
   onDiscuss?: () => void;
@@ -117,6 +123,7 @@ export function TaskStatus({
   onDelete?: () => void;
   onUseSaved?: () => void;
   deleting?: boolean;
+  reveal?: boolean;
 }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const previewId = useId();
@@ -124,6 +131,9 @@ export function TaskStatus({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [preview, setPreview] = useState<DocumentPreview | null>(null);
   const [previewError, setPreviewError] = useState("");
+  const previewHeading = useRevealOn<HTMLHeadingElement>(previewOpen && !!preview);
+  const cancelDelete = useRevealOn<HTMLButtonElement>(confirmingDelete, true);
+  const taskHeading = useRevealOn<HTMLDivElement>(reveal && (isPending(task.status) ? "pending" : task.status));
   const isDocument = ["cv", "cover_letter"].includes(task.kind);
   const createdAt = formatCreatedAt(task.created_at);
   async function togglePreview() {
@@ -149,7 +159,7 @@ export function TaskStatus({
   }
   return (
     <div className={`task-status task-${task.status}`}>
-      <div className="task-heading">
+      <div ref={taskHeading} className="task-heading">
         <span>
           {task.kind === "cv"
             ? "CV"
@@ -256,6 +266,7 @@ export function TaskStatus({
                 {deleting ? "Удаляем…" : "Удалить документ"}
               </button>
               <button
+                ref={cancelDelete}
                 type="button"
                 className="text-button"
                 disabled={deleting}
@@ -282,10 +293,10 @@ export function TaskStatus({
           aria-label="Проверенное содержание документа"
         >
           {previewLoading && <Loading text="Загружаем содержание…" />}
-          {previewError && <Notice>{previewError}</Notice>}
+          {previewError && <Notice reveal={previewError}>{previewError}</Notice>}
           {preview && (
             <>
-              <h4>{preview.draft.title}</h4>
+              <h4 ref={previewHeading}>{preview.draft.title}</h4>
               {preview.draft.sections.map((section, sectionIndex) => (
                 <section key={sectionIndex}>
                   {section.heading && <h5>{section.heading}</h5>}

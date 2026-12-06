@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   formatCreatedAt,
@@ -24,6 +24,28 @@ it("announces errors and lets a user dismiss informational notifications", async
   expect(close).toHaveBeenCalledOnce();
   rerender(<Loading />);
   expect(screen.getByRole("status")).toHaveTextContent("Загружаем");
+});
+
+it("reveals action feedback and preserves scroll and focus on passive updates", async () => {
+  const view = (message: string, reveal = false) => (
+    <>
+      <button>Продолжить чтение</button>
+      <Notice reveal={reveal && message}>{message}</Notice>
+    </>
+  );
+  const { rerender } = render(view("Фоновое обновление"));
+  const scroll = vi.fn();
+  const button = screen.getByRole("button");
+  screen.getByRole("alert").scrollIntoView = scroll;
+  button.focus();
+  rerender(view("Ошибка сохранения", true));
+  await waitFor(() => expect(scroll).toHaveBeenCalledOnce());
+  expect(button).toHaveFocus();
+  rerender(view("Ошибка сохранения", true));
+  rerender(view("Данные обновились в фоне"));
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  expect(scroll).toHaveBeenCalledOnce();
+  expect(button).toHaveFocus();
 });
 
 it("exposes downloads only for ready artifacts and discussions for actionable tasks", async () => {

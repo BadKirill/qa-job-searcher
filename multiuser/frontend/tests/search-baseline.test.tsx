@@ -4,7 +4,7 @@ import { JobCard } from "../src/Jobs";
 import { makeJob } from "./fixtures";
 
 it.each(baseline.cases.filter((item) => item.baseline.accepted))(
-  "renders the $id fixture without inventing QA or language labels",
+  "renders the $id fixture without inventing a CV score, QA or language labels",
   (item) => {
     render(
       <JobCard
@@ -32,7 +32,8 @@ it.each(baseline.cases.filter((item) => item.baseline.accepted))(
     );
     expect(screen.getByRole("article", { name: item.job.title })).toBeVisible();
     expect(screen.getByText(item.job.location)).toBeVisible();
-    expect(screen.getByText("75/100")).toBeVisible();
+    expect(screen.queryByText("75/100")).not.toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Недостаточно данных" })).toBeVisible();
     expect(screen.getByText(`роль: ${item.profile}`)).toBeVisible();
     expect(screen.queryByText("English B2")).not.toBeInTheDocument();
     expect(screen.queryByText("Auto", { exact: true })).not.toBeInTheDocument();

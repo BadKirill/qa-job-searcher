@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { errorMessage, forgetOperation, operationKey, request } from "./api";
 import { collect, httpsIssue, textIssue, useIssues } from "./formValidation";
 import { Notice } from "./components";
+import { useRevealTarget } from "./revealElement";
 import type { Job, PostingStatus } from "./types";
 
 const empty = { title: "", company: "", location: "", url: "", description: "" };
@@ -26,6 +27,8 @@ export function ManualJob({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const issues = useIssues();
+  const [titleInput, revealTitle] = useRevealTarget<HTMLInputElement>(true);
+  const [pastedInput, revealPaste] = useRevealTarget<HTMLTextAreaElement>(true);
   const [showFields, setShowFields] = useState(!!job);
   const [pasting, setPasting] = useState(false);
   const [pasted, setPasted] = useState("");
@@ -62,9 +65,11 @@ export function ManualJob({
         setShowFields(true);
         setPasting(false);
         setNotice(description ? "Проверьте данные объявления перед сохранением." : "Добавьте недостающее описание.");
+        revealTitle();
       } else {
         setNotice(`${result.posting?.evidence ?? "Объявление недоступно."} Вставьте текст вакансии.`);
         setPasting(true);
+        revealPaste();
       }
     } catch (failure) {
       if (!issues.capture(failure, ["url"], dialog.current)) setError(errorMessage(failure));
@@ -117,11 +122,14 @@ export function ManualJob({
             onClick={() => void preview()}>{busy === "preview" ? "Получаем объявление…" : "Получить предпросмотр"}</button>
         </div>
         <p role="status">{notice}</p>
-        {!showFields && !pasting && <button type="button" className="text-button" onClick={() => setPasting(true)}>
+        {!showFields && !pasting && <button type="button" className="text-button" onClick={() => {
+          setPasting(true);
+          revealPaste();
+        }}>
           Вставить текст вакансии
         </button>}
         {pasting && <div>
-          <label>Текст вакансии<textarea maxLength={60000} rows={7} value={pasted}
+          <label>Текст вакансии<textarea ref={pastedInput} maxLength={60000} rows={7} value={pasted}
             onChange={(event) => setPasted(event.target.value)} /></label>
           <button type="button" className="button secondary" disabled={!!busy || !pasted.trim()}
             onClick={() => void preview(pasted)}>Извлечь данные из текста</button>
@@ -129,10 +137,11 @@ export function ManualJob({
             setShowFields(true);
             setPasting(false);
             setData({ ...data, description: pasted || data.description });
+            revealTitle();
           }}>Заполнить вручную</button>
         </div>}
         {showFields && <>
-        <label>Название вакансии<input required aria-label="Название вакансии" {...issues.props("title")} value={data.title}
+        <label>Название вакансии<input ref={titleInput} required aria-label="Название вакансии" {...issues.props("title")} value={data.title}
           onChange={(event) => change("title", event.target.value)} />{issues.message("title")}</label>
         <div className="manual-job-fields">
           <label>Компания<input required aria-label="Компания" {...issues.props("company")} value={data.company}
@@ -143,7 +152,7 @@ export function ManualJob({
         <label>Описание вакансии<textarea required minLength={40} rows={7}
           aria-label="Описание вакансии" {...issues.props("description")} value={data.description} onChange={(event) => change("description", event.target.value)} />{issues.message("description")}</label>
         </>}
-        {error && <Notice>{error}</Notice>}
+        {error && <Notice reveal={error}>{error}</Notice>}
         <div className="source-actions">
           <button type="button" className="button secondary" disabled={!!busy} onClick={onClose}>Отмена</button>
           {showFields && <button type="submit" className="button primary" disabled={!!busy}>Сохранить вакансию</button>}

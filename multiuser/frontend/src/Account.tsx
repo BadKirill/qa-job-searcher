@@ -1,5 +1,5 @@
 import { collect, displayNameIssue, textIssue, useIssues } from "./formValidation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   errorMessage,
   request,
@@ -10,6 +10,7 @@ import { Loading, Notice } from "./components";
 import type { AccountUser, Session } from "./types";
 import { RuntimeSettings } from "./RuntimeSettings";
 import { PilotStatus } from "./PilotStatus";
+import { useRevealOn } from "./revealElement";
 
 type Member = AccountUser & { disabled: boolean; pending: boolean };
 type Invitation = {
@@ -52,14 +53,12 @@ export function Account({
   const [showPilot, setShowPilot] = useState(false);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const errorSummary = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  const errorSummary = useRevealOn<HTMLDivElement>(error, true);
+  const accessInput = useRevealOn<HTMLInputElement>(access, true);
+  useLayoutEffect(() => {
     if (confirmation) dialog.current?.showModal();
     else dialog.current?.close();
   }, [confirmation]);
-  useEffect(() => {
-    if (error) errorSummary.current?.focus();
-  }, [error]);
   useEffect(() => {
     if (user.role !== "admin") return;
     const controller = new AbortController();
@@ -136,7 +135,7 @@ export function Account({
       {showRuntime && <RuntimeSettings admin={user.role === "admin"} />}
       {user.role === "admin" && showPilot && <PilotStatus />}
       {error && <div ref={errorSummary} tabIndex={-1}><Notice>{error}</Notice></div>}
-      {notice && <Notice tone="success">{notice}</Notice>}
+      {notice && <Notice tone="success" reveal={access ? false : notice}>{notice}</Notice>}
       <dialog ref={dialog} className="workspace-dialog" aria-labelledby="account-confirmation-title"
         aria-describedby="account-confirmation-description" onCancel={(event) => {
           event.preventDefault();
@@ -205,6 +204,7 @@ export function Account({
         <label>
           Одноразовая ссылка
           <input
+            ref={accessInput}
             value={access}
             readOnly
             onFocus={(event) => event.target.select()}

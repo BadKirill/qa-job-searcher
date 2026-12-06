@@ -284,6 +284,14 @@ test("search templates update a named draft, and only the bottom save records a 
     await member.reload();
     await expect(roles).toHaveValue(designAliases);
     await expect(examples).toHaveValue("designer");
+    await member.getByText("Другие версии", { exact: true }).click();
+    const currentVersion = member.locator(".profile-versions [data-active='true']");
+    await currentVersion.locator("summary").click();
+    await expect(roles).not.toBeInViewport();
+    await currentVersion.getByRole("button", { name: "Редактировать эту версию" }).click();
+    await expect(roles).toBeInViewport({ ratio: 1 });
+    await expect(roles).toBeFocused();
+    await member.getByText("Другие версии", { exact: true }).click();
     await roles.fill("product designer, designer product");
     await save.click();
     await expect(member.getByText(/^Сохранено · Версия 1/)).toBeVisible();
@@ -360,12 +368,13 @@ function pythonBytes(script: string, input?: Buffer) {
 async function activatePersonalCV(
   page: Page,
   name: string,
-  experience: string,
+  experience: string | string[],
   filename = `${name}.docx`,
 ) {
   await openWorkspacePage(page, "Эталон CV");
+  const paragraphs = Array.isArray(experience) ? experience : [experience];
   const buffer = pythonBytes(
-    `import io,sys\nfrom docx import Document\nd=Document()\nd.add_paragraph(${JSON.stringify(name)})\nd.add_paragraph(${JSON.stringify(experience)})\nb=io.BytesIO()\nd.save(b)\nsys.stdout.buffer.write(b.getvalue())`,
+    `import io,sys\nfrom docx import Document\nd=Document()\nfor paragraph in ${JSON.stringify([name, ...paragraphs])}:\n    d.add_paragraph(paragraph)\nb=io.BytesIO()\nd.save(b)\nsys.stdout.buffer.write(b.getvalue())`,
   );
   await page.getByLabel("Файл эталонного CV").setInputFiles({
     name: filename,
@@ -910,6 +919,7 @@ test("personal settings drive real source adapters and matching, persist version
     await expect(stale.getByRole("alert")).toContainText(
       "Настройки изменились в другой вкладке",
     );
+    await expect(stale.getByRole("alert")).toBeInViewport();
     await expect(stale.getByLabel("Навыки и инструменты")).toHaveValue("draft stale");
     await stale
       .getByRole("button", { name: "Загрузить актуальные настройки" })
@@ -918,10 +928,17 @@ test("personal settings drive real source adapters and matching, persist version
     await stale.getByText("Другие версии", { exact: true }).click();
     const latest = stale.locator(".profile-versions [data-active='true']");
     await latest.locator("summary").click();
-    await latest.getByRole("button", { name: "Редактировать эту версию" }).click();
-    await stale.getByRole("dialog", { name: "Заменить несохранённые поля?" })
-      .getByRole("button", { name: "Заменить", exact: true }).click();
+    const editVersion = latest.getByRole("button", { name: "Редактировать эту версию" });
+    const replace = stale.getByRole("dialog", { name: "Заменить несохранённые поля?" });
+    await editVersion.click();
+    await replace.getByRole("button", { name: "Оставить черновик" }).click();
+    await expect(stale.getByLabel("Навыки и инструменты")).toHaveValue("draft stale");
+    await expect(stale.getByLabel("Названия ролей и синонимы")).not.toBeFocused();
+    await editVersion.click();
+    await replace.getByRole("button", { name: "Заменить", exact: true }).click();
     await expect(stale.getByLabel("Навыки и инструменты")).toHaveValue("python");
+    await expect(stale.getByLabel("Названия ролей и синонимы")).toBeFocused();
+    await expect(stale.getByLabel("Названия ролей и синонимы")).toBeInViewport({ ratio: 1 });
     const sources = (
       await (await junior.request.get(`${origin}/api/sources`)).json()
     ).items;
@@ -1589,9 +1606,10 @@ test("a new mobile member configures separate pages with keyboard, gets a first 
     await member.evaluate(() => window.scrollTo(0, 0));
     await expect(card).toBeInViewport();
     const details = card.getByText("Подробнее о вакансии", { exact: true });
-    await expect(card.getByText("Рейтинг по фильтрам", { exact: true })).toBeHidden();
+    const searchReason = card.getByText("Почему вакансия в выдаче", { exact: true });
+    await expect(searchReason).toBeHidden();
     await details.press("Enter");
-    await expect(card.getByText("Рейтинг по фильтрам", { exact: true })).toBeVisible();
+    await expect(searchReason).toBeVisible();
     await member.getByRole("button", { name: "Открыть эталон CV" }).click();
     await activatePersonalCV(
       member,
@@ -2126,6 +2144,8 @@ test("manual vacancy preview saves privately and both documents use the checked 
     await dialog.getByLabel("Ссылка на вакансию").fill("https://job-boards.greenhouse.io/stage-feedback/jobs/100");
     await dialog.getByRole("button", { name: "Получить предпросмотр" }).click();
     await expect(dialog.getByLabel("Название вакансии")).toHaveValue("Platform Specialist");
+    await expect(dialog.getByLabel("Название вакансии")).toBeFocused();
+    await expect(dialog.getByLabel("Название вакансии")).toBeInViewport({ ratio: 1 });
     expect((await (await member.request.get(`${origin}/api/jobs?tab=manual`)).json()).total).toBe(0);
     await dialog.getByRole("button", { name: "Сохранить вакансию" }).click();
     let card = member.getByRole("article", { name: "Platform Specialist", exact: true });
@@ -2155,6 +2175,8 @@ test("manual vacancy preview saves privately and both documents use the checked 
     await dialog.getByLabel("Ссылка на вакансию").fill("https://example.test/absent");
     await dialog.getByRole("button", { name: "Получить предпросмотр" }).click();
     await expect(dialog.getByText(/Вставьте текст вакансии/)).toBeVisible();
+    await expect(dialog.getByLabel("Текст вакансии")).toBeFocused();
+    await expect(dialog.getByLabel("Текст вакансии")).toBeInViewport({ ratio: 1 });
     await dialog.getByRole("button", { name: "Заполнить вручную" }).click();
     await dialog.getByLabel("Название вакансии").fill("Platform Specialist by text");
     await dialog.getByLabel("Компания").fill("Example Company");
@@ -2188,6 +2210,7 @@ test("CSV preview allows partial confirmation and a second import reports its du
     const preview = () => member.getByRole("button", { name: "Предпросмотр импорта" }).click();
     await preview();
     const rows = member.getByRole("list", { name: "Строки импорта" });
+    await expect(rows.getByRole("listitem").first()).toBeInViewport();
     await expect(rows.getByRole("checkbox", { name: /Укажите карьерную страницу/ })).toBeDisabled();
     await expect(rows.getByRole("checkbox", { name: /Dup/ })).toBeDisabled();
     await rows.getByRole("checkbox", { name: /Board/ }).uncheck();
@@ -2437,10 +2460,21 @@ test("validation stays next to fields and a corrected search profile can be save
     const save = member.getByRole("button", { name: "Сохранить", exact: true });
     await save.click();
     await expect(roles).toHaveAccessibleDescription(/Укажите хотя бы одну роль/);
+    await expect(roles).toBeFocused();
+    await expect(member.getByText("Укажите хотя бы одну роль.", { exact: true })).toBeInViewport();
     await expect(score).toHaveAccessibleDescription(/Введите целое число от 0 до 100/);
     await expect(score).toHaveValue("");
     await roles.fill("QA engineer");
     await score.fill("0");
+    const advanced = member.getByText("Дополнительные настройки", { exact: true });
+    await advanced.click();
+    const queries = member.getByLabel("Запросы для сайтов вакансий");
+    await queries.fill("x".repeat(121));
+    await advanced.click();
+    await save.click();
+    await expect(queries).toBeFocused();
+    await expect(queries).toBeInViewport({ ratio: 1 });
+    await queries.clear();
     await member.getByLabel("Удалённо", { exact: true }).uncheck();
     await save.click();
     await expect(member.getByText("Выберите хотя бы один формат работы.", { exact: true })).toBeVisible();
@@ -2652,14 +2686,50 @@ test("QA specialties expand into selectable search skills and persist after save
   }
 });
 
-test("confirmed CV fills the draft and supports requirement comparison for a pasted vacancy", async ({ page, browser }) => {
+test("a pasted vacancy shows score evidence after the CV is confirmed and supports a search draft", async ({ page, browser }) => {
   await signIn(page);
   const invitation = await invite(page, "cv-evidence-search");
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   try {
     const member = await context.newPage();
     await accept(member, invitation.token);
-    await activatePersonalCV(member, "Case Example", "Product Designer building design systems with Figma.");
+    await member.getByRole("button", { name: "Добавить вакансию", exact: true }).click();
+    const dialog = member.getByRole("dialog", { name: "Добавить вакансию", exact: true });
+    await dialog.getByLabel("Ссылка на вакансию", { exact: true }).fill("https://example.com/unavailable");
+    await dialog.getByRole("button", { name: "Вставить текст вакансии", exact: true }).click();
+    await dialog.getByLabel("Текст вакансии").fill([
+      "Название: Product Designer", "Компания: Evidence Studio", "Локация: Tbilisi",
+      "Requirements:", "Figma", "4 years of experience", "English B2", "Nice to have:", "SQL",
+    ].join("\n"));
+    await dialog.getByRole("button", { name: "Извлечь данные из текста", exact: true }).click();
+    await expect(dialog.getByLabel("Компания", { exact: true })).toHaveValue("Evidence Studio");
+    await dialog.getByRole("button", { name: "Сохранить вакансию", exact: true }).click();
+    const card = member.getByRole("article", { name: "Product Designer", exact: true });
+    const showScore = card.getByRole("button", { name: "Показать оценку по блокам" });
+    const hideScore = card.getByRole("button", { name: "Скрыть оценку по блокам" });
+    const scorePanel = card.getByRole("region", { name: "Оценка совпадения" });
+    await expect(showScore).toHaveAttribute("aria-expanded", "false");
+    await expect(scorePanel).toBeHidden();
+    await showScore.press("Enter");
+    await expect(hideScore).toHaveAttribute("aria-expanded", "true");
+    await expect(hideScore).toBeFocused();
+    await expect(scorePanel).toBeVisible();
+    await expect(scorePanel.getByText("Для оценки загрузите и подтвердите CV в профиле.")).toBeVisible();
+    await expect(scorePanel.getByText("Figma", { exact: true })).toBeVisible();
+    const withoutCv = await member.request.get("/api/jobs?tab=manual");
+    expect(withoutCv.ok()).toBe(true);
+    expect((await withoutCv.json()).items[0].match_assessment).toMatchObject({ score: null });
+    await expect(scorePanel.getByLabel(/^\d+ из 10/)).toHaveCount(0);
+    await hideScore.press("Space");
+    await expect(showScore).toBeFocused();
+    await expect(scorePanel).toBeHidden();
+
+    await activatePersonalCV(member, "Case Example", [
+      "Product Designer",
+      "Built design systems with Figma.",
+      "5 years of experience.",
+      "English: C1",
+    ]);
     await openWorkspacePage(member, "Настройки поиска");
     await member.getByText("Заполнить из CV", { exact: true }).click();
     await expect(member.getByRole("checkbox", { name: "figma", exact: true })).toBeChecked();
@@ -2668,22 +2738,49 @@ test("confirmed CV fills the draft and supports requirement comparison for a pas
     await expect(member.getByLabel("Навыки и инструменты")).toHaveValue(/figma/);
     expect((await (await member.request.get(`${origin}/api/search-profile`)).json()).configured).toBe(false);
     await member.getByRole("button", { name: "Вакансии", exact: true }).click();
-    await member.getByRole("button", { name: "Добавить вакансию", exact: true }).click();
-    const dialog = member.getByRole("dialog", { name: "Добавить вакансию", exact: true });
-    await dialog.getByLabel("Ссылка на вакансию", { exact: true }).fill("https://example.com/unavailable");
-    await dialog.getByRole("button", { name: "Вставить текст вакансии", exact: true }).click();
-    await dialog.getByLabel("Текст вакансии").fill([
-      "Название: Product Designer", "Компания: Evidence Studio", "Локация: Tbilisi",
-      "Requirements:", "Figma", "Nice to have:", "SQL",
-    ].join("\n"));
-    await dialog.getByRole("button", { name: "Извлечь данные из текста", exact: true }).click();
-    await expect(dialog.getByLabel("Компания", { exact: true })).toHaveValue("Evidence Studio");
-    await dialog.getByRole("button", { name: "Сохранить вакансию", exact: true }).click();
-    const card = member.getByRole("article", { name: "Product Designer", exact: true });
-    await card.getByText("Подробнее о вакансии", { exact: true }).click();
-    await card.getByText("Сравнить с моим CV", { exact: true }).click();
-    await expect(card.getByText("Совпадает", { exact: true })).toBeVisible();
-    await expect(card.getByText("Нет подтверждения", { exact: true })).toBeVisible();
+    await member.getByRole("button", { name: "Добавленные вручную", exact: true }).click();
+
+    await expect(card.getByText("Очень хорошее совпадение", { exact: true })).toBeVisible();
+    await showScore.click();
+    await expect(scorePanel.getByText("(10 + 10 + 10 + 10) ÷ 4 → 10 из 10", { exact: true })).toBeVisible();
+    const rows = scorePanel.locator(".job-fit-block");
+    await expect(rows).toHaveCount(4);
+    await expect(scorePanel.getByText("В вашем CV", { exact: true })).toHaveCount(4);
+    await expect(scorePanel.getByText("В вакансии", { exact: true })).toHaveCount(4);
+    const evidence = [
+      ["Роль", "Product Designer", "Product Designer"],
+      ["Опыт работы", "5 years of experience.", "4 years of experience"],
+      ["Навыки", "Built design systems with Figma.", "Figma"],
+      ["Языки", "English: C1", "English B2"],
+    ];
+    for (const [label, cv, vacancy] of evidence) {
+      const row = rows.filter({ has: member.getByRole("heading", { name: label, exact: true }) });
+      const columns = row.locator(".job-fit-evidence");
+      await expect(columns.nth(0)).toContainText(cv);
+      await expect(columns.nth(1)).toContainText(vacancy);
+      const badge = row.getByRole("img", { name: "10 из 10. Очень хорошее совпадение" });
+      await expect(badge).toBeVisible();
+      await expect(badge).toHaveAttribute("data-band", "excellent");
+      await expect(badge).toHaveCSS("border-top-left-radius", "50%");
+    }
+    for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1050 }]) {
+      await member.setViewportSize(viewport);
+      const role = rows.filter({ has: member.getByRole("heading", { name: "Роль", exact: true }) });
+      const [cvBox, vacancyBox, scoreBox] = await Promise.all([
+        role.locator(".job-fit-evidence").nth(0).boundingBox(),
+        role.locator(".job-fit-evidence").nth(1).boundingBox(),
+        role.locator(".job-fit-score").boundingBox(),
+      ]);
+      expect(cvBox!.x + cvBox!.width).toBeLessThanOrEqual(vacancyBox!.x);
+      expect(scoreBox!.width).toBe(scoreBox!.height);
+      expect(vacancyBox!.x + vacancyBox!.width).toBeLessThanOrEqual(scoreBox!.x);
+      await expectLayoutIntegrity(member);
+      await expectReadableColors(member);
+    }
+    await member.setViewportSize({ width: 390, height: 844 });
+    await scorePanel.getByText("Сравнить отдельные требования", { exact: true }).click();
+    await expect(scorePanel.getByText("Совпадает", { exact: true })).toBeVisible();
+    await expect(scorePanel.getByText("Нет подтверждения", { exact: true })).toBeVisible();
     await card.getByRole("button", { name: "Сделать CV", exact: true }).click();
     const useSaved = card.getByRole("button", { name: "Создать по сохранённому описанию", exact: true });
     await expect(useSaved).toBeVisible();
@@ -2694,6 +2791,51 @@ test("confirmed CV fills the draft and supports requirement comparison for a pas
     await useSaved.click();
     await expect(download).toBeVisible();
     await expect(card.getByText(/Эталон: .* · сохранённое описание/)).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
+test("a score of ten exposes an unmet mandatory requirement and a title alone gives no total", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "cv-required-evidence");
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const member = await context.newPage();
+    await accept(member, invitation.token);
+    await activatePersonalCV(member, "Synthetic Candidate", [
+      "Product Designer", "Used Figma for design systems.", "5 years of experience.", "English B2",
+    ]);
+    const listings = [
+      ["Language Studio", "Requirements:\nFigma\n4 years of experience\nEnglish C1 required"],
+      ["Details Studio", "Please use the application page to ask for details about this open position."],
+    ];
+    const requestHeaders = await headers(member);
+    for (const [company, description] of listings) {
+      const response = await member.request.post(`${origin}/api/manual-jobs`, {
+        headers: requestHeaders,
+        data: { title: "Product Designer", company, description, request_id: company },
+      });
+      expect(response.status()).toBe(201);
+    }
+    await member.getByRole("button", { name: "Вакансии", exact: true }).click();
+    await member.getByRole("button", { name: "Добавленные вручную", exact: true }).click();
+    const card = (company: string) => member.getByRole("article", { name: "Product Designer", exact: true })
+      .filter({ hasText: company });
+    const mismatch = card("Language Studio");
+    await expect(mismatch.getByText("Есть невыполненные обязательные требования")).toBeVisible();
+    await expect(mismatch.getByText("Очень хорошее совпадение", { exact: true })).toHaveCount(0);
+    await expect(mismatch.getByRole("img", { name: "Среднее 10 из 10" })).toBeVisible();
+    await mismatch.getByRole("button", { name: "Показать оценку по блокам" }).click();
+    const languages = mismatch.getByRole("region", { name: "Языки", exact: true });
+    await expect(languages.getByText("Обязательное требование не выполнено")).toBeVisible();
+    await expect(languages.getByText("English C1 required")).toBeVisible();
+    await expect(languages.getByText("English B2")).toBeVisible();
+    const sparse = card("Details Studio");
+    await expect(sparse.getByText("Оценена только роль")).toBeVisible();
+    await sparse.getByRole("button", { name: "Показать оценку по блокам" }).click();
+    await expect(sparse.getByRole("region", { name: "Роль", exact: true })
+      .getByRole("img", { name: "10 из 10. Очень хорошее совпадение" })).toBeVisible();
   } finally {
     await context.close();
   }

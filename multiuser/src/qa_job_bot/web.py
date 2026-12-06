@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 
 from qa_job_bot.account_routes import register_account_routes
 from qa_job_bot.accounts import Accounts, account_changes
+from qa_job_bot.cv_match import assess_cv_match, prepare_cv_match
 from qa_job_bot.document_files import MAX_UPLOAD_BYTES, DocumentFileError, parse_template
 from qa_job_bot.document_policy import content_hash
 from qa_job_bot.form_validation import error_fields, field_error, validation_issue
@@ -469,8 +470,16 @@ def create_app(
         page_size: Annotated[int, Query(ge=10, le=10)] = 10,
     ):
         if isinstance(store, PostgresStore):
-            return store.list_jobs(tab, page, snapshot_id, run_id)
-        return store.list_jobs(tab, page, snapshot_id)
+            result = store.list_jobs(tab, page, snapshot_id, run_id)
+        else:
+            result = store.list_jobs(tab, page, snapshot_id)
+        if result["items"]:
+            candidate = prepare_cv_match(store.active_cv_facts())
+            for item in result["items"]:
+                item["match_assessment"] = assess_cv_match(
+                    item["title"], item.get("description", ""), candidate
+                )
+        return result
 
     @app.patch("/api/jobs/{job_id}/state")
     def state(job_id: str, data: State, store: ScopedStore):

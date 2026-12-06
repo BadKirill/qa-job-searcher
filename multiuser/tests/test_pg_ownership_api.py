@@ -7,6 +7,7 @@ from pg_fixtures import personal_store
 from qa_job_bot.models import Job
 from qa_job_bot.web import create_app
 from qa_job_bot.web_security import WebSettings
+from qa_job_bot.web_store import WebStore
 
 
 def sign_in(client):
@@ -19,6 +20,93 @@ def sign_in(client):
     )
     assert response.status_code == 200
     client.headers["x-csrf-token"] = response.json()["csrf_token"]
+
+
+def test_legacy_sqlite_job_cards_show_current_cv_assessment(tmp_path):
+    store = WebStore(tmp_path / "jobs.sqlite3")
+    settings = WebSettings(tmp_path, ("http://testserver",))
+    listing = Job("fixture", "qa", "QA Engineer", "Example", "Europe", "https://example.com/qa")
+    with TestClient(create_app(settings, store), headers={"origin": "http://testserver"}) as client:
+        sign_in(client)
+        store.upsert_jobs([listing])
+        assert client.get("/api/jobs").json()["items"][0]["match_assessment"]["score"] is None
+        template = store.add_template({"facts": [{"kind": "role", "text": "QA Engineer"}]})
+        store.activate_template(template["id"], None)
+        assessment = client.get("/api/jobs").json()["items"][0]["match_assessment"]
+        assert assessment["score"] is None
+        assert [block["score"] for block in assessment["blocks"] if block["key"] == "role"] == [10]
+
+
+def test_cv_assessment_uses_current_confirmed_facts_for_each_owner(pg_store, tmp_path):
+    other = personal_store(pg_store.database, "match-other")
+    listing = Job(
+        "fixture",
+        "shared-cv-assessment",
+        "QA Engineer",
+        "Example",
+        "Europe",
+        "https://example.com/shared-cv-assessment",
+        description="Requirements:\n- At least 4 years of QA experience\n- English B2",
+        score=87,
+    )
+    pg_store.upsert_jobs([listing])
+    other.upsert_jobs([listing])
+    first = pg_store.add_template(
+        {
+            "facts": [
+                {"id": "a-role", "kind": "role", "text": "QA Engineer"},
+                {"id": "a-years", "kind": "body", "text": "5 years of QA experience"},
+                {"id": "a-language", "kind": "body", "text": "English C1"},
+            ]
+        }
+    )
+    second = other.add_template(
+        {"facts": [{"id": "b-language", "kind": "body", "text": "English A1"}]}
+    )
+    other.activate_template(second["id"], None)
+    with (
+        TestClient(
+            create_app(WebSettings(tmp_path / "assessment-a", ("http://testserver",)), pg_store),
+            headers={"origin": "http://testserver"},
+        ) as a,
+        TestClient(
+            create_app(WebSettings(tmp_path / "assessment-b", ("http://testserver",)), other),
+            headers={"origin": "http://testserver"},
+        ) as b,
+    ):
+        sign_in(a)
+        sign_in(b)
+        original = a.get("/api/jobs").json()
+        draft = original["items"][0]["match_assessment"]
+        assert draft["score"] is None
+        assert all(not block["cv"] for block in draft["blocks"])
+        assert (
+            a.post(
+                f"/api/template-drafts/{first['id']}/activate",
+                json={"confirmed": True, "expected_version": None},
+            ).status_code
+            == 200
+        )
+        response = a.get("/api/jobs", params={"snapshot_id": original["snapshot_id"]})
+        assert response.headers["Cache-Control"] == "no-store"
+        card = response.json()["items"][0]
+        assert card["id"] == listing.fingerprint and card["score"] == 87
+        assert card["match_assessment"]["score"] == 10
+        blocks = {block["key"]: block for block in card["match_assessment"]["blocks"]}
+        assert blocks["experience"]["score"] == 10
+        assert blocks["experience"]["required_status"] == "met"
+        assert "5 years of QA experience" in blocks["experience"]["cv"]
+        assert "4 years of QA experience" in " ".join(blocks["experience"]["vacancy"])
+        assert "English C1" in blocks["languages"]["cv"]
+        assert "English A1" not in response.text
+        other_response = b.get("/api/jobs")
+        other_assessment = other_response.json()["items"][0]["match_assessment"]
+        assert 1 <= other_assessment["score"] < 10
+        other_blocks = {block["key"]: block for block in other_assessment["blocks"]}
+        assert other_blocks["experience"]["required_status"] == "unconfirmed"
+        assert other_blocks["languages"]["required_status"] == "below"
+        assert "English A1" in other_response.text and "English C1" not in other_response.text
+        assert "match_assessment" not in pg_store.get_job(listing.fingerprint)
 
 
 def test_actual_api_isolates_all_storage_objects_between_owners(pg_store, tmp_path):

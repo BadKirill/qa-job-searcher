@@ -302,6 +302,7 @@ test("examples fill a draft and history loads a saved revision without writing",
   await user.click(previous);
   await user.click(within(previous.closest("details")!).getByRole("button", { name: "Редактировать эту версию" }));
   expect(roles).toHaveValue("brand designer");
+  await waitFor(() => expect(roles).toHaveFocus());
   expect(api.calls.filter((call) => call.body?.profile)).toHaveLength(2);
 });
 

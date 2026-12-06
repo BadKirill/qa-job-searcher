@@ -284,6 +284,11 @@ class WebStore(JobRepository):
             raise StoreError("Шаблон не найден.", 404)
         return json.loads(row[0])
 
+    def active_cv_facts(self) -> list[dict]:
+        with self._connect() as db:
+            row = db.execute("SELECT payload FROM web_templates WHERE status='active'").fetchone()
+        return json.loads(row[0]).get("facts", []) if row else []
+
     def profile(self) -> dict:
         with self._connect() as db:
             templates = [

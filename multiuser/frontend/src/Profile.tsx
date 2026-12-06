@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { ApiError, errorMessage, request, requestId } from "./api";
 import { Chat } from "./Chat";
 import { Icon, Notice } from "./components";
+import { revealElement, useRevealOn, useRevealTarget } from "./revealElement";
 import {
   editedFactSource,
   PdfFactSource,
@@ -26,6 +27,10 @@ export function Profile({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const issues = useIssues();
+  const uploadButton = useRevealOn<HTMLButtonElement>(issues.fields.file ?? "", true);
+  const [editorHeading, revealEditor] = useRevealTarget<HTMLHeadingElement>(true);
+  const [newFact, revealFact] = useRevealTarget<HTMLTextAreaElement>(true);
+  const [saveFeedback, revealSave] = useRevealTarget<HTMLDivElement>();
   const editor = useRef<HTMLElement>(null);
   const [notice, setNotice] = useState("");
   const [confirmed, setConfirmed] = useState(false);
@@ -42,6 +47,7 @@ export function Profile({
     setNotice("");
     setSelectedSource(null);
     issues.show({});
+    revealEditor();
   }
   async function upload(file?: File) {
     if (!file) return;
@@ -110,6 +116,7 @@ export function Profile({
           "Черновик сохранён. Подтвердите факты, чтобы сделать его эталоном.",
         );
       }
+      revealSave();
       onChange();
     } catch (failure) {
       if (!issues.capture(failure, [...factFields, "facts", "instructions", "confirmed"], editor.current))
@@ -162,10 +169,7 @@ export function Profile({
     }));
     if (sidePanel.current) {
       sidePanel.current.scrollTop = 0;
-      sidePanel.current.scrollIntoView?.({
-        block: "nearest",
-        behavior: "smooth",
-      });
+      revealElement(sidePanel.current);
     }
   }
 
@@ -179,11 +183,11 @@ export function Profile({
           </p>
         </div>
       </div>
-      {error && <Notice>{error}</Notice>}
+      {error && <Notice reveal={error}>{error}</Notice>}
       {notice && (
-        <Notice tone="success" onClose={() => setNotice("")}>
-          {notice}
-        </Notice>
+        <div ref={saveFeedback}>
+          <Notice tone="success" onClose={() => setNotice("")}>{notice}</Notice>
+        </div>
       )}
       <input
         ref={input}
@@ -225,6 +229,7 @@ export function Profile({
         </div>
         <div className="template-actions">
         <button
+          ref={uploadButton}
           className="button primary"
           onClick={() => input.current?.click()}
           {...issues.props("file")}
@@ -272,7 +277,7 @@ export function Profile({
           <section className="facts-editor" ref={editor}>
             <header>
               <div>
-                <h2>Факты из вашего CV</h2>
+                <h2 ref={editorHeading} tabIndex={-1}>Факты из вашего CV</h2>
               </div>
               <button
                 className="icon-button"
@@ -305,6 +310,7 @@ export function Profile({
                     <label>
                       <span className="sr-only">Факт {index + 1}</span>
                       <textarea
+                        ref={index === draft.facts.length - 1 ? newFact : undefined}
                         aria-label={`Факт ${index + 1}`}
                         rows={2}
                         value={fact.text}
@@ -353,6 +359,7 @@ export function Profile({
                   ],
                 });
                 setConfirmed(false);
+                revealFact();
               }}
             >
               <Icon name="plus" size={16} />

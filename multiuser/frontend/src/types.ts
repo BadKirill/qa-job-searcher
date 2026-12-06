@@ -75,6 +75,19 @@ export type PostingStatus = {
   checked_at: string;
   url: string;
 };
+export type JobMatchBlock = {
+  key: "role" | "experience" | "skills" | "languages";
+  score: number | null;
+  required_status?: "met" | "below" | "unconfirmed" | null;
+  cv: string[];
+  vacancy: string[];
+  explanation: string;
+};
+export type JobMatchAssessment = {
+  score: number | null;
+  blocks: JobMatchBlock[];
+  unchecked_requirements?: string[];
+};
 export type Job = {
   id: string;
   needs_refresh?: boolean;
@@ -104,6 +117,7 @@ export type Job = {
   salary: string | null;
   score: number;
   match_reasons: string[];
+  match_assessment?: JobMatchAssessment;
   published_at: string | null;
   updated_at?: string | null;
   last_seen_at?: string | null;

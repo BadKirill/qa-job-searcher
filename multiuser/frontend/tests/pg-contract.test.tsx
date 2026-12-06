@@ -7,17 +7,20 @@ it("renders a refreshed personal score independently of the shared vacancy ident
   const job = makeJob("shared-public-id", {
     score: 80,
     match_reasons: ["предпочтение Python"],
+    match_assessment: { score: 8, blocks: [] },
   });
   const props = {
     tasks: [], hasTemplate: false, onProfile: vi.fn(),
     onState: vi.fn(), onTask: vi.fn(), revision: 0,
   };
   const { rerender } = render(<JobCard job={job} {...props} />);
-  expect(screen.getByText("80/100")).toBeVisible();
-  expect(screen.getByText("предпочтение Python")).toBeVisible();
-  rerender(<JobCard job={{ ...job, score: 25, match_reasons: ["предпочтение Figma"] }} {...props} />);
-  expect(screen.getByText("25/100")).toBeVisible();
+  expect(screen.getByText("8/10")).toBeVisible();
   expect(screen.queryByText("80/100")).not.toBeInTheDocument();
+  expect(screen.getByText("предпочтение Python")).toBeVisible();
+  rerender(<JobCard job={{ ...job, score: 25, match_reasons: ["предпочтение Figma"],
+    match_assessment: { score: 3, blocks: [] } }} {...props} />);
+  expect(screen.getByText("3/10")).toBeVisible();
+  expect(screen.queryByText("8/10")).not.toBeInTheDocument();
   expect(screen.queryByText("предпочтение Python")).not.toBeInTheDocument();
   expect(screen.getByText("предпочтение Figma")).toBeVisible();
 });

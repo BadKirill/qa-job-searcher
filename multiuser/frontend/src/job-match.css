@@ -1,0 +1,236 @@
+.job-fit {
+  margin-block: 16px 4px;
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 12px;
+}
+
+.job-fit-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.job-fit-status {
+  display: grid;
+  flex: 1 1 10rem;
+  gap: 2px;
+}
+
+.job-fit-outcome {
+  color: var(--text);
+}
+
+.job-fit-outcome[data-requirement],
+.job-fit-requirement {
+  font-weight: 650;
+}
+
+.job-fit-outcome[data-requirement="below"],
+.job-fit-requirement[data-requirement="below"] {
+  color: var(--danger);
+}
+
+.job-fit-outcome[data-requirement="unconfirmed"],
+.job-fit-requirement[data-requirement="unconfirmed"] {
+  color: var(--warning);
+}
+
+.job-fit-requirement[data-requirement="met"] {
+  color: var(--success);
+}
+
+.job-fit-coverage,
+.job-fit-average > span:not(.job-fit-score) {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.job-fit-average {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+}
+
+.job-fit-summary > .button {
+  min-height: 44px;
+  max-width: 100%;
+}
+
+.job-fit-panel {
+  margin-block-start: 12px;
+  overflow-wrap: anywhere;
+}
+
+.job-fit-calculation {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.job-fit-calculation p {
+  margin: 0;
+}
+
+.job-fit-calculation p + p {
+  margin-block-start: 4px;
+}
+
+.job-fit-formula,
+.job-fit-score {
+  font-variant-numeric: tabular-nums;
+}
+
+.job-fit-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px 16px;
+  padding-block: 14px;
+  border-block-end: 1px solid var(--border);
+}
+
+.job-fit-block-heading {
+  grid-column: 1 / -1;
+}
+
+.job-fit-block h3,
+.job-fit-unchecked h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.job-fit-requirement {
+  margin: 3px 0 0;
+}
+
+.job-fit-values {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
+  margin: 0;
+}
+
+.job-fit-evidence dt {
+  margin-block-end: 3px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.job-fit-evidence dd {
+  margin: 0;
+  color: var(--ink);
+}
+
+.job-fit-evidence ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-inline-start: 1em;
+}
+
+.job-fit-evidence li:only-child {
+  margin-inline-start: -1em;
+  list-style: none;
+}
+
+.job-fit-explanation {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+}
+
+.job-fit-unchecked {
+  padding-block: 14px;
+  border-block-end: 1px solid var(--border);
+}
+
+.job-fit-unchecked ul {
+  margin: 8px 0 0;
+  padding-inline-start: 1.25em;
+}
+
+.job-fit-score {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex-shrink: 0;
+  border: 1px solid var(--match-border);
+  border-radius: 50%;
+  background: var(--match-background);
+  color: var(--match-text);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.job-fit-summary .job-fit-score {
+  width: 2.875rem;
+  height: 2.875rem;
+}
+
+.job-fit-score[data-band="unknown"] {
+  --match-background: var(--surface-subtle);
+  --match-text: var(--muted);
+  --match-border: var(--border);
+}
+
+.job-fit-score[data-band="poor"] {
+  --match-background: #c63442;
+  --match-text: #fff;
+  --match-border: #a8212d;
+}
+
+.job-fit-score[data-band="low"] {
+  --match-background: #fa946f;
+  --match-text: #5d1d0a;
+  --match-border: #d66d4b;
+}
+
+.job-fit-score[data-band="below"] {
+  --match-background: #ffb25c;
+  --match-text: #583000;
+  --match-border: #d9892e;
+}
+
+.job-fit-score[data-band="average"] {
+  --match-background: #ffdf6d;
+  --match-text: #554100;
+  --match-border: #c9ab3d;
+}
+
+.job-fit-score[data-band="above"] {
+  --match-background: #d8e572;
+  --match-text: #3b4807;
+  --match-border: #a3b246;
+}
+
+.job-fit-score[data-band="good"] {
+  --match-background: #c6ecb5;
+  --match-text: #1d4921;
+  --match-border: #94be83;
+}
+
+.job-fit-score[data-band="excellent"] {
+  --match-background: #47d66d;
+  --match-text: #113d21;
+  --match-border: #28a84a;
+}
+
+@media (max-width: 620px) {
+  .job-fit-block {
+    column-gap: 10px;
+  }
+
+  .job-fit-block .job-fit-score {
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+
+  .job-fit-values {
+    gap: 12px;
+  }
+}
