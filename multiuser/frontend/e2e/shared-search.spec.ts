@@ -104,6 +104,8 @@ test("shared QA sources are available to both accounts and adding criteria widen
     const bySkillQuery = member.getByRole("article", { name: "Delivery Coordinator", exact: true });
     const deniedSkill = member.getByRole("article", { name: "Release Assistant", exact: true });
     const byTitle = member.getByRole("article", { name: "Data Analyst", exact: true });
+    const byProductSkill = member.getByRole("article", { name: "Growth Operations Specialist", exact: true });
+    const deniedProductSkill = member.getByRole("article", { name: "Procurement Specialist", exact: true });
     await refreshSearch(member);
     await expect(old).toContainText("Географию нужно проверить");
     await expect(member.getByRole("article", { name: "Junior QA Engineer", exact: true })).toContainText("Telegram · @forallqa");
@@ -133,6 +135,15 @@ test("shared QA sources are available to both accounts and adding criteria widen
     await expect(old).toBeVisible();
     await expect(bySkill).toBeVisible();
     await expect(byTitle).toBeVisible();
+    await expect(byProductSkill).toHaveCount(0);
+
+    await editCriterion(member, "Названия ролей и синонимы", "product manager");
+    await editCriterion(member, "Навыки и инструменты", "дослідження продукту");
+    await refreshSearch(member);
+    await expect(byProductSkill).toBeVisible();
+    await expect(byProductSkill).toContainText("Himalayas");
+    await expect(deniedProductSkill).toHaveCount(0);
+    await expect(old).toHaveCount(0);
   } finally {
     await context.close();
   }

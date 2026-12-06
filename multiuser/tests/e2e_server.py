@@ -262,6 +262,34 @@ def fixture_source_client(include_qa=False, **kwargs):
                     ]
                 },
             )
+        if host == "himalayas.app" and request.url.params.get("q") == "product discovery":
+            return httpx.Response(
+                200,
+                json={
+                    "jobs": [
+                        {
+                            "guid": f"fixture-product-discovery-{index}",
+                            "title": title,
+                            "companyName": "Product discovery fixture",
+                            "applicationLink": f"https://himalayas.app/companies/fixture/jobs/discovery-{index}",
+                            "description": description,
+                            "categories": ["Product discovery"],
+                        }
+                        for index, (title, description) in enumerate(
+                            (
+                                (
+                                    "Growth Operations Specialist",
+                                    "<p>Responsibilities: Lead product discovery interviews.</p>",
+                                ),
+                                (
+                                    "Procurement Specialist",
+                                    "<p>Requirements: Product discovery is not required.</p>",
+                                ),
+                            )
+                        )
+                    ]
+                },
+            )
         if host == "remoteok.com":
             return httpx.Response(
                 200,

@@ -204,6 +204,48 @@ def test_aggregators_use_free_queries_for_specific_qa_skills_once():
     assert source_queries(full_budget.runtime()) == (*full_budget.source_queries, "manual qa", "qa")
 
 
+def test_non_qa_skill_queries_use_the_shared_budget_without_sending_custom_skills():
+    profile = SearchSpec(
+        role_keywords=["product manager"],
+        source_queries=["digital products"],
+        skill_keywords=[
+            "spectral topology mapping",
+            "дослідження продукту",
+            "product discovery",
+            "дизайн системы",
+            "ReactJS",
+        ],
+    ).runtime()
+    expected = ("digital products", "product manager", "product discovery", "design systems")
+    rows = [{"kind": kind, "enabled": True, "config": {}} for kind in ("himalayas", "remote_com")]
+    assert source_queries(profile) == expected
+    assert [source.queries for source in build_personal_sources(rows, profile)] == [expected] * 2
+    crowded = replace(profile, source_queries=tuple(f"custom query {index}" for index in range(8)))
+    assert source_queries(crowded) == (
+        *crowded.source_queries,
+        "product manager",
+        "product discovery",
+    )
+
+
+def test_preferences_api_round_trips_it_roles_and_skills_outside_the_catalog(api_world):
+    _, member, _, _, _ = api_world
+    roles = ["Product Manager", "Cognitive Infrastructure Cartographer"]
+    skills = ["Product Discovery", "spectral topology mapping"]
+    response = member.put(
+        "/api/search-profile",
+        json={
+            "expected_version": 0,
+            "profile": {"role_keywords": roles, "skill_keywords": skills},
+        },
+    )
+    assert response.status_code == 200
+    saved = member.get("/api/search-settings").json()["search_profile"]["profile"]
+    assert saved["role_keywords"] == [role.lower() for role in roles]
+    assert saved["skill_keywords"] == [skill.lower() for skill in skills]
+    assert saved["qa_title_fallback"] is False
+
+
 @pytest.mark.parametrize(
     "case", [c for c in BASELINE["cases"] if c["profile"] == "qa"], ids=lambda c: c["id"]
 )

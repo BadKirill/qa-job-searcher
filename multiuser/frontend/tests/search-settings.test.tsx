@@ -356,10 +356,11 @@ test("CV preview adds only checked suggestions to existing criteria and keeps pr
   expect(screen.getByText("Подтверждённых формулировок для подстановки пока нет.")).toBeVisible();
   rerender(<SearchSettings section="criteria" cvFacts={facts} />);
   const preview = screen.getByText("Заполнить из CV").closest("details")!;
-  const skill = within(preview).getByRole("checkbox", { name: /^figma$/ });
+  const skill = within(preview).getByRole("checkbox", { name: /^figma$/i });
   await user.click(skill);
   expect(skill).not.toBeChecked();
-  await user.click(within(preview).getByRole("checkbox", { name: "figjam" }));
+  await user.click(within(preview).getByRole("checkbox", { name: /^figjam$/i }));
+  await user.click(within(preview).getByRole("checkbox", { name: "Design systems" }));
   await user.click(skill);
   await user.click(within(preview).getByRole("button", { name: "Добавить в черновик" }));
   expect(screen.getByLabelText("Названия ролей и синонимы")).toHaveValue("backend engineer, product designer");
@@ -394,6 +395,36 @@ test("QA suggestions support bulk and individual selection and merge only into t
   await user.click(preview.getByRole("button", { name: "Добавить в черновик" }));
   expect(screen.getByLabelText("Навыки и инструменты")).toHaveValue("regression testing, sql, manual testing, api testing, swagger");
   expect(api.calls.some((call) => call.path === "/api/search-profile" && call.body)).toBe(false);
+});
+
+test("profession suggestions respect the remaining places in an existing draft", async () => {
+  const existing = Array.from({ length: 198 }, (_, index) => `owned skill ${index}`);
+  preferencesServer({ search_profile: {
+    configured: true, version: 1, profile: { ...examples.developer, skill_keywords: existing },
+  } });
+  render(<SearchSettings section="criteria" cvFacts={[
+    { id: "role", kind: "role", source: "CV", text: "Product Manager" },
+    { id: "skills", source: "CV", text: "Skills: Product discovery" },
+  ]} />);
+  const user = userEvent.setup();
+  await ready();
+  await user.click(screen.getByText("Заполнить из CV"));
+  const preview = within(screen.getByText("Заполнить из CV").closest("details")!);
+  await user.click(preview.getByText(/^Дополнительные навыки по специальностям/));
+  const group = preview.getByRole("group", { name: "Управление продуктом" });
+  const extras = within(group).getAllByRole("checkbox");
+  const apply = preview.getByRole("button", { name: "Добавить в черновик" });
+  await user.click(extras[0]);
+  await user.click(extras[1]);
+  expect(apply).toBeDisabled();
+  expect(preview.getByText(/Снимите часть отметок/)).toBeVisible();
+  await user.click(preview.getByRole("button", { name: "Выбрать навыки до лимита" }));
+  expect(extras[0]).toBeChecked();
+  expect(extras[1]).not.toBeChecked();
+  await user.click(apply);
+  const skillTerms = (screen.getByLabelText("Навыки и инструменты") as HTMLInputElement).value.split(", ");
+  expect(skillTerms).toHaveLength(200);
+  expect(skillTerms).toEqual(expect.arrayContaining([...existing, "product discovery"]));
 });
 
 test("new accounts have an empty profile history", async () => {

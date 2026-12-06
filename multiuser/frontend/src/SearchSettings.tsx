@@ -319,9 +319,10 @@ function ProfileHistory({ onLoad, onAction }: {
   );
 }
 
-function CvCriteriaPreview({ facts, templates, onProfile, onApply }: {
+function CvCriteriaPreview({ facts, templates, draftSkills, onProfile, onApply }: {
   facts?: Fact[];
   templates: SearchTemplates;
+  draftSkills: string;
   onProfile?: () => void;
   onApply: (values: Record<string, string>) => void;
 }) {
@@ -333,10 +334,10 @@ function CvCriteriaPreview({ facts, templates, onProfile, onApply }: {
   const groups = fields.filter(([field]) => field in choices).map(([field, label]) => ({
     field, label, values: choices[field as keyof typeof choices], byDefault: true,
   })).filter(({ values }) => values.length);
-  if (!groups.length) return <p>Подтверждённых формулировок для подстановки пока нет.</p>;
   const extraGroups = relatedSkills.map(({ label, skills }) => ({
     label, field: "skill_keywords", values: skills, byDefault: false,
   }));
+  if (!groups.length && !extraGroups.length) return <p>Подтверждённых формулировок для подстановки пока нет.</p>;
   const isChecked = (field: string, value: string, byDefault: boolean) => checked[`${field}:${value}`] ?? byDefault;
   const extras = extraGroups.flatMap(({ values }) => values);
   const allExtrasChecked = extras.every((value) => isChecked("skill_keywords", value, false));
@@ -345,6 +346,20 @@ function CvCriteriaPreview({ facts, templates, onProfile, onApply }: {
     const chosen = values.filter((value) => isChecked(field, value, byDefault));
     if (chosen.length) (selected[field] ??= []).push(...chosen);
   }
+  const existing = draftSkills.split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
+  const selectedSkills = selected.skill_keywords ?? [];
+  const skillsOverflow = new Set([...existing, ...selectedSkills.map((value) => value.toLowerCase())]).size > termLimits.skill_keywords;
+  const extrasSet = new Set(extras);
+  const bulkSkills = new Set([...existing, ...selectedSkills.filter((value) => !extrasSet.has(value)).map((value) => value.toLowerCase())]);
+  const bulkOptions = new Set<string>();
+  for (const value of [...selectedSkills.filter((skill) => extrasSet.has(skill)), ...extras]) {
+    const key = value.toLowerCase();
+    if (bulkSkills.has(key) || bulkSkills.size < termLimits.skill_keywords) {
+      bulkSkills.add(key);
+      bulkOptions.add(value);
+    }
+  }
+  const limitedBulk = bulkOptions.size < extras.length;
   function renderGroup({ field, label, values, byDefault }: typeof extraGroups[number]) {
     return (
       <fieldset key={label} className="cv-criteria-group">
@@ -367,11 +382,13 @@ function CvCriteriaPreview({ facts, templates, onProfile, onApply }: {
         <summary>Дополнительные навыки по специальностям · {extras.length}</summary>
         <p>Отметьте навыки, которые хотите добавить в поиск.</p>
         <button type="button" className="button secondary" onClick={() => setChecked((current) => ({
-          ...current, ...Object.fromEntries(extras.map((value) => [`skill_keywords:${value}`, !allExtrasChecked])),
-        }))}>{allExtrasChecked ? "Снять выбор со всех дополнительных навыков" : "Выбрать все дополнительные навыки"}</button>
+          ...current, ...Object.fromEntries(extras.map((value) => [`skill_keywords:${value}`, !allExtrasChecked && bulkOptions.has(value)])),
+        }))}>{allExtrasChecked ? "Снять выбор со всех дополнительных навыков" : limitedBulk ? "Выбрать навыки до лимита" : "Выбрать все дополнительные навыки"}</button>
+        {limitedBulk && <p>В профиле можно сохранить до {termLimits.skill_keywords} навыков.</p>}
         {extraGroups.map(renderGroup)}
       </details>}
-      <button type="button" className="button secondary" disabled={!Object.keys(selected).length} onClick={() =>
+      {skillsOverflow && <p role="status">Снимите часть отметок, чтобы в черновике было до {termLimits.skill_keywords} навыков.</p>}
+      <button type="button" className="button secondary" disabled={!Object.keys(selected).length || skillsOverflow} onClick={() =>
         onApply(Object.fromEntries(Object.entries(selected).map(([field, values]) => [field, values.join(", ")]))) }>
         Добавить в черновик
       </button>
@@ -795,7 +812,7 @@ export function SearchSettings({
               </details>
               <details className="settings-presets" open={cvPreview} onToggle={(event) => setCvPreview(event.currentTarget.open)}>
                 <summary>Заполнить из CV</summary>
-                <CvCriteriaPreview facts={cvFacts} templates={presets} onProfile={onProfile}
+                <CvCriteriaPreview facts={cvFacts} templates={presets} draftSkills={terms.skill_keywords ?? ""} onProfile={onProfile}
                   onApply={(values) => {
                     setTerms((current) => ({ ...current, ...Object.fromEntries(
                       Object.entries(values).map(([field, value]) => [

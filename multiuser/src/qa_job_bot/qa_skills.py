@@ -10,9 +10,20 @@ def normalize_skill(value: str) -> str:
     return " ".join(re.sub(r"[^\w+#.]+|_", " ", normalized).split())
 
 
-CATALOG = json.loads(files("qa_job_bot").joinpath("qa_search_skills.json").read_text("utf-8"))
-QA_SKILL_GROUPS = tuple(tuple(terms) for group in CATALOG["groups"] for terms in group["skills"])
-QA_DISCOVERY_SKILLS = {normalize_skill(skill) for skill in CATALOG["discovery"]}
+DATA = files("qa_job_bot")
+QA_CATALOG = json.loads(DATA.joinpath("qa_search_skills.json").read_text("utf-8"))
+PROFESSION_CATALOG = json.loads(DATA.joinpath("profession_search_skills.json").read_text("utf-8"))
+SEARCH_SKILL_GROUPS = tuple(
+    tuple(terms)
+    for catalog in (QA_CATALOG, PROFESSION_CATALOG)
+    for group in catalog["groups"]
+    for terms in group["skills"]
+)
+DISCOVERY_SKILLS = {
+    normalize_skill(skill)
+    for catalog in (QA_CATALOG, PROFESSION_CATALOG)
+    for skill in catalog["discovery"]
+}
 
 LIST_SEPARATOR = r"(?:\s*[,/&]\s*(?:(?:and|or|и|или|та|або|й)\s+)?|\s+(?:and|or|и|или|та|або|й)\s+)"
 TEST_LISTS = tuple(
@@ -23,7 +34,7 @@ TEST_LISTS = tuple(
         ),
         suffix,
     )
-    for suffix, values in CATALOG["testing_lists"].items()
+    for suffix, values in QA_CATALOG["testing_lists"].items()
     for qualifiers in ("|".join(map(re.escape, sorted(values, key=len, reverse=True))),)
     for ending in (r"(?:testing|tests?)" if suffix == "testing" else suffix,)
 )
