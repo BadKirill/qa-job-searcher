@@ -12,4 +12,10 @@ channels = [
   "job_web3",
   "cryptoheadhunter",
   "holder_job_devs",
+  "forallqa",
+  "qavacant",
+  "qajoboffer",
+  "testerrjob",
+  "qa_work",
+  "qamatch",
 ]

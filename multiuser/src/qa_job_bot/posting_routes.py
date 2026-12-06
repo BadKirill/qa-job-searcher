@@ -1,3 +1,4 @@
+import re
 from typing import Annotated
 from urllib.parse import urlunsplit
 
@@ -9,7 +10,7 @@ from qa_job_bot.posting_details import (
     MAX_DESCRIPTION,
     MIN_DESCRIPTION,
     description_text,
-    fetch_posting,
+    fetch_public_posting,
 )
 from qa_job_bot.preferences_routes import PersonalStore
 from qa_job_bot.search_models import StrictInput
@@ -18,7 +19,29 @@ from qa_job_bot.source_links import https_parts, posting_link
 
 
 class PostingPreview(StrictInput):
-    url: Annotated[str, Field(min_length=1, max_length=2048)]
+    url: Annotated[str, Field(max_length=2048)] = ""
+    text: Annotated[str, Field(max_length=MAX_DESCRIPTION)] = ""
+
+
+PASTED_FIELDS = {
+    "title": r"название(?: вакансии)?|должность|job title|title|position",
+    "company": r"компания|работодатель|company|employer",
+    "location": r"локация|место работы|location",
+}
+
+
+def pasted_posting(value):
+    description = description_text(value)
+    fields = {}
+    for key, labels in PASTED_FIELDS.items():
+        match = re.search(rf"^(?:{labels})\s*[:：]\s*([^\n]+)", description, re.I | re.M)
+        fields[key] = match[1].strip()[:240] if match else ""
+    if not fields["title"] and not fields["company"]:
+        first = description.partition("\n")[0]
+        match = re.fullmatch(r"(.{2,100}?)\s+(?:at|в)\s+(.{2,100})", first, re.I)
+        if match:
+            fields["title"], fields["company"] = match.groups()
+    return {**fields, "description": description}
 
 
 class ManualContent(StrictInput):
@@ -85,14 +108,18 @@ def register_posting_routes(app):
     @app.post("/api/manual-jobs/preview")
     async def preview_job(data: PostingPreview, request: Request, store: PersonalStore):
         url = data.url.strip()
-        if not url:
+        text = data.text.strip()
+        if not (url or text):
             raise field_error("url", "Введите ссылку.")
-        try:
-            https_parts(url)
-        except ValueError as error:
-            raise field_error("url", str(error)) from None
+        if url:
+            try:
+                https_parts(url)
+            except ValueError as error:
+                raise field_error("url", str(error)) from None
         store.reserve_posting_preview()
-        result = await fetch_posting(url, source_factory(request))
+        if text:
+            return {"posting": None, "job": {**pasted_posting(text), "url": url}}
+        result = await fetch_public_posting(url, source_factory(request))
         return {"posting": result.public_status(), "job": result.job}
 
     @app.post("/api/manual-jobs", status_code=201)

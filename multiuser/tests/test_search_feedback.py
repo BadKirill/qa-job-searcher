@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date
 
 import httpx
@@ -310,6 +311,248 @@ def test_search_reasons_require_an_affirmative_skill():
     assert not any("python" in reason for reason in result.reasons)
 
 
+@pytest.mark.parametrize(
+    ("title", "description", "reason"),
+    [
+        ("Product/Designer", "", "роль: product designer"),
+        ("User Experience Designer", "", "смежная роль: user experience designer"),
+        ("Interaction Designer", "", "смежная роль: interaction designer"),
+        ("Product Design Lead", "", "смежная роль: product design lead"),
+        (
+            "Digital Designer",
+            "Map user journeys. Create prototypes.",
+            "смежная роль: user journeys, prototypes",
+        ),
+        (
+            "Дизайнер",
+            "Проектировать интерфейсы. Создавать прототипы.",
+            "смежная роль: прототипы, интерфейсы",
+        ),
+        ("Digital Designer", "Maintain our component library.", "смежная роль: component library"),
+        (
+            "Digital Designer",
+            "Collaborate with designers who map user journeys and create prototypes.",
+            None,
+        ),
+        ("Digital Designer", "Requirements:\nFigma and user journeys.", None),
+        ("Digital Designer", "Requirements:\nMap user journeys. Create prototypes.", None),
+        ("Digital Designer", "Design system experience is not required. Create prototypes.", None),
+        ("Marketing Designer", "Map user journeys. Create prototypes.", None),
+        ("Frontend Engineer", "Map user journeys. Create prototypes.", None),
+        ("UX Researcher", "Run usability tests and conduct user research.", None),
+    ],
+)
+def test_product_design_uses_related_titles_and_owned_duties(title, description, reason):
+    search = SearchSpec(role_keywords=["product designer"], remote_place_ids=["city:ge-tbilisi"])
+    result = match_job(vacancy(title=title, description=description), search.runtime())
+    assert result.accepted is (reason is not None)
+    if reason:
+        assert result.reasons[0] == reason
+    else:
+        assert result.rejection == "role"
+
+
+def test_adjacent_roles_rank_below_equal_direct_matches_and_pass_the_same_filters():
+    search = SearchSpec(
+        role_keywords=["product designer"],
+        working_languages=["en"],
+        remote_place_ids=["city:ge-tbilisi"],
+        excluded_title_keywords=["lead"],
+    ).runtime()
+    direct = vacancy(title="Product Designer", description="Working language: English.")
+    adjacent = vacancy(title="Interaction Designer", description=direct.description)
+    assert match_job(direct, search).score > match_job(adjacent, search).score
+    assert match_job(adjacent, search).accepted
+    denied = (
+        (vacancy(title="Lead Interaction Designer", description=direct.description), "excluded"),
+        (
+            vacancy(title=adjacent.title, location="US only", description=direct.description),
+            "geography",
+        ),
+        (vacancy(title=adjacent.title, description="Working language: Russian."), "language"),
+    )
+    for job, reason in denied:
+        assert match_job(job, search).rejection == reason
+
+
+def test_semantic_skill_evidence_scores_an_equivalent_once_and_preserves_negation():
+    search = SearchSpec(
+        role_keywords=["product designer"],
+        skill_keywords=["design systems", "design system", "prototyping", "figma"],
+    )
+    job = vacancy(
+        title="Product Designer",
+        description="Maintain our design-system. Create prototypes. Figma is not required.",
+    )
+    result = match_job(job, search.runtime())
+    assert "навыки: design system, prototypes" in result.reasons
+    assert (
+        result.score
+        == match_job(job, SearchSpec(role_keywords=["product designer"]).runtime()).score + 6
+    )
+
+
+@pytest.mark.parametrize(
+    ("roles", "title", "description", "expected"),
+    [
+        (["manual qa"], "Test Analyst", "Run exploratory testing.", True),
+        (["manual qa"], "Test Analyst", "Write automated tests.", True),
+        (["qa automation"], "Software Quality Specialist", "Own test automation.", True),
+        (["qa automation"], "Manufacturing Quality Engineer", "Run factory audits.", False),
+        (["data analyst"], "Insights Specialist", "We’re hiring a Data Analyst.", True),
+        (
+            ["data analyst"],
+            "Insights Specialist",
+            "We’re hiring a Data Analyst.\nResponsibilities:\nAnalyze experiments.",
+            True,
+        ),
+        (["data analyst"], "Support Specialist", "Collaborate with a Data Analyst.", False),
+        (["data analyst"], "Support Specialist", "Requirements:\nAs a Data Analyst.", False),
+        (["data analyst"], "Assistant", "We are hiring a Data Analyst.", False),
+    ],
+)
+def test_adjacent_roles_require_professional_evidence(roles, title, description, expected):
+    profile = SearchSpec(role_keywords=roles).runtime()
+    result = match_job(vacancy(title=title, description=description), profile)
+    assert result.accepted is expected
+    assert result.rejection == (None if expected else "role")
+
+
+def test_individual_focus_and_skill_matches_raise_score_without_a_required_combination():
+    profile = SearchSpec(
+        role_keywords=["product designer"],
+        focus_qa_keywords=["design system", "component library", "user flows"],
+        skill_keywords=["figma", "wireframing"],
+    ).runtime()
+    descriptions = [
+        "Design a new product.",
+        "Maintain component libraries.",
+        "Maintain a component library.\nCreate wireframes in Figma.",
+        "Maintain a component library.\nCreate wireframes in Figma.\nMap user journeys.",
+    ]
+    scores = [
+        match_job(vacancy(title="Product Designer", description=text), profile).score
+        for text in descriptions
+    ]
+    assert scores == [60, 80, 86, 91]
+
+
+def test_appending_roles_and_skills_adds_independent_matches():
+    original = SearchSpec(
+        role_keywords=["ui ux engineer"],
+        skill_keywords=["figma"],
+        working_languages=["ru"],
+        remote_place_ids=["city:rs-belgrade"],
+        min_score=100,
+    )
+    expanded = original.model_copy(
+        update={
+            "role_keywords": [*original.role_keywords, "backend engineer"],
+            "skill_keywords": [*original.skill_keywords, "prototyping", "playwright"],
+        }
+    )
+    jobs = {
+        "normalized_title": vacancy(
+            title="Backend Engineer / UI/UX Engineer", description="Frontend only."
+        ),
+        "previous_skill": vacancy(title="Graphics Specialist", tags=("Figma",)),
+        "new_role": vacancy(title="Backend Engineer"),
+        "skill_alias": vacancy(title="Service Designer", description="Create prototypes."),
+        "new_skill": vacancy(title="Release Specialist", tags=("Playwright",)),
+        "negated": vacancy(title="Support Specialist", description="We do not use Playwright."),
+        "unrelated": vacancy(title="Coordinator", description="Coordinate research."),
+        "restricted": vacancy(title="Web Specialist", description="Playwright. USA only."),
+        "language": vacancy(
+            title="Review Specialist", description="Playwright. Working language: Ukrainian."
+        ),
+    }
+
+    def matches(profile):
+        return {key: match_job(job, profile.runtime()) for key, job in jobs.items()}
+
+    before, after = matches(original), matches(expanded)
+    assert {key for key, result in before.items() if result.accepted} == {
+        "normalized_title",
+        "previous_skill",
+    }
+    assert {key for key, result in after.items() if result.accepted} == {
+        "normalized_title",
+        "previous_skill",
+        "new_role",
+        "skill_alias",
+        "new_skill",
+    }
+    assert after["normalized_title"].reasons[0] == "роль: ui ux engineer"
+    assert "навыки: prototypes" in after["skill_alias"].reasons
+    assert after["new_role"].score > after["new_skill"].score
+    assert after["negated"].rejection == "role"
+    assert after["restricted"].rejection == "geography"
+    assert after["language"].rejection == "language"
+
+
+@pytest.mark.parametrize(
+    ("title", "place", "description", "accepted"),
+    [
+        ("QA Engineer", "United States", "", True),
+        ("QA Engineer", "United States only", "", False),
+        ("QA Engineer", "Remote", "Только США.", False),
+        ("QA Engineer · USA only", "", "Test our web application.", False),
+        ("QA Engineer", "", "Our US team works on customer platforms.", True),
+        ("QA Engineer", "Worldwide", "Candidates can work from Germany or anywhere.", True),
+        ("QA Engineer", "", "Working language: Ukrainian.", False),
+        ("QA Engineer", "", "The team is building a new internal tool.", True),
+    ],
+)
+def test_qa_keeps_uncertain_matches_and_proven_restrictions(title, place, description, accepted):
+    profile = SearchSpec(
+        role_keywords=["qa engineer"],
+        remote_place_ids=["city:rs-belgrade"],
+        working_languages=["ru"],
+        min_score=99,
+    ).runtime()
+    result = match_job(vacancy(title=title, location=place, description=description), profile)
+    assert result.accepted is accepted
+    if accepted:
+        assert "слабое совпадение по критериям" in result.reasons
+
+
+def test_missing_workplace_from_ats_is_uncertain_and_office_only_is_excluded():
+    profile = SearchSpec(role_keywords=["qa engineer"], remote_place_ids=["city:rs-belgrade"])
+    missing = vacancy(title="QA Engineer", workplace_type="", remote=False, location="Belgrade")
+    result = match_job(missing, profile.runtime())
+    assert result.accepted and result.location_code == "workplace_unconfirmed"
+    visit = replace(missing, description="Fully remote. On-site only for quarterly meetings.")
+    assert match_job(visit, profile.runtime()).accepted
+    for text in ("On-site only.", "No remote work for this role."):
+        result = match_job(replace(missing, description=text), profile.runtime())
+        assert result.rejection == "workplace"
+
+
+@pytest.mark.parametrize(
+    ("title", "text", "accepted"),
+    [
+        ("Software Engineer", "Build responsive web interfaces.\nUse React.", True),
+        ("Software Engineer", "Build services that power this product.", False),
+        ("Software Engineer", "Coordinate with staff who build responsive interfaces.", False),
+        ("Software Engineer", "Requirements:\nBuild responsive web interfaces.", False),
+        ("Software Engineer", "Requirements:\n- Build responsive web interfaces.", False),
+        ("Software Engineer", "Do not build responsive web interfaces.", False),
+        ("Data Analyst", "Build responsive web interfaces.", False),
+        ("Marketing Engineer", "Build responsive web interfaces.", False),
+    ],
+)
+def test_generic_title_matches_a_configured_priority_found_in_its_own_duties(title, text, accepted):
+    profile = SearchSpec(
+        role_keywords=["frontend engineer"],
+        focus_qa_keywords=["responsive design"],
+        skill_keywords=["react"],
+    ).runtime()
+    result = match_job(vacancy(title=title, description=text), profile)
+    assert result.accepted is accepted
+    if accepted:
+        assert "смежная роль: responsive web interfaces" in result.reasons
+
+
 def test_named_revisions_are_immutable_and_activation_protects_against_aba(pg_store):
     configure(pg_store)
     initial = pg_store.preferences()["search_profile"]
@@ -362,7 +605,10 @@ def test_named_revisions_are_immutable_and_activation_protects_against_aba(pg_st
     assert pg_store.complete_search(old_run, "worker", [batch(old_run, [vacancy()])])
     assert not pg_store.search_run(old_run["id"])["published"]
     assert pg_store.list_jobs("active", 1, run_id=old_run["id"])["total"] == 1
-    assert pg_store.search_profile_history()[-1]["deleted"]
+    assert not any(
+        row["variant_id"] == another["saved_variant_id"]
+        for row in pg_store.search_profile_history()
+    )
 
 
 def test_settings_and_import_api_exposes_validation_and_scopes(api_world):

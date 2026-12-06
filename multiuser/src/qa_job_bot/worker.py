@@ -23,7 +23,9 @@ from qa_job_bot.document_policy import (
     validate_draft,
     validate_review,
 )
+from qa_job_bot.job_details import extract_details
 from qa_job_bot.maintenance import active as maintenance_active
+from qa_job_bot.models import canonical_text
 from qa_job_bot.openai_config import OpenAIConfigurationError, OpenAISettings
 from qa_job_bot.personal_files import checked_path, owner_root, private_directory
 from qa_job_bot.pg_store import PostgresStore
@@ -31,6 +33,7 @@ from qa_job_bot.posting_details import (
     PublicPostingSearch,
     check_result,
     fetch_posting,
+    fetch_public_posting,
     known_posting_link,
     remote_com_original,
     remote_com_posting_key,
@@ -137,7 +140,7 @@ class Worker:
                         timeout=Settings.from_env(require_token=False).http_timeout_seconds
                     )
                     batches = await pipeline.fetch(task["payload"]["search_inputs"])
-                    self.store.complete_search(task, self.id, batches)
+                    await asyncio.to_thread(self.store.complete_search, task, self.id, batches)
                 elif (
                     task["kind"] == "search"
                     and isinstance(self.store, PostgresStore)
@@ -254,7 +257,58 @@ class Worker:
         context.update(owner_id=owner, task_id=task["id"], kind=task["kind"], execution_id=self.id)
         return context
 
+    async def document_posting(self, task, context):
+        mode = context.get("posting_mode")
+        if not mode or context.get("document_source"):
+            return task
+        job = context["job"]
+        url = job.get("url") or ""
+        source = {"kind": "saved"}
+        if mode == "verify":
+            factory = getattr(self.search_pipeline, "client_factory", None) or (
+                lambda: SourceClient(timeout=8, max_requests=3, max_response=4 * 1024 * 1024)
+            )
+            remote_key = remote_com_posting_key(url)
+            direct = await remote_com_original(remote_key, factory) if remote_key else None
+            result = await fetch_public_posting(direct.url if direct else url, factory)
+            if result.status == "closed":
+                self.transition(task, "blocked", error=result.evidence)
+                return None
+            original = result.job
+            if (
+                not original
+                or original.get("description_quality") != "full"
+                or (
+                    sorted(canonical_text(original["title"]).split())
+                    != sorted(canonical_text(job["title"]).split())
+                )
+                or (
+                    not known_posting_link(url)
+                    and canonical_text(original["company"]) != canonical_text(job["company"])
+                )
+            ):
+                self.transition(
+                    task,
+                    "needs_input",
+                    result={"posting_confirmation": True},
+                    error="Оригинал недоступен или изменился. Проверьте сохранённое описание.",
+                )
+                return None
+            job = {
+                **job,
+                "url": result.url,
+                "description": original["description"],
+                "details": extract_details(original["description"], original["title"]),
+            }
+            source = {"kind": "original", "checked_at": result.checked_at, "url": result.url}
+        payload = self.store.prepare_document_posting(task["id"], self.id, job, source)
+        return {**task, "payload": payload} if payload else None
+
     async def document(self, task: dict) -> None:
+        context = self.task_context(task)
+        task = await self.document_posting(task, context)
+        if task is None:
+            return
         context = self.task_context(task)
         reference = context["template"].get("reference")
         if context["template"].get("style", {}).get("source_format") == "pdf" and not reference:

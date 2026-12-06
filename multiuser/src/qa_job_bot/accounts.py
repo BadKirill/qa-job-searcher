@@ -9,6 +9,8 @@ from uuid import uuid4
 
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
+from starlette.concurrency import run_in_threadpool
 
 from qa_job_bot import pg_schema as s
 from qa_job_bot.form_validation import field_error
@@ -22,6 +24,7 @@ WINDOW = 900
 DUMMY_HASH = password_hash("synthetic-invalid-password", "0" * 32)
 AUTH_ERROR = "Неверный логин или пароль."
 TOKEN_ERROR = "Ссылка недействительна или срок её действия истёк."
+WORKSPACE_ONBOARDING = "workspace_onboarding"
 
 
 @dataclass(frozen=True)
@@ -138,6 +141,25 @@ class Accounts:
         )
         return {"token": token, "csrf_token": csrf, "user": asdict(CurrentUser.from_row(user))}
 
+    def start_onboarding(self, connection, user_id):
+        connection.execute(s.settings.insert().values(user_id=user_id, key=WORKSPACE_ONBOARDING))
+
+    def onboarding_pending(self, user):
+        query = select(s.settings.c.key).where(
+            s.settings.c.user_id == user.id, s.settings.c.key == WORKSPACE_ONBOARDING
+        )
+        with self.database.transaction() as connection:
+            return connection.execute(query).scalar_one_or_none() is not None
+
+    def complete_onboarding(self, user):
+        with self.database.transaction() as connection:
+            self.actor(connection, user)
+            connection.execute(
+                delete(s.settings).where(
+                    s.settings.c.user_id == user.id, s.settings.c.key == WORKSPACE_ONBOARDING
+                )
+            )
+
     def setup(self, token, password, ip):
         self.rate_limit("setup", "bootstrap", ip)
         try:
@@ -155,6 +177,7 @@ class Accounts:
             connection.execute(
                 update(s.users).where(s.users.c.id == user["id"]).values(password_hash=hashed)
             )
+            self.start_onboarding(connection, user["id"])
             result = self.issue_session(connection, user)
         self.setup_file.unlink(missing_ok=True)
         return result
@@ -303,10 +326,10 @@ class Accounts:
         login, display_name = valid_identity(login, display_name)
         try:
             with self.database.transaction() as connection:
-                lock(connection)
+                pilot = lock(connection)
                 self.actor(connection, actor, admin=True)
-                guard_admission(connection)
                 user_id = str(uuid4())
+                guard_admission(connection, pilot, user_id, invited_by=actor.id)
                 connection.execute(
                     s.users.insert().values(id=user_id, login=login, display_name=display_name)
                 )
@@ -370,7 +393,7 @@ class Accounts:
         from qa_job_bot.pilot import guard_admission, lock
 
         with self.database.transaction() as connection:
-            lock(connection)
+            pilot = lock(connection)
             self.actor(connection, actor, admin=True)
             if user_id == actor.id:
                 raise StoreError("Нельзя отключить собственный аккаунт.", 409)
@@ -380,7 +403,7 @@ class Accounts:
             if target is None:
                 raise StoreError("Аккаунт не найден.", 404)
             if not disabled and target.disabled:
-                guard_admission(connection)
+                guard_admission(connection, pilot, user_id)
             connection.execute(
                 update(s.users).where(s.users.c.id == user_id).values(disabled=disabled)
             )
@@ -446,7 +469,17 @@ class Accounts:
                     .where(related.c.user_id == user["id"], related.c.used_at.is_(None))
                     .values(revoked_at=time.time())
                 )
-            return self.issue_session(connection, user) if kind == "invite" else None
+            if kind == "invite":
+                self.start_onboarding(connection, user["id"])
+                return self.issue_session(connection, user)
+            return None
+
+
+def session_revision(accounts, token, user_id):
+    current = accounts.session(token)
+    if current is None or current["user"].id != user_id:
+        return None
+    return PostgresStore(accounts.database, user_id).get_setting("revision", 0)
 
 
 async def account_changes(request, accounts, token, user_id):
@@ -461,13 +494,13 @@ async def account_changes(request, accounts, token, user_id):
         if maintenance_active(accounts.settings.data_dir):
             yield "event: maintenance\ndata: {}\n\n"
             return
-        current = accounts.session(token)
-        if current is None or current["user"].id != user_id:
-            yield "event: session-ended\ndata: {}\n\n"
-            return
         try:
-            revision = PostgresStore(accounts.database, user_id).get_setting("revision", 0)
+            revision = await run_in_threadpool(session_revision, accounts, token, user_id)
         except StoreError:
+            revision = None
+        except PoolTimeout:
+            return
+        if revision is None:
             yield "event: session-ended\ndata: {}\n\n"
             return
         if revision != previous:

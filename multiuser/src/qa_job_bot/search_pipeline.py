@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from qa_job_bot.matching import match_job
-from qa_job_bot.models import Job, utcnow
+from qa_job_bot.models import Job, MatchResult, utcnow
 from qa_job_bot.search_models import SearchSpec
 from qa_job_bot.source_catalog import build_personal_sources
 from qa_job_bot.source_http import (
@@ -17,10 +17,16 @@ from qa_job_bot.source_http import (
     source_error_code,
 )
 from qa_job_bot.sources.base import PartialSourceError
+from qa_job_bot.sources.design_feed import MAX_ORIGINALS, MAX_SHARDS, DesignFeedSource
+from qa_job_bot.sources.telegram_channel import is_telegram_vacancy
 from qa_job_bot.web_store import digest
 
 ADAPTER_VERSION = 2
-SOURCE_REQUEST_LIMITS = {"remote_com": 1024, "directory": 1024}
+SOURCE_REQUEST_LIMITS = {
+    "remote_com": 1024,
+    "directory": 1024,
+    "design_feed": 2 + MAX_SHARDS + MAX_ORIGINALS,
+}
 
 
 def source_key(source, queries=None):
@@ -33,10 +39,6 @@ def source_key(source, queries=None):
             **({"queries": queries} if queries is not None else {}),
         }
     )
-
-
-def source_queries(profile):
-    return list((profile.source_queries or profile.role_keywords)[:8])
 
 
 def load_job(data):
@@ -79,6 +81,8 @@ class SourceBatch:
     jobs: list[Job]
     fetched_at: str
     error: str | None = None
+    snapshot_date: str | None = None
+    closed_urls: frozenset[str] = frozenset()
 
 
 class PersonalSearchPipeline:
@@ -119,18 +123,28 @@ class PersonalSearchPipeline:
                 adapter = build_personal_sources([public], public_profile)[0]
                 try:
                     failure = None
-                    try:
-                        raw = await adapter.fetch(client)
-                    except PartialSourceError as error:
-                        raw, failure = error.jobs, source_error_code(error.cause)
-                    jobs = [normalize_public_job(job) for job in raw]
-                    return SourceBatch(source, jobs, utcnow().isoformat(), failure)
+                    raw = await adapter.fetch(client)
+                except PartialSourceError as error:
+                    raw, failure = error.jobs, source_error_code(error.cause)
                 except Exception as error:
-                    return SourceBatch(source, [], utcnow().isoformat(), source_error_code(error))
+                    raw, failure = [], source_error_code(error)
+                try:
+                    jobs = [normalize_public_job(job) for job in raw]
+                except ValueError as error:
+                    jobs, failure = [], source_error_code(error)
+                batch = SourceBatch(source, jobs, utcnow().isoformat(), failure)
+                if isinstance(adapter, DesignFeedSource):
+                    batch.snapshot_date = adapter.snapshot_date
+                    batch.closed_urls = frozenset(adapter.closed_urls)
+                return batch
 
         return await asyncio.gather(*(collect(source) for source in inputs["sources"]))
 
 
 def personal_match(job, source, profile, *, day=None):
+    if source["kind"] == "telegram" and not is_telegram_vacancy(
+        job.title, job.description, job.original_url
+    ):
+        return MatchResult(False, 0, [], "unknown", rejection="not_vacancy")
     local = replace(job, tags=(*job.tags, *source["config"].get("tags", [])))
     return match_job(local, profile, day=day)

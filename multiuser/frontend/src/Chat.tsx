@@ -9,6 +9,7 @@ export function Chat({
   templateId,
   jobId,
   documentKind,
+  verifyOriginal,
   revision,
   onGenerated,
   onClose,
@@ -17,6 +18,7 @@ export function Chat({
   templateId?: string;
   jobId?: string;
   documentKind?: "cv" | "cover_letter";
+  verifyOriginal?: boolean;
   revision: number;
   onGenerated?: () => void;
   onClose?: () => void;
@@ -125,6 +127,7 @@ export function Chat({
           language: documentKind === "cv" ? "en" : "auto",
           request_id: operationKey(operations.current, key),
           ...(conversationId ? { conversation_id: conversationId } : {}),
+          ...(verifyOriginal ? { posting_mode: "verify" } : {}),
           ...(snapshotId ? { snapshot_id: snapshotId } : {}),
         },
       });

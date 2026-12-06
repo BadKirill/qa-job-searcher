@@ -26,6 +26,8 @@ test("manual job takes an ATS preview, preserves user edits and uses the same re
   expect(get("Ссылка на вакансию")).toHaveAccessibleDescription("Введите ссылку.");
   expect(fetcher).not.toHaveBeenCalled();
   await user.type(get("Ссылка на вакансию"), original.url);
+  await user.click(within(dialog).getByRole("button", { name: "Вставить текст вакансии" }));
+  await user.click(within(dialog).getByRole("button", { name: "Заполнить вручную" }));
   await user.type(get("Компания"), "Название от пользователя");
   await user.click(within(dialog).getByRole("button", { name: "Получить предпросмотр" }));
   await screen.findByText("Проверьте данные объявления перед сохранением.");
@@ -78,6 +80,8 @@ test("manual preview recovers from a temporary error and a partial original pres
   const onClose = vi.fn();
   render(<ManualJob onSave={vi.fn()} onClose={onClose} />);
   await user.type(screen.getByLabelText("Ссылка на вакансию"), original.url);
+  await user.click(screen.getByRole("button", { name: "Вставить текст вакансии" }));
+  await user.click(screen.getByRole("button", { name: "Заполнить вручную" }));
   await user.type(screen.getByLabelText("Описание вакансии"), text);
   const preview = screen.getByRole("button", { name: "Получить предпросмотр" });
   await user.click(preview);
@@ -87,6 +91,57 @@ test("manual preview recovers from a temporary error and a partial original pres
   expect(screen.getByLabelText("Описание вакансии")).toHaveValue(text);
   await user.click(screen.getByRole("button", { name: "Отмена" }));
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+test("pasted text fills an editable vacancy without requiring a link", async () => {
+  const fetcher = vi.fn().mockResolvedValue(json({ posting: null, job: { ...original, url: "" } }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<ManualJob onSave={vi.fn()} onClose={vi.fn()} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Вставить текст вакансии" }));
+  const extract = screen.getByRole("button", { name: "Извлечь данные из текста" });
+  expect(extract).toBeDisabled();
+  await user.type(screen.getByLabelText("Текст вакансии"), text);
+  await user.click(extract);
+  expect(await screen.findByLabelText("Компания")).toHaveValue(original.company);
+  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ url: "", text });
+});
+
+test("previewing a second URL replaces fields from the previous vacancy", async () => {
+  const second = {
+    ...original, title: "Product Designer", company: "Design Studio",
+    url: "https://example.test/design", location: "", description: "Design accessible workflows for product teams and customers.",
+  };
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(json({ posting, job: original }))
+    .mockResolvedValueOnce(json({ posting: { ...posting, url: second.url }, job: second })));
+  render(<ManualJob onSave={vi.fn()} onClose={vi.fn()} />);
+  const user = userEvent.setup();
+  const url = screen.getByLabelText("Ссылка на вакансию");
+  const preview = screen.getByRole("button", { name: "Получить предпросмотр" });
+  await user.type(url, original.url);
+  await user.click(preview);
+  expect(await screen.findByLabelText("Название вакансии")).toHaveValue(original.title);
+  await user.clear(url);
+  await user.type(url, second.url);
+  await user.click(preview);
+  expect(screen.getByLabelText("Название вакансии")).toHaveValue(second.title);
+  expect(screen.getByLabelText("Компания")).toHaveValue(second.company);
+  expect(screen.getByLabelText("Локация")).toHaveValue("");
+  expect(screen.getByLabelText("Описание вакансии")).toHaveValue(second.description);
+});
+
+test("document waiting for its original uses saved text only after a separate click", async () => {
+  const job = makeJob("original-required", { ...original, manual_version: 1 });
+  const task = makeTask({ job_id: job.id, status: "needs_input", result: { posting_confirmation: true } });
+  const fetcher = vi.fn().mockResolvedValue(json({}));
+  vi.stubGlobal("fetch", fetcher);
+  render(<JobCard {...cardProps()} job={job} tasks={[task]} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Сделать CV" }));
+  expect(JSON.parse(fetcher.mock.calls[0][1].body).posting_mode).toBe("verify");
+  await user.click(screen.getByRole("button", { name: "Создать по сохранённому описанию" }));
+  expect(JSON.parse(fetcher.mock.calls[1][1].body).posting_mode).toBe("saved");
 });
 
 const cardProps = () => ({
@@ -197,6 +252,8 @@ test("adding from an empty manual page refreshes the current list with no search
   render(<Jobs personal tab="manual" hasTemplate={false} onProfile={vi.fn()} onTask={vi.fn()} revision={1} tasks={[]} />);
   await screen.findByText("Добавленных вручную вакансий пока нет");
   await user.click(screen.getByRole("button", { name: "Добавить вакансию" }));
+  await user.click(screen.getByRole("button", { name: "Вставить текст вакансии" }));
+  await user.click(screen.getByRole("button", { name: "Заполнить вручную" }));
   await user.type(screen.getByLabelText("Название вакансии"), original.title);
   await user.type(screen.getByLabelText("Компания"), original.company);
   await user.type(screen.getByLabelText("Описание вакансии"), original.description);

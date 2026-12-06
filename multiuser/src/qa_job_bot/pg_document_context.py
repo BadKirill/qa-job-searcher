@@ -1,7 +1,7 @@
 import copy
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from qa_job_bot import pg_schema as s
 from qa_job_bot.pg_access import OwnedRepository
@@ -125,6 +125,7 @@ class PersonalDocumentContext(OwnedRepository):
         snapshot_id=None,
         run_id=None,
         conversation_id=None,
+        posting_mode=None,
     ):
         request = {"operation": "document", "job_id": job_id, "kind": kind, "language": language}
         request.update(
@@ -138,6 +139,8 @@ class PersonalDocumentContext(OwnedRepository):
                 if value
             }
         )
+        if posting_mode:
+            request["posting_mode"] = posting_mode
         with self.write() as connection:
             prior = self.requested_id(connection, request_id, request)
             if prior:
@@ -169,8 +172,9 @@ class PersonalDocumentContext(OwnedRepository):
                 )
             if (
                 pinned["job"].get("manual_version")
-                and len(pinned["job"].get("description", "")) < MIN_DESCRIPTION
-            ):
+                and posting_mode != "verify"
+                or posting_mode == "saved"
+            ) and len(pinned["job"].get("description", "")) < MIN_DESCRIPTION:
                 raise StoreError("Добавьте описание вакансии перед генерацией.", 409)
             messages = self.recent_messages(connection, conversation["id"], limit=16)
             template = self.active_document_template(connection)
@@ -183,6 +187,8 @@ class PersonalDocumentContext(OwnedRepository):
                     message["text"] for message in messages if message["role"] == "user"
                 ][-8:],
             }
+            if posting_mode:
+                context["posting_mode"] = posting_mode
             task_id = self.enqueue_in(
                 connection,
                 kind,
@@ -192,6 +198,23 @@ class PersonalDocumentContext(OwnedRepository):
                 request,
             )
             return self.task_data(connection, task_id)
+
+    def prepare_document_posting(self, task_id, worker_id, job, source):
+        with self.write() as connection:
+            lease = self.live_lease(task_id, worker_id)
+            row = connection.execute(
+                select(s.tasks.c.payload)
+                .where(*lease, s.tasks.c.status == "running")
+                .with_for_update()
+            ).scalar_one_or_none()
+            if row is None:
+                return None
+            context = row["context"]
+            if not context.get("document_source"):
+                row = {**row, "context": {**context, "job": job, "document_source": source}}
+                connection.execute(update(s.tasks).where(*lease).values(payload=row))
+                self.touch(connection)
+            return row
 
     def enqueue_personal_message(self, conversation_id, text, request_id):
         request = {"operation": "chat", "conversation_id": conversation_id, "text": text}

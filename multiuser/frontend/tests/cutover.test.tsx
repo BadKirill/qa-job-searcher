@@ -95,16 +95,16 @@ it("does not let an older bootstrap response replace the maintenance screen", as
   ).toBeInTheDocument();
 });
 
-it.each(["not_started", "pair", "cohort"])(
-  "shows the actual pilot phase %s without offering a verification shortcut",
-  async (phase) => {
+it.each([["not_started", null], ["pair", 2], ["pair", 3], ["cohort", 20]])(
+  "shows the pilot phase %s with limit %s without offering a verification shortcut",
+  async (phase, limit) => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
         new Response(
           JSON.stringify({
             phase,
-            limit: phase === "not_started" ? null : phase === "pair" ? 2 : 20,
+            limit,
             reserved: 2,
             pair_verified: phase === "cohort",
           }),
@@ -116,7 +116,7 @@ it.each(["not_started", "pair", "cohort"])(
       await screen.findByText("Закрытый пилот ещё не подготовлен.");
     else {
       await screen.findByText(
-        `Зарезервировано мест: 2 из ${phase === "pair" ? 2 : 20}.`,
+        `Зарезервировано мест: 2 из ${limit}.`,
       );
       expect(
         screen.getByText(

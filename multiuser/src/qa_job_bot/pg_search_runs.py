@@ -1,5 +1,7 @@
 import copy
+from collections import Counter
 from dataclasses import replace
+from datetime import timedelta
 from uuid import uuid4
 
 from sqlalchemy import func, select, update
@@ -9,12 +11,30 @@ from qa_job_bot import pg_schema as s
 from qa_job_bot.models import utcnow
 from qa_job_bot.pg_access import OwnedRepository, upsert
 from qa_job_bot.pg_jobs import PublicJobRepository, public_payload
-from qa_job_bot.search_models import SearchSpec
-from qa_job_bot.search_pipeline import load_job, personal_match, source_key, source_queries
+from qa_job_bot.posting_details import last_confirmed_posting, posting_observation_key
+from qa_job_bot.search_models import AGGREGATORS, SearchSpec
+from qa_job_bot.search_pipeline import load_job, personal_match, source_key
+from qa_job_bot.source_catalog import source_queries
 from qa_job_bot.source_http import MAX_RUN_SOURCES
 from qa_job_bot.source_links import ATS_KINDS
-from qa_job_bot.web_store import StoreError
+from qa_job_bot.web_store import StoreError, digest
 from qa_job_bot.work_time import display_work_time
+
+WINDOWED_SOURCES = {*AGGREGATORS, "remote_ok", "telegram"}
+
+
+def search_card(job, source, result, profile, day, freshness="fresh"):
+    return {
+        "job": public_payload(job),
+        "source": source,
+        "freshness": freshness,
+        "fetched_at": source["fetched_at"],
+        "location_status": result.location_status,
+        "location_code": result.location_code,
+        "work_time": display_work_time(job.description, profile.availability, day),
+        "score": result.score,
+        "reasons": result.reasons,
+    }
 
 
 class PersonalSearchRuns(OwnedRepository):
@@ -31,13 +51,14 @@ class PersonalSearchRuns(OwnedRepository):
         state = self.preferences_in(connection)
         if not state["search_profile"]["configured"]:
             raise StoreError("Сначала настройте профиль поиска в разделе «Настройки поиска».", 409)
-        sources = [row for row in state["sources"]["items"] if row["enabled"]]
-        if not sources or any(not source["valid"] for source in sources):
+        sources = [row for row in state["sources"]["items"] if row["enabled"] and row["valid"]]
+        if not sources:
             raise StoreError("Настройте и включите источники в разделе «Настройки поиска».", 409)
         if len(sources) > MAX_RUN_SOURCES:
             raise StoreError("В одном поиске можно включить не более 128 источников.", 409)
         inputs = {
             "profile_version": state["search_profile"]["version"],
+            "profile_name": state["search_profile"].get("name"),
             "profile_id": state["search_profile"]["id"],
             "profile_generation": state["search_profile"]["generation"],
             "sources_version": state["sources"]["version"],
@@ -140,19 +161,63 @@ class PersonalSearchRuns(OwnedRepository):
                 "has_more": len(ids) > 20,
             }
 
+    def recent_source_fetches(self, connection, sources, now):
+        wanted = {
+            source["id"]: source["key"] for source in sources if source["kind"] in WINDOWED_SOURCES
+        }
+        if not wanted:
+            return {}
+        fetches = {}
+        recent_runs = connection.execute(
+            select(s.search_runs.c.payload)
+            .where(
+                self.owned(s.search_runs),
+                s.search_runs.c.completed_at >= now - timedelta(days=7),
+                s.search_runs.c.payload["published"].as_boolean().is_(True),
+            )
+            .order_by(s.search_runs.c.completed_at.desc())
+            .limit(5)
+        ).scalars()
+        for run in recent_runs:
+            for source in run.get("sources", []):
+                if source["count"] and wanted.get(source["id"]) == source["key"]:
+                    fetches[source["fetch_id"]] = source
+                    wanted.pop(source["id"])
+        return fetches
+
+    def saved_public_candidates(self, connection, sources, omitted, now):
+        fetches = self.recent_source_fetches(connection, sources, now)
+        if not fetches:
+            return
+        checks = self.setting(connection, "posting_checks", {})
+        rows = connection.execute(
+            select(s.jobs.c.id, s.jobs.c.payload, s.source_fetch_jobs.c.fetch_id)
+            .join(s.source_fetch_jobs, s.source_fetch_jobs.c.job_id == s.jobs.c.id)
+            .where(s.source_fetch_jobs.c.fetch_id.in_(fetches), s.jobs.c.id.not_in(omitted))
+            .order_by(s.jobs.c.last_seen_at.desc(), s.jobs.c.id, s.source_fetch_jobs.c.fetch_id)
+            .limit(1000)
+        )
+        for job_id, payload, fetch_id in rows:
+            observation = checks.get(posting_observation_key(job_id, digest(payload)), {})
+            if last_confirmed_posting(observation).get("status") != "closed":
+                yield job_id, load_job(payload), fetches[fetch_id]
+
     def complete_search(self, task, worker_id, batches):
         inputs = task["payload"]["search_inputs"]
         profile = SearchSpec.model_validate(inputs["profile"]).runtime()
+        now = utcnow()
+        results = [
+            [personal_match(job, batch.source, profile, day=now.date()) for job in batch.jobs]
+            for batch in batches
+        ]
         with self.write() as connection:
             live = (
                 connection.execute(
-                    select(s.tasks)
-                    .where(
+                    select(s.tasks).where(
                         *self.live_lease(task["id"], worker_id),
                         s.tasks.c.kind == "search",
                         s.tasks.c.status == "running",
                     )
-                    .with_for_update()
                 )
                 .mappings()
                 .first()
@@ -182,10 +247,17 @@ class PersonalSearchRuns(OwnedRepository):
             ) or any(batch.source not in inputs["sources"] for batch in batches):
                 raise StoreError("Источники не соответствуют входу поиска.", 409)
             matches, sources, seen, ats_seen = {}, [], set(), set()
+            rejected = {}
+            closed_by_source = {}
             source_order = {batch.source["id"]: index for index, batch in enumerate(batches)}
-            now = utcnow()
-            for batch in sorted(batches, key=lambda batch: batch.source["kind"] not in ATS_KINDS):
+            ordered_batches = sorted(
+                zip(batches, results, strict=True),
+                key=lambda pair: pair[0].source["kind"] not in ATS_KINDS,
+            )
+            for batch, batch_results in ordered_batches:
                 source = batch.source
+                if batch.closed_urls:
+                    closed_by_source[source["id"]] = batch.closed_urls
                 fetch_id = str(uuid4())
                 info = {
                     "id": source["id"],
@@ -200,6 +272,8 @@ class PersonalSearchRuns(OwnedRepository):
                     "cached": False,
                     "count": len(batch.jobs),
                 }
+                if batch.snapshot_date is not None:
+                    info["snapshot_date"] = batch.snapshot_date
                 sources.append(info)
                 connection.execute(
                     s.source_fetches.insert().values(
@@ -218,32 +292,24 @@ class PersonalSearchRuns(OwnedRepository):
                 PublicJobRepository(self.database).save(
                     connection, jobs, canonical_source=source, fetched_at=batch.fetched_at
                 )
-                for job in jobs:
+                if jobs:
                     connection.execute(
-                        insert(s.source_fetch_jobs)
-                        .values(fetch_id=fetch_id, job_id=job.fingerprint)
-                        .on_conflict_do_nothing()
+                        insert(s.source_fetch_jobs).on_conflict_do_nothing(),
+                        [{"fetch_id": fetch_id, "job_id": job.fingerprint} for job in jobs],
                     )
+                for job, result in zip(jobs, batch_results, strict=True):
                     seen.add(job.fingerprint)
                     if source["kind"] in ATS_KINDS:
                         ats_seen.add(job.fingerprint)
-                    elif source["kind"] == "telegram" and job.fingerprint in ats_seen:
+                    elif (
+                        source["kind"] in {"telegram", "design_feed"}
+                        and job.fingerprint in ats_seen
+                    ):
                         continue
-                    result = personal_match(job, source, profile, day=now.date())
+                    if result.rejection:
+                        rejected.setdefault(job.fingerprint, result.rejection)
                     if result.accepted:
-                        card = {
-                            "job": public_payload(job),
-                            "source": info,
-                            "freshness": "fresh",
-                            "fetched_at": batch.fetched_at,
-                            "location_status": result.location_status,
-                            "location_code": result.location_code,
-                            "work_time": display_work_time(
-                                job.description, profile.availability, now.date()
-                            ),
-                            "score": result.score,
-                            "reasons": result.reasons,
-                        }
+                        card = search_card(job, info, result, profile, now.date())
                         if (
                             job.fingerprint not in matches
                             or result.score > matches[job.fingerprint]["score"]
@@ -268,6 +334,8 @@ class PersonalSearchRuns(OwnedRepository):
                 source = source_map.get(provenance.get("id"))
                 if not source or provenance.get("key") != source_key(source):
                     continue
+                if old["job"].get("url") in closed_by_source.get(source["id"], ()):
+                    continue
                 result = personal_match(load_job(old["job"]), source, profile, day=now.date())
                 if result.accepted:
                     matches[job_id] = {
@@ -281,6 +349,19 @@ class PersonalSearchRuns(OwnedRepository):
                         ),
                         "freshness": "retained" if infos[source["id"]]["error"] else "unconfirmed",
                     }
+            if not all_sources_failed:
+                for job_id, job, provenance in self.saved_public_candidates(
+                    connection, sources, seen | set(previous), now
+                ):
+                    source = source_map[provenance["id"]]
+                    result = personal_match(job, source, profile, day=now.date())
+                    if result.accepted and (
+                        job_id not in matches or result.score > matches[job_id]["score"]
+                    ):
+                        freshness = "retained" if infos[source["id"]]["error"] else "unconfirmed"
+                        matches[job_id] = search_card(
+                            job, provenance, result, profile, now.date(), freshness
+                        )
             ids = sorted(
                 matches,
                 key=lambda key: (
@@ -292,6 +373,18 @@ class PersonalSearchRuns(OwnedRepository):
                     ),
                     key,
                 ),
+            )
+            rejected_counts = Counter(
+                reason for job_id, reason in rejected.items() if job_id not in matches
+            )
+            hidden = Counter(
+                "archived" if archived else "applied"
+                for archived, applied in connection.execute(
+                    select(s.states.c.archived_at, s.states.c.applied_at).where(
+                        self.owned(s.states), s.states.c.job_id.in_(ids)
+                    )
+                )
+                if archived or applied
             )
             for position, job_id in enumerate(ids):
                 card = matches[job_id]
@@ -342,6 +435,14 @@ class PersonalSearchRuns(OwnedRepository):
                 "published": published,
                 "run_id": task["id"],
                 "outcome": outcome,
+                "diagnostics": {
+                    "fetched": sum(source["count"] for source in sources),
+                    "duplicates": sum(source["count"] for source in sources) - len(seen),
+                    "rejected": dict(rejected_counts),
+                    "retained": sum(job_id not in seen for job_id in ids),
+                    "archived": hidden["archived"],
+                    "applied": hidden["applied"],
+                },
             }
             payload = {
                 **run["payload"],
@@ -349,20 +450,23 @@ class PersonalSearchRuns(OwnedRepository):
                 "state": run_state,
                 "sources": sources,
             }
+            completed_at = utcnow()
             connection.execute(
                 update(s.search_runs)
                 .where(self.owned(s.search_runs), s.search_runs.c.id == task["id"])
-                .values(payload=payload, completed_at=now)
+                .values(payload=payload, completed_at=completed_at)
             )
             if published:
                 for key, value in [
                     ("current_jobs", ids),
                     ("current_search_run", task["id"]),
-                    ("last_search_at", now.isoformat()),
+                    ("last_search_at", completed_at.isoformat()),
                     ("search_errors", errors),
                 ]:
                     self.put_setting(connection, key, value)
-                self.enqueue_posting_checks_after_search(connection, matches, ids, now.timestamp())
+                self.enqueue_posting_checks_after_search(
+                    connection, matches, ids, completed_at.timestamp()
+                )
             changed = connection.execute(
                 update(s.tasks)
                 .where(*self.live_lease(task["id"], worker_id))

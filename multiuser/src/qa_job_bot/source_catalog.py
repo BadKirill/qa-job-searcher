@@ -1,8 +1,12 @@
+from functools import cache
+from pathlib import Path
+
 import httpx
 from defusedxml import ElementTree as ET
 
-from qa_job_bot.config import Board
-from qa_job_bot.search_models import AGGREGATORS, KINDS, SourceSpec
+from qa_job_bot.config import Board, load_boards, load_telegram_channels
+from qa_job_bot.matching import discovery_aliases
+from qa_job_bot.search_models import AGGREGATORS, FIXED_SOURCES, KINDS, SourceSpec
 from qa_job_bot.source_http import SourceClient, SourceNetworkError
 from qa_job_bot.sources import (
     AshbySource,
@@ -15,7 +19,10 @@ from qa_job_bot.sources import (
     TelegramChannelSource,
     WeWorkRemotelySource,
 )
+from qa_job_bot.sources.base import MAX_AGGREGATOR_QUERIES
+from qa_job_bot.sources.design_feed import DesignFeedSource, feed_index
 from qa_job_bot.sources.directory import DirectorySource
+from qa_job_bot.sources.remote_ok import RemoteOKSource, valid_postings
 
 LABELS = dict(
     zip(
@@ -31,16 +38,19 @@ LABELS = dict(
             "Ashby",
             "Публичный Telegram",
             "Публичный каталог компаний",
+            DesignFeedSource.name,
+            RemoteOKSource.name,
         ),
         strict=True,
     )
 )
 LIMITATIONS = {
     "remotive": "Публичная выгрузка агрегатора; не все вакансии рынка.",
-    "himalayas": "Первая страница для каждого из первых восьми поисковых запросов.",
+    "himalayas": "Первая страница по каждому из максимум десяти запросов.",
     "weworkremotely": "Текущее окно RSS; вакансии вне ленты не доступны.",
-    "remote_com": "До 100 результатов на каждый из первых восьми запросов; нужны доступные детали.",
+    "remote_com": "До 100 результатов по каждому из максимум десяти запросов.",
     "hirify": "Первые три страницы API; выдача может быть неполной.",
+    "remote_ok": "Недавние вакансии из открытого API Remote OK.",
     "greenhouse": "Одна карьерная доска; недоступные детали пропускаются.",
     "lever": "Одна доска в выбранном регионе API.",
     "ashby": "Только опубликованные вакансии одной доски.",
@@ -52,6 +62,10 @@ LIMITATIONS = {
         "Google Sheets, Airtable или Buildin. Вакансии с доступных карьерных страниц "
         "и досок Greenhouse, Lever, Ashby. До 700 карьерных ссылок за запуск."
     ),
+    "design_feed": (
+        "Ежедневный список вакансий в дизайне и UX от Design Growth Skills на данных Stapply. "
+        "Карточки с доступным оригиналом дополнены его текстом."
+    ),
 }
 
 
@@ -61,6 +75,7 @@ DESCRIPTIONS = {
     "weworkremotely": "Недавние удалённые вакансии в разработке, дизайне и поддержке.",
     "remote_com": "Объявления компаний, нанимающих удалённо. До 100 вакансий на поисковую фразу.",
     "hirify": "Вакансии технологических компаний. Доступны три первые страницы.",
+    "remote_ok": "Публичная лента удалённых вакансий Remote OK со ссылками на объявления.",
 }
 
 
@@ -70,19 +85,51 @@ def catalog():
             "kind": kind,
             "name": LABELS[kind],
             "limitations": LIMITATIONS[kind],
-            "builtin": kind in AGGREGATORS,
+            "builtin": kind in FIXED_SOURCES,
+            "recommended": kind in AGGREGATORS,
             "description": DESCRIPTIONS.get(kind),
             "actions": ["enable", "check"]
-            if kind in AGGREGATORS
+            if kind in FIXED_SOURCES
             else ["enable", "check", "edit", "delete"],
         }
         for kind in KINDS
     ]
 
 
+@cache
+def shared_source_specs():
+    config = Path("config")
+    return (
+        *(SourceSpec(kind=kind) for kind in FIXED_SOURCES),
+        *(
+            SourceSpec(
+                kind=board.kind,
+                config={
+                    "name": board.name,
+                    "token": board.token,
+                    "region": board.region,
+                    "tags": list(board.tags),
+                },
+            )
+            for board in load_boards(config / "job_boards.toml")
+        ),
+        *(
+            SourceSpec(kind="telegram", config={"handle": handle})
+            for handle in load_telegram_channels(config / "telegram_channels.toml")
+        ),
+    )
+
+
+def source_queries(profile):
+    terms = dict.fromkeys(
+        (*profile.source_queries, *profile.role_keywords, *discovery_aliases(profile))
+    )
+    return tuple(terms)[:MAX_AGGREGATOR_QUERIES] or ("",)
+
+
 def build_personal_sources(rows, profile):
     sources = []
-    queries = (profile.source_queries or profile.role_keywords)[:8] or ("",)
+    queries = source_queries(profile)
     for row in rows:
         if not row["enabled"]:
             continue
@@ -97,6 +144,8 @@ def build_personal_sources(rows, profile):
             source = WeWorkRemotelySource()
         elif kind == "remote_com":
             source = RemoteComSource(queries)
+        elif kind == "remote_ok":
+            source = RemoteOKSource()
         elif kind == "hirify":
             source = HirifySource()
         elif kind == "telegram":
@@ -106,6 +155,8 @@ def build_personal_sources(rows, profile):
             source = TelegramChannelSource(config["handle"], terms)
         elif kind == "directory":
             source = DirectorySource(config["url"])
+        elif kind == "design_feed":
+            source = DesignFeedSource(profile)
         else:
             board = Board(
                 kind, config["name"], config["token"], config["region"], tuple(config["tags"])
@@ -124,9 +175,10 @@ def probe_request(kind, config, queries):
         "himalayas": (HimalayasSource.endpoint, {"q": query, "page": 1}),
         "weworkremotely": (WeWorkRemotelySource.endpoint, {}),
         "remote_com": (RemoteComSource.endpoint, {"query": query, "page_size": 1}),
+        "remote_ok": (RemoteOKSource.endpoint, {}),
         "hirify": (HirifySource.endpoint, {"page": 1}),
     }
-    if kind in AGGREGATORS:
+    if kind in endpoints:
         return endpoints[kind]
     if kind == "telegram":
         return f"https://t.me/s/{config['handle']}", {}
@@ -140,6 +192,8 @@ def probe_request(kind, config, queries):
 
 
 def probe_count(kind, response):
+    if kind == "remote_ok":
+        return sum(1 for _ in valid_postings(response))
     if kind == "weworkremotely":
         root = ET.fromstring(response.content)
         if root.tag != "rss" or root.find("channel") is None:
@@ -168,9 +222,19 @@ async def probe_source(spec, queries, client_factory=SourceClient):
     try:
         config = spec.normalized()
         directory = spec.kind == "directory"
-        async with client_factory(max_requests=3 if directory else 1) as client:
+        requests = 3 if directory or spec.kind == "design_feed" else 1
+        async with client_factory(max_requests=requests) as client:
             if directory:
                 count = len(await DirectorySource(config["url"]).rows(client))
+            elif spec.kind == "design_feed":
+                snapshot, index = await feed_index(client)
+                count = index["jobs"]
+                return {
+                    "status": "ok" if count else "empty",
+                    "items": count,
+                    "reason": None,
+                    "snapshot_date": snapshot,
+                }
             else:
                 url, params = probe_request(spec.kind, config, queries)
                 response = await client.get(url, params=params)
@@ -187,6 +251,6 @@ async def probe_source(spec, queries, client_factory=SourceClient):
         )
     except (httpx.RequestError, TimeoutError, OSError):
         reason = "unavailable"
-    except (ValueError, TypeError, AttributeError, ET.ParseError) as error:
+    except (ValueError, TypeError, KeyError, AttributeError, ET.ParseError) as error:
         reason = str(error) if isinstance(error, SourceNetworkError) else "invalid_response"
     return {"status": "unavailable", "items": 0, "reason": reason}

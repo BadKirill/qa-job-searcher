@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { errorMessage, isPending, request, taskLabel } from "./api";
 import type { DocumentPreview, Task } from "./types";
 
@@ -108,15 +108,18 @@ export function TaskStatus({
   onDiscuss,
   onCancel,
   onDelete,
+  onUseSaved,
   deleting = false,
 }: {
   task: Task;
   onDiscuss?: () => void;
   onCancel?: () => void;
   onDelete?: () => void;
+  onUseSaved?: () => void;
   deleting?: boolean;
 }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const previewId = useId();
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [preview, setPreview] = useState<DocumentPreview | null>(null);
@@ -174,9 +177,14 @@ export function TaskStatus({
           {task.input_summary.job_title &&
             ` · Вакансия: ${task.input_summary.job_title}`}
           {task.input_summary.job_version && " · версия вакансии закреплена"}
+          {task.input_summary.document_source?.kind === "original" && " · описание из оригинала"}
+          {task.input_summary.document_source?.kind === "saved" && " · сохранённое описание"}
         </p>
       )}
       {task.error && <p className="task-error">{task.error}</p>}
+      {onUseSaved && <button type="button" className="text-button" onClick={onUseSaved}>
+        Создать по сохранённому описанию
+      </button>}
       {onCancel && isPending(task.status) && (
         <button className="text-button" onClick={onCancel}>
           Отменить создание
@@ -209,55 +217,15 @@ export function TaskStatus({
         </div>
       )}
       {task.status === "ready" && task.preview_available && (
-        <>
-          <button
-            type="button"
-            className="text-button"
-            onClick={() => void togglePreview()}
-          >
-            {previewOpen
-              ? "Скрыть содержание"
-              : "Содержание и подтверждённые факты"}
-          </button>
-          {previewOpen && (
-            <div
-              className="document-preview"
-              role="region"
-              aria-label="Проверенное содержание документа"
-            >
-              {previewLoading && <Loading text="Загружаем содержание…" />}
-              {previewError && <Notice>{previewError}</Notice>}
-              {preview && (
-                <>
-                  <h4>{preview.draft.title}</h4>
-                  {preview.draft.sections.map((section, sectionIndex) => (
-                    <section key={sectionIndex}>
-                      {section.heading && <h5>{section.heading}</h5>}
-                      {section.paragraphs.map((paragraph, paragraphIndex) => (
-                        <div className="preview-paragraph" key={paragraphIndex}>
-                          <p>{paragraph.text}</p>
-                          <details>
-                            <summary>Подтверждённые факты</summary>
-                            <ul>
-                              {paragraph.fact_ids.map((id) => {
-                                const fact = preview.facts.find(
-                                  (item) => item.id === id,
-                                );
-                                return fact ? (
-                                  <li key={id}>{fact.text}</li>
-                                ) : null;
-                              })}
-                            </ul>
-                          </details>
-                        </div>
-                      ))}
-                    </section>
-                  ))}
-                </>
-              )}
-            </div>
-          )}
-        </>
+        <button
+          type="button"
+          className="text-button"
+          aria-expanded={previewOpen}
+          aria-controls={previewId}
+          onClick={() => void togglePreview()}
+        >
+          Содержание и подтверждённые факты
+        </button>
       )}
       {onDiscuss &&
         ["needs_input", "blocked", "failed", "ready"].includes(task.status) && (
@@ -306,6 +274,45 @@ export function TaskStatus({
             Удалить
           </button>
         ))}
+      {task.status === "ready" && task.preview_available && previewOpen && (
+        <div
+          id={previewId}
+          className="document-preview"
+          role="region"
+          aria-label="Проверенное содержание документа"
+        >
+          {previewLoading && <Loading text="Загружаем содержание…" />}
+          {previewError && <Notice>{previewError}</Notice>}
+          {preview && (
+            <>
+              <h4>{preview.draft.title}</h4>
+              {preview.draft.sections.map((section, sectionIndex) => (
+                <section key={sectionIndex}>
+                  {section.heading && <h5>{section.heading}</h5>}
+                  {section.paragraphs.map((paragraph, paragraphIndex) => (
+                    <div className="preview-paragraph" key={paragraphIndex}>
+                      <p>{paragraph.text}</p>
+                      <details>
+                        <summary>Подтверждённые факты</summary>
+                        <ul>
+                          {paragraph.fact_ids.map((id) => {
+                            const fact = preview.facts.find(
+                              (item) => item.id === id,
+                            );
+                            return fact ? (
+                              <li key={id}>{fact.text}</li>
+                            ) : null;
+                          })}
+                        </ul>
+                      </details>
+                    </div>
+                  ))}
+                </section>
+              ))}
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
