@@ -1434,6 +1434,11 @@ test("a run with changed settings is saved as superseded without publishing its 
             .status,
       )
       .toBe("running");
+    const reads = await Promise.all([
+      member.request.get(`${origin}/api/workspace`),
+      member.request.get(`${origin}/api/jobs`),
+    ]);
+    expect(reads.map((response) => response.status())).toEqual([200, 200]);
     await openWorkspacePage(member, "Настройки поиска");
     await member
       .getByLabel("Названия ролей и синонимы")

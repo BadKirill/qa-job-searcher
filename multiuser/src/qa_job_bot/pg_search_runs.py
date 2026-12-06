@@ -205,16 +205,19 @@ class PersonalSearchRuns(OwnedRepository):
     def complete_search(self, task, worker_id, batches):
         inputs = task["payload"]["search_inputs"]
         profile = SearchSpec.model_validate(inputs["profile"]).runtime()
+        now = utcnow()
+        results = [
+            [personal_match(job, batch.source, profile, day=now.date()) for job in batch.jobs]
+            for batch in batches
+        ]
         with self.write() as connection:
             live = (
                 connection.execute(
-                    select(s.tasks)
-                    .where(
+                    select(s.tasks).where(
                         *self.live_lease(task["id"], worker_id),
                         s.tasks.c.kind == "search",
                         s.tasks.c.status == "running",
                     )
-                    .with_for_update()
                 )
                 .mappings()
                 .first()
@@ -247,8 +250,11 @@ class PersonalSearchRuns(OwnedRepository):
             rejected = {}
             closed_by_source = {}
             source_order = {batch.source["id"]: index for index, batch in enumerate(batches)}
-            now = utcnow()
-            for batch in sorted(batches, key=lambda batch: batch.source["kind"] not in ATS_KINDS):
+            ordered_batches = sorted(
+                zip(batches, results, strict=True),
+                key=lambda pair: pair[0].source["kind"] not in ATS_KINDS,
+            )
+            for batch, batch_results in ordered_batches:
                 source = batch.source
                 if batch.closed_urls:
                     closed_by_source[source["id"]] = batch.closed_urls
@@ -286,12 +292,12 @@ class PersonalSearchRuns(OwnedRepository):
                 PublicJobRepository(self.database).save(
                     connection, jobs, canonical_source=source, fetched_at=batch.fetched_at
                 )
-                for job in jobs:
+                if jobs:
                     connection.execute(
-                        insert(s.source_fetch_jobs)
-                        .values(fetch_id=fetch_id, job_id=job.fingerprint)
-                        .on_conflict_do_nothing()
+                        insert(s.source_fetch_jobs).on_conflict_do_nothing(),
+                        [{"fetch_id": fetch_id, "job_id": job.fingerprint} for job in jobs],
                     )
+                for job, result in zip(jobs, batch_results, strict=True):
                     seen.add(job.fingerprint)
                     if source["kind"] in ATS_KINDS:
                         ats_seen.add(job.fingerprint)
@@ -300,7 +306,6 @@ class PersonalSearchRuns(OwnedRepository):
                         and job.fingerprint in ats_seen
                     ):
                         continue
-                    result = personal_match(job, source, profile, day=now.date())
                     if result.rejection:
                         rejected.setdefault(job.fingerprint, result.rejection)
                     if result.accepted:
@@ -445,20 +450,23 @@ class PersonalSearchRuns(OwnedRepository):
                 "state": run_state,
                 "sources": sources,
             }
+            completed_at = utcnow()
             connection.execute(
                 update(s.search_runs)
                 .where(self.owned(s.search_runs), s.search_runs.c.id == task["id"])
-                .values(payload=payload, completed_at=now)
+                .values(payload=payload, completed_at=completed_at)
             )
             if published:
                 for key, value in [
                     ("current_jobs", ids),
                     ("current_search_run", task["id"]),
-                    ("last_search_at", now.isoformat()),
+                    ("last_search_at", completed_at.isoformat()),
                     ("search_errors", errors),
                 ]:
                     self.put_setting(connection, key, value)
-                self.enqueue_posting_checks_after_search(connection, matches, ids, now.timestamp())
+                self.enqueue_posting_checks_after_search(
+                    connection, matches, ids, completed_at.timestamp()
+                )
             changed = connection.execute(
                 update(s.tasks)
                 .where(*self.live_lease(task["id"], worker_id))

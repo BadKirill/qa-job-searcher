@@ -17,6 +17,8 @@ from qa_job_bot.search_models import (
 from qa_job_bot.source_catalog import DESCRIPTIONS, LABELS, LIMITATIONS, shared_source_specs
 from qa_job_bot.web_store import StoreError
 
+SHARED_SOURCES_VERSION = 1
+
 
 class PersonalPreferences(OwnedRepository):
     def source_data(self, row):
@@ -125,6 +127,9 @@ class PersonalPreferences(OwnedRepository):
 
     def preferences_in(self, connection):
         self.connect_shared_sources(connection)
+        return self.preference_data(connection)
+
+    def preference_data(self, connection):
         return {
             "search_profile": self.profile_data(connection),
             "sources": {
@@ -134,6 +139,9 @@ class PersonalPreferences(OwnedRepository):
         }
 
     def preferences(self):
+        with self.read() as connection:
+            if not self.shared_sources_pending(connection):
+                return self.preference_data(connection)
         with self.write() as connection:
             return self.preferences_in(connection)
 
@@ -211,14 +219,17 @@ class PersonalPreferences(OwnedRepository):
         with self.read() as connection:
             return self.source_identities(connection)
 
+    def shared_sources_pending(self, connection):
+        return (
+            os.getenv("PUBLIC_SEARCH_SOURCES", "1") == "1"
+            and self.setting(connection, "public_search_sources", 0) < SHARED_SOURCES_VERSION
+        )
+
     def connect_shared_sources(self, connection):
-        if os.getenv("PUBLIC_SEARCH_SOURCES", "1") != "1":
-            return
-        version = 1
-        if self.setting(connection, "public_search_sources", 0) >= version:
+        if not self.shared_sources_pending(connection):
             return
         self.add_source_set_in(connection, shared_source_specs())
-        self.put_setting(connection, "public_search_sources", version)
+        self.put_setting(connection, "public_search_sources", SHARED_SOURCES_VERSION)
 
     def add_source_set(self, specs):
         with self.write() as connection:

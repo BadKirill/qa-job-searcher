@@ -2,12 +2,13 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from test_accounts import api_world as api_world
 from test_personal_documents import seed
-from test_personal_search_runs import configure
+from test_personal_search_runs import complete, configure, job
 
 from qa_job_bot import pg_schema as s
-from qa_job_bot.accounts import CurrentUser
+from qa_job_bot.accounts import Accounts, CurrentUser
 from qa_job_bot.pg_store import PostgresStore
 from qa_job_bot.search_models import SourceSpec
 from qa_job_bot.web_store import StoreError
@@ -34,6 +35,36 @@ def test_workspace_summary_is_personal_and_only_contains_readiness_metadata(api_
     assert not fresh["setup"]["search_configured"] and not fresh["setup"]["template_ready"]
     assert fresh["queue"] == {"queued": 0, "active": 0, "attention": 0}
     assert fresh == workspace_summary(other)
+
+
+def test_workspace_and_job_snapshot_load_while_publication_holds_owner_lock(api_world):
+    _, member, app, _, member_id = api_world
+    store = PostgresStore(app.state.database, member_id)
+    configure(store)
+    run = complete(store, [job()])
+    with ThreadPoolExecutor(max_workers=2) as executor, store.write():
+        jobs = executor.submit(member.get, "/api/jobs")
+        workspace = executor.submit(member.get, "/api/workspace")
+        listing = jobs.result(timeout=5)
+        summary = workspace.result(timeout=5)
+        assert listing.status_code == summary.status_code == 200
+        assert listing.json()["latest_run_id"] == run and listing.json()["total"] == 1
+        assert summary.json()["setup"]["search_configured"]
+    retried = member.get("/api/jobs", params={"snapshot_id": listing.json()["snapshot_id"]})
+    assert retried.json()["items"] == listing.json()["items"]
+
+
+def test_database_pool_timeout_returns_retryable_service_unavailable(api_world, monkeypatch):
+    _, member, _, _, _ = api_world
+
+    def busy(*args):
+        raise PoolTimeout("synthetic connection details")
+
+    monkeypatch.setattr(Accounts, "authorize", busy)
+    response = member.get("/api/jobs")
+    assert response.status_code == 503 and response.headers["retry-after"] == "5"
+    assert response.json()["code"] == "unavailable"
+    assert "synthetic" not in response.text
 
 
 def test_summary_counts_each_queue_phase_and_ignores_disabled_or_invalid_sources(api_world):
