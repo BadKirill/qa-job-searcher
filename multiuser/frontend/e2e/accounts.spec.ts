@@ -2732,7 +2732,9 @@ test("a pasted vacancy shows score evidence after the CV is confirmed and suppor
     ]);
     await openWorkspacePage(member, "Настройки поиска");
     await member.getByText("Заполнить из CV", { exact: true }).click();
-    await expect(member.getByRole("checkbox", { name: "figma", exact: true })).toBeChecked();
+    await expect(member.getByRole("checkbox", { name: "Figma", exact: true })).toBeChecked();
+    await member.getByText(/^Дополнительные навыки по специальностям/).click();
+    await expect(member.getByRole("group", { name: "Продуктовый и UX/UI-дизайн" })).toBeVisible();
     await member.getByRole("button", { name: "Добавить в черновик" }).click();
     await expect(member.getByLabel("Названия ролей и синонимы")).toHaveValue(/product designer/);
     await expect(member.getByLabel("Навыки и инструменты")).toHaveValue(/figma/);

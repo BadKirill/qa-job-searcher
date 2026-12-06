@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { compareRequirement, criteriaFromCv } from "../src/cvEvidence";
 import { JobCard } from "../src/Jobs";
 import { SearchDiagnostics } from "../src/SearchHistory";
+import { searchSkillGroups } from "../src/searchSkills";
 import type { Fact, SearchRun } from "../src/types";
 import { makeJob } from "./fixtures";
 
@@ -19,7 +20,8 @@ test("confirmed CV terms retain role and skill evidence without contact or negat
     skill_keywords: ["figma", "python", "sql"],
     focus_qa_keywords: ["design systems", "analytics"],
   };
-  expect(criteriaFromCv(facts, [one]).skill_keywords).toEqual(["figma"]);
+  expect(criteriaFromCv(facts, [one]).skill_keywords).toEqual(expect.arrayContaining(["Figma", "Design systems"]));
+  expect(criteriaFromCv(facts, [one]).skill_keywords).not.toContain("SQL");
   expect(criteriaFromCv(facts, [one]).focus_qa_keywords).toEqual(["design systems"]);
   expect(criteriaFromCv(facts, []).role_keywords).toEqual(["Product Designer"]);
   expect(compareRequirement("Figma", facts)).toEqual({ label: "Совпадает", fact: facts[1] });
@@ -46,7 +48,10 @@ test("QA specialties yield explicit skills and a comprehensive set of related se
   expect(related.length).toBeGreaterThan(80);
   const combined = [...choices.skill_keywords, ...related];
   expect(new Set(combined.map((skill) => skill.toLowerCase())).size).toBe(combined.length);
-  expect(choices.relatedSkills.map(({ label }) => label)).toHaveLength(8);
+  expect(choices.relatedSkills.map(({ label }) => label)).toEqual(expect.arrayContaining([
+    "Ручное тестирование", "Техники тест-дизайна", "Веб-тестирование", "Мобильное тестирование",
+    "API-тестирование", "Тестовая документация", "Координация проектов", "Автоматизация тестирования",
+  ]));
   expect(compareRequirement("Swagger", specialties)).toEqual({ label: "Нет подтверждения", fact: null });
 });
 
@@ -86,6 +91,41 @@ test("CV parsing keeps affirmative clauses and expands shared test-list endings"
   expect(compareRequirement("Exploratory testing", facts)).toEqual({ label: "Совпадает", fact: facts[0] });
   expect(compareRequirement("DevTools", facts)).toEqual({ label: "Совпадает", fact: facts[0] });
   expect(compareRequirement("Swagger", facts)).toEqual({ label: "Нет подтверждения", fact: null });
+});
+
+test.each(searchSkillGroups.filter(({ roles }) => roles.length).map(({ label, roles }) => [label, roles[0]]))(
+  "suggests skills for the %s family from an explicit position",
+  (label, role) => {
+    const choices = criteriaFromCv([{ id: "role", text: `Посада: ${role}`, source: "CV" }], []);
+    expect(choices.role_keywords).toContain(role);
+    const suggested = choices.relatedSkills.find((group) => group.label === label)?.skills ?? [];
+    expect(suggested.length).toBeGreaterThan(3);
+    expect(suggested.every((skill) => !choices.skill_keywords.includes(skill))).toBe(true);
+  },
+);
+
+test("CV sections support a role and tools that are absent from every catalog", () => {
+  const cv: Fact[] = [
+    { id: "role", text: "Role: Build Farm Coordinator", source: "CV" },
+    { id: "head", kind: "heading", text: "Навички", source: "CV" },
+    { id: "tools", text: "• Custom Queue DSL, Hazelcast JET; no Unused Tool", source: "CV" },
+    { id: "experience", text: "Досвід", source: "CV" },
+    { id: "job", text: "Led a support team", source: "CV" },
+    { id: "inline", text: "Skills: Custom Builder v2", source: "CV" },
+    { id: "summary", text: "Coordinated regional distribution", source: "CV" },
+  ];
+  const choices = criteriaFromCv(cv, []);
+  expect(choices.role_keywords).toEqual(["Build Farm Coordinator"]);
+  expect(choices.skill_keywords).toEqual(["Custom Queue DSL", "Hazelcast JET", "Custom Builder v2"]);
+  expect(choices.relatedSkills).toEqual([]);
+});
+
+test("matches localized profession aliases against the original affirmative CV fact", () => {
+  const fact = { id: "product", text: "Вела дослідження продукту. Без досвіду з Figma.", source: "CV" };
+  const choices = criteriaFromCv([fact], []);
+  expect(choices.skill_keywords).toContain("Product discovery");
+  expect(choices.skill_keywords).not.toContain("Figma");
+  expect(compareRequirement("Product discovery", [fact])).toEqual({ label: "Совпадает", fact });
 });
 
 test("comparison distinguishes required and preferred and shows the supporting confirmed fact", async () => {

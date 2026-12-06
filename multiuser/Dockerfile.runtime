@@ -5,6 +5,7 @@ RUN --mount=type=secret,id=proxy_ca sh -c 'if [ -f /run/secrets/proxy_ca ]; then
 COPY frontend ./
 COPY tests/fixtures/search-baseline.json /tests/fixtures/search-baseline.json
 COPY src/qa_job_bot/qa_search_skills.json /src/qa_job_bot/qa_search_skills.json
+COPY src/qa_job_bot/profession_search_skills.json /src/qa_job_bot/profession_search_skills.json
 RUN npm run build
 
 FROM python:3.12-alpine3.24

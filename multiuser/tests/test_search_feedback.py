@@ -112,6 +112,74 @@ def test_qa_aliases_score_once_and_two_platforms_are_distinct():
     assert matches[2].score == matches[0].score + 3
 
 
+def test_search_accepts_custom_it_roles_and_skills_without_a_preset():
+    profile = SearchSpec(
+        role_keywords=["Cognitive Infrastructure Cartographer"],
+        skill_keywords=["spectral topology mapping"],
+    ).runtime()
+    direct = match_job(vacancy(title="Senior Cognitive Infrastructure Cartographer"), profile)
+    skill = match_job(
+        vacancy(title="Infrastructure Specialist", description="Own spectral topology mapping."),
+        profile,
+    )
+    unrelated = match_job(
+        vacancy(title="Infrastructure Specialist", description="Prepare topology maps."),
+        profile,
+    )
+    assert direct.accepted and "роль: cognitive infrastructure cartographer" in direct.reasons
+    assert skill.accepted and "навыки: spectral topology mapping" in skill.reasons
+    assert direct.score > skill.score
+    assert unrelated.rejection == "role"
+
+
+@pytest.mark.parametrize(
+    ("role", "canonical", "translated", "description"),
+    [
+        ("product designer", "design systems", "дизайн системи", "Extend our design system."),
+        (
+            "delivery manager",
+            "project management",
+            "управление проектами",
+            "Apply project management across three release streams.",
+        ),
+        (
+            "product manager",
+            "product discovery",
+            "дослідження продукту",
+            "Lead product discovery interviews.",
+        ),
+        ("frontend engineer", "react", "ReactJS", "Build applications using React.js."),
+        ("backend engineer", "postgresql", "постгрес", "Tune queries for PostgreSQL."),
+    ],
+)
+def test_profession_skill_aliases_match_vacancies_once(role, canonical, translated, description):
+    job = vacancy(title="Platform Specialist", description=description)
+    profile = SearchSpec(role_keywords=[role], skill_keywords=[translated]).runtime()
+    result = match_job(job, profile)
+    combined = SearchSpec(role_keywords=[role], skill_keywords=[translated, canonical]).runtime()
+    denied = replace(job, description=f"No {canonical} experience is required.", tags=(translated,))
+    assert result.accepted
+    assert match_job(job, combined).score == result.score
+    assert match_job(denied, profile).rejection == "role"
+
+
+@pytest.mark.parametrize(
+    ("skill", "same_skill", "different_skill"),
+    [("C", "C", "C++"), ("C", "C", "C#"), ("Java", "Java", "JavaScript")],
+)
+def test_skill_search_does_not_confuse_languages_with_shared_prefixes(
+    skill, same_skill, different_skill
+):
+    profile = SearchSpec(role_keywords=["product manager"], skill_keywords=[skill]).runtime()
+    for technology, expected in ((same_skill, True), (different_skill, False)):
+        job = vacancy(
+            title="Platform Specialist", description=f"Build internal tools in {technology}."
+        )
+        result = match_job(job, profile)
+        assert result.accepted is expected
+        assert (result.rejection is None) is expected
+
+
 @pytest.mark.parametrize(
     ("job_data", "settings", "status", "reason"),
     [

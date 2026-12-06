@@ -9,9 +9,9 @@ from qa_job_bot.job_details import extract_details
 from qa_job_bot.job_language import matches_working_languages, working_language_status
 from qa_job_bot.models import Job, MatchResult
 from qa_job_bot.qa_skills import (
-    QA_DISCOVERY_SKILLS,
-    QA_SKILL_GROUPS,
+    DISCOVERY_SKILLS,
     SCOPE_START,
+    SEARCH_SKILL_GROUPS,
     normalize_skill,
     skill_alias_index,
     skill_segments,
@@ -316,7 +316,7 @@ SKILL_GROUPS = (
     ("responsive design", "responsive interfaces", "responsive web interfaces"),
     ("postgresql", "postgres"),
 )
-SKILL_ALIASES = skill_alias_index((*SKILL_GROUPS, *QA_SKILL_GROUPS))
+SKILL_ALIASES = skill_alias_index((*SKILL_GROUPS, *SEARCH_SKILL_GROUPS))
 ROLE_INTRO = re.compile(
     r"^(?:(?:we(?: are|['’]re) (?:hiring|looking for)|join us as|you(?: will|['’]ll) join as|"
     r"as|this role is for) (?:an? |our )?|(?:ищем|нанимаем) )"
@@ -395,20 +395,20 @@ def _contains(text: str, terms: tuple[str, ...]) -> list[str]:
     return [term for term in terms if term in text]
 
 
-def _contains_whole_term(text: str, terms: tuple[str, ...]) -> list[str]:
+def _contains_whole_term(text: str, terms: tuple[str, ...], *, boundary: str = r"\w") -> list[str]:
     return [
         term
         for term in terms
-        if term in text and re.search(rf"(?<!\w){re.escape(term)}(?!\w)", text)
+        if term in text and re.search(rf"(?<![{boundary}]){re.escape(term)}(?![{boundary}])", text)
     ]
 
 
-def affirmed_terms(text: str, terms: tuple[str, ...]) -> list[str]:
+def affirmed_terms(text: str, terms: tuple[str, ...], *, boundary: str = r"\w") -> list[str]:
     matches = []
     for term in terms:
         if term not in text:
             continue
-        for match in re.finditer(rf"(?<!\w){re.escape(term)}(?!\w)", text):
+        for match in re.finditer(rf"(?<![{boundary}]){re.escape(term)}(?![{boundary}])", text):
             before = text[max(0, match.start() - 64) : match.start()]
             after = text[match.end() : match.end() + 40]
             if not (NEGATIVE_BEFORE.search(before) or NEGATIVE_AFTER.search(after)):
@@ -465,33 +465,41 @@ def skill_groups(terms: tuple[str, ...]) -> tuple[tuple[str, ...], ...]:
     )
 
 
-def qa_skill_queries(terms):
-    return tuple(
-        group[0] for group in skill_groups(tuple(terms)) if group[0] in QA_DISCOVERY_SKILLS
-    )
+def skill_queries(terms):
+    return tuple(group[0] for group in skill_groups(tuple(terms)) if group[0] in DISCOVERY_SKILLS)
+
+
+SKILL_BOUNDARY = r"\w+#."
 
 
 def first_skill_evidence(lines, terms):
-    return next((found[0] for line in lines if (found := affirmed_terms(line, terms))), None)
+    return next(
+        (
+            found[0]
+            for line in lines
+            if (found := affirmed_terms(line, terms, boundary=SKILL_BOUNDARY))
+        ),
+        None,
+    )
 
 
 def related_skills(lines, terms, tags=()):
-    matches = []
+    matches = {}
     searchable = "\n".join(lines)
     tag_text = "\n".join(tags)
     affirmative_lines = tuple(line for line in lines if not SCOPE_START.match(line))
     for equivalents in skill_groups(tuple(terms)):
         if any(value in searchable for value in equivalents):
             if evidence := first_skill_evidence(affirmative_lines, equivalents):
-                matches.append(evidence)
+                matches[evidence] = None
                 continue
-            if tags and _contains_whole_term(searchable, equivalents):
+            if tags and _contains_whole_term(searchable, equivalents, boundary=SKILL_BOUNDARY):
                 continue
         if any(value in tag_text for value in equivalents) and (
             evidence := first_skill_evidence(tags, equivalents)
         ):
-            matches.append(evidence)
-    return matches
+            matches[evidence] = None
+    return list(matches)
 
 
 def skill_evidence(job, terms):
