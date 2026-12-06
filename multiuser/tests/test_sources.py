@@ -1,4 +1,5 @@
 import httpx
+import pytest
 
 from qa_job_bot.config import Board
 from qa_job_bot.sources.ashby import AshbySource
@@ -9,7 +10,7 @@ from qa_job_bot.sources.lever import LeverSource
 from qa_job_bot.sources.remote_com import RemoteComSource
 from qa_job_bot.sources.remote_ok import RemoteOKSource
 from qa_job_bot.sources.remotive import RemotiveSource
-from qa_job_bot.sources.telegram_channel import TelegramChannelSource
+from qa_job_bot.sources.telegram_channel import TelegramChannelSource, is_telegram_vacancy
 from qa_job_bot.sources.weworkremotely import WeWorkRemotelySource
 
 
@@ -325,6 +326,39 @@ async def test_public_telegram_channel_parser() -> None:
     assert jobs[0].salary == "Зарплата: 4 000–5 000 EUR"
     assert jobs[0].original_url == "https://job-boards.greenhouse.io/acme/jobs/42"
     assert jobs[0].url == "https://t.me/qa_channel/42"
+
+
+@pytest.mark.parametrize(
+    ("title", "details", "is_vacancy"),
+    [
+        ("🐞 БОЛЬШЕ ВСЕГО вакансий для тестировщика в канале: @qajoboffer", "Подпишитесь!", False),
+        (
+            "Каждая седьмая сеньорская вакансия в QA требует работы с AI-моделями",
+            "Требования: Playwright",
+            False,
+        ),
+        ("QA оффер на удалёнку за 3 дня 🚀", "Формат: удалённо", False),
+        (
+            "YADRO приглашает на QA-митап, где инженеры расскажут о тестировании",
+            "Чтобы участвовать, зарегистрируйтесь.",
+            False,
+        ),
+        ("Подборка вакансий QA", "Remote Worldwide", False),
+        ("QA Engineer ищу работу", "Remote Worldwide", False),
+        ("Вакансия: координатор", "Свяжитесь с HR.", True),
+        ("AI в QA: свежие кейсы на конференции", "Контакты: @conference", False),
+        ("Frontend Engineer", "Обсуждаем работу дизайнеров в подкасте.", False),
+        ("Frontend Engineer", "Вы будете делать интерфейсы.", True),
+        ("Вакансия. QA Engineer", "офис/гибрид (Москва)", True),
+        ("QA Automation Engineer", "О компании.\nИщет Екатерина, её пост на LinkedIn.", True),
+        ("Quality Assurance Intern", "More details in the recruiter's post on LinkedIn.", True),
+        ("QA Engineer", "Remote Worldwide", True),
+        ("QA Engineer", "Пишите @recruiter", True),
+        ("Quest for quality", "Мы ищем разработчика. Пишите @recruiter.", True),
+    ],
+)
+def test_telegram_post_classification(title, details, is_vacancy):
+    assert is_telegram_vacancy(title, f"{title}\n{details}") is is_vacancy
 
 
 async def test_we_work_remotely_parser() -> None:

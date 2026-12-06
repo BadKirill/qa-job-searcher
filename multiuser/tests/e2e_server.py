@@ -252,10 +252,22 @@ def fixture_source_client(include_qa=False, **kwargs):
                         "position": title,
                         "company": "Shared search fixture",
                         "location": "United States",
-                        "description": "Run exploratory testing.",
+                        "description": description,
                         "url": f"https://remoteok.com/remote-jobs/fixture-{index}",
                     }
-                    for index, title in enumerate(("Test Analyst", "Test Analyst · USA only"), 1)
+                    for index, (title, description) in enumerate(
+                        (
+                            ("Test Analyst", "Run exploratory testing."),
+                            ("Test Analyst · USA only", "Run exploratory testing."),
+                            ("Release Specialist", "Build browser checks with Playwright."),
+                            ("Data Analyst", "Analyze the results of customer surveys."),
+                            (
+                                "Release Specialist · USA only",
+                                "Build browser checks with Playwright.",
+                            ),
+                        ),
+                        1,
+                    )
                 ],
             )
         if host == "example.com" and request.extensions.get("career_page") is True:
@@ -548,6 +560,22 @@ def fixture_source_client(include_qa=False, **kwargs):
                         for index in range(300)
                     ]
                 },
+            )
+        if host == "t.me" and request.url.path.endswith("/forallqa"):
+            messages = (
+                "Junior QA Engineer<br>Формат: удалённо<br>Пишите @recruiter",
+                "🐞 БОЛЬШЕ ВСЕГО вакансий для тестировщика в канале: @qajoboffer",
+                "QA оффер на удалёнку за 3 дня 🚀<br>По итогам я получил оффер.",
+                "YADRO приглашает на QA-митап, где инженеры расскажут о тестировании",
+            )
+            return httpx.Response(
+                200,
+                text="".join(
+                    f'<div class="tgme_widget_message_wrap"><div data-post="forallqa/{index}">'
+                    f'<div class="tgme_widget_message_text">{message}</div></div></div>'
+                    for index, message in enumerate(messages, 1)
+                )
+                + '<div class="tgme_channel_info"></div>',
             )
         if host == "t.me" and request.url.path.endswith("/partial_jobs"):
             if request.url.params.get("before"):

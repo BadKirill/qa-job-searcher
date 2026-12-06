@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from qa_job_bot.matching import match_job
-from qa_job_bot.models import Job, utcnow
+from qa_job_bot.models import Job, MatchResult, utcnow
 from qa_job_bot.search_models import SearchSpec
 from qa_job_bot.source_catalog import build_personal_sources
 from qa_job_bot.source_http import (
@@ -18,6 +18,7 @@ from qa_job_bot.source_http import (
 )
 from qa_job_bot.sources.base import PartialSourceError
 from qa_job_bot.sources.design_feed import MAX_ORIGINALS, MAX_SHARDS, DesignFeedSource
+from qa_job_bot.sources.telegram_channel import is_telegram_vacancy
 from qa_job_bot.web_store import digest
 
 ADAPTER_VERSION = 2
@@ -141,5 +142,9 @@ class PersonalSearchPipeline:
 
 
 def personal_match(job, source, profile, *, day=None):
+    if source["kind"] == "telegram" and not is_telegram_vacancy(
+        job.title, job.description, job.original_url
+    ):
+        return MatchResult(False, 0, [], "unknown", rejection="not_vacancy")
     local = replace(job, tags=(*job.tags, *source["config"].get("tags", [])))
     return match_job(local, profile, day=day)

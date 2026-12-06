@@ -601,6 +601,72 @@ small {
 .list-loading {
   opacity: 0.6;
 }
+.search-loading-status {
+  color: var(--muted);
+  margin: 0 0 18px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.job-skeleton {
+  display: grid;
+  gap: 14px;
+}
+.job-skeleton span {
+  display: block;
+  height: 12px;
+  border-radius: 5px;
+  background: var(--border);
+  animation: job-skeleton-pulse 1.8s ease-in-out infinite alternate;
+}
+.job-skeleton-company,
+.job-skeleton-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.job-skeleton-company span:first-child {
+  width: 32px;
+  height: 32px;
+}
+.job-skeleton-company span:last-child {
+  width: min(32%, 150px);
+}
+.job-skeleton .job-skeleton-title {
+  width: min(90%, 520px);
+  height: 24px;
+}
+.job-skeleton .job-skeleton-meta {
+  width: min(78%, 400px);
+  margin-block: 4px;
+}
+.job-skeleton-actions span {
+  width: min(29%, 146px);
+  height: 44px;
+}
+.job-skeleton .job-skeleton-footer {
+  width: min(42%, 160px);
+  margin-block: 6px 16px;
+}
+@keyframes job-skeleton-pulse {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+@media (max-width: 620px) {
+  .job-skeleton-actions {
+    flex-wrap: wrap;
+  }
+  .job-skeleton-actions span:first-child {
+    width: 100%;
+  }
+  .job-skeleton-actions span:nth-child(n + 2) {
+    flex: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .job-skeleton span {
+    animation: none;
+  }
+}
 .job-card {
   background: var(--paper);
   border: 1px solid var(--border);
@@ -1249,6 +1315,9 @@ small {
 .instructions-field textarea {
   font-size: 11px;
   font-weight: 400;
+}
+.editor-actions ~ .source-preview {
+  margin-top: 18px;
 }
 .source-preview summary {
   font-size: 10px;
@@ -2682,7 +2751,7 @@ input[type="checkbox"]:checked:focus-visible {
 .job-freshness {
   font-size: 12px;
   color: var(--muted);
-  margin-top: 18px;
+  margin: 18px 0 12px;
   line-height: 1.6;
 }
 .company-line {

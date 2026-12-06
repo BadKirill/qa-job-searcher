@@ -427,9 +427,6 @@ test("two professions generate independent documents, revise their own chats and
         .first()
         .click();
       await launchSearch(person.page);
-      await person.page
-        .getByRole("button", { name: /Показать свежую выдачу/ })
-        .click();
       await expect(
         person.page.getByRole("article", { name: person.title, exact: true }),
       ).toBeVisible();
@@ -601,9 +598,6 @@ test("two invited accounts keep independent workspaces, files and sessions on on
             .total,
       )
       .toBe(1);
-    await designer
-      .getByRole("button", { name: /Показать свежую выдачу/ })
-      .click();
     await expect(card).toBeVisible();
     await developer
       .getByRole("button", { name: "Обновить поиск", exact: true })
@@ -615,9 +609,6 @@ test("two invited accounts keep independent workspaces, files and sessions on on
             .total,
       )
       .toBe(1);
-    await developer
-      .getByRole("button", { name: /Показать свежую выдачу/ })
-      .click();
     await expect(
       developer.getByRole("article", { name: "Backend Engineer", exact: true }),
     ).toBeVisible();
@@ -941,9 +932,9 @@ test("personal settings drive real source adapters and matching, persist version
         )
       ).status(),
     ).toBe(404);
-    for (const [member, title] of [
-      [junior, "Junior Backend Engineer"],
-      [office, "Product Designer"],
+    for (const [member, title, rejection] of [
+      [junior, "Junior Backend Engineer", "Формат работы"],
+      [office, "Product Designer", "Роль, обязанности и навыки"],
     ] as const) {
       await member
         .getByRole("button", { name: /Вакансии/ })
@@ -959,9 +950,6 @@ test("personal settings drive real source adapters and matching, persist version
               .total,
         )
         .toBe(1);
-      await member
-        .getByRole("button", { name: /Показать свежую выдачу/ })
-        .click();
       await expect(
         member.getByRole("article", { name: title, exact: true }),
       ).toBeVisible();
@@ -971,8 +959,7 @@ test("personal settings drive real source adapters and matching, persist version
       });
       await diagnostics.locator("summary").click();
       await expect(diagnostics.getByText("Получено 3 объявлений · дублей 0 · совпадений 1")).toBeVisible();
-      await expect(diagnostics.getByText("Роль и обязанности · 2", { exact: true })).toBeVisible();
-      await expect(diagnostics.getByText(/добавьте подходящие варианты названия роли/)).toBeVisible();
+      await expect(diagnostics.getByText(`${rejection} · 2`, { exact: true })).toBeVisible();
       await member.reload();
       await expect(
         member.getByRole("article", { name: title, exact: true }),
@@ -1064,7 +1051,7 @@ async function launchSearch(page: Page, wait = true) {
     .getByRole("button", { name: "Обновить поиск", exact: true })
     .click();
   const task = await (await response).json();
-  if (wait)
+  if (wait) {
     await expect
       .poll(
         async () =>
@@ -1075,6 +1062,8 @@ async function launchSearch(page: Page, wait = true) {
           ).status,
       )
       .toBe("ready");
+    await expect(page.getByText(/^Поиск завершён/)).toBeVisible();
+  }
   return task.id as string;
 }
 
@@ -1095,7 +1084,6 @@ test("working language choices persist and exclude only explicit conflicts", asy
     const openCriteria = () => openWorkspacePage(member, "Настройки поиска");
     const search = async () => {
       await launchSearch(member);
-      await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
     };
     const save = async () => {
       await member.getByRole("button", { name: "Сохранить", exact: true }).click();
@@ -1167,9 +1155,6 @@ test("personal schedules and administrator quotas persist while exhausted quotas
     );
     await configureSearch(member, "stage7-quota");
     await launchSearch(member);
-    await member
-      .getByRole("button", { name: /Показать свежую выдачу/ })
-      .click();
     const card = member.getByRole("article", {
       name: "Backend Engineer 00",
       exact: true,
@@ -1275,9 +1260,6 @@ test("frozen pages, partial source failures, missing feeds and personal run hist
     );
     await configureSearch(member, "stage5-history", "stage5-empty");
     const first = await launchSearch(member);
-    await member
-      .getByRole("button", { name: /Показать свежую выдачу/ })
-      .click();
     await expect(member.getByRole("article")).toHaveCount(10);
     await expect(member.locator(".job-list")).toHaveAttribute(
       "aria-busy",
@@ -1300,20 +1282,15 @@ test("frozen pages, partial source failures, missing feeds and personal run hist
     ).toHaveText(titles);
     const firstFetched = firstPage.items[0].fetched_at;
     const second = await launchSearch(member);
-    await expect(member.getByText("Страница 2 из 3")).toBeVisible();
-    await expect(
-      member.getByRole("article").getByRole("heading", { level: 2 }),
-    ).toHaveText(titles);
-    await expect(
-      member.getByText(/Сохранённая вакансия: источник недоступен/),
-    ).toHaveCount(0);
+    await expect(member.getByText("Страница 1 из 3")).toBeVisible();
     await expect(member.getByText(/Поиск завершён частично/)).toBeVisible();
-    await member
-      .getByRole("button", { name: /Показать свежую выдачу/ })
-      .click();
     await expect(
       member.getByText(/Сохранённая вакансия: источник недоступен/),
     ).toHaveCount(10);
+    const savedSecondPage = await (
+      await member.request.get(`${origin}/api/jobs?run_id=${first}&page=2`)
+    ).json();
+    expect(savedSecondPage.items.map((item: { title: string }) => item.title)).toEqual(titles);
     const failedSummary = member.getByRole("region", { name: "Результат поискового запуска" });
     await expectStableControls(member.locator(".page-heading button, .pagination button"), async () => {
     await failedSummary.getByText("Проблемы источников: 1").click();
@@ -1324,12 +1301,8 @@ test("frozen pages, partial source failures, missing feeds and personal run hist
         .fetched_at,
     ).toBe(firstFetched);
     const third = await launchSearch(member);
-    await member
-      .getByRole("button", { name: /Показать свежую выдачу/ })
-      .click();
     await expect(member.getByText(/закрытие не установлено/)).toHaveCount(10);
     const fourth = await launchSearch(member);
-    await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
     const currentCard = member.getByRole("article").first();
     await currentCard.getByText("Подробнее о вакансии", { exact: true }).click();
     await expect(
@@ -1601,9 +1574,6 @@ test("a new mobile member configures separate pages with keyboard, gets a first 
       .first()
       .click();
     await launchSearch(member);
-    await member
-      .getByRole("button", { name: /Показать свежую выдачу/ })
-      .click();
     await expect(member.locator(".job-list")).toHaveAttribute("aria-busy", "false");
     const card = member.getByRole("article", {
       name: "Product Designer",
@@ -1773,7 +1743,6 @@ test("large board and partial Telegram search publish together with compact sour
     const telegram = result.sources.find((source: {kind: string}) => source.kind === "telegram");
     expect(telegram.count).toBe(1);
     expect(telegram.error).toBe("HTTP_429");
-    await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
     const summary = member.getByRole("region", { name: "Результат поискового запуска" });
     await expect(summary.getByText("Проблемы источников: 1")).toBeVisible();
     const reason = summary.getByText(/Telegram · @partial_jobs: источник временно/);
@@ -1975,7 +1944,6 @@ test("layout stays aligned across workspace pages and viewport sizes", async ({ 
     });
     await member.reload();
     await launchSearch(member);
-    await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
     await member.getByRole("article").first().getByRole("button", { name: "Сделать CV", exact: true }).click();
     await expect(member.getByRole("link", { name: "Скачать PDF", exact: true })).toBeVisible();
     await openWorkspacePage(member, "Эталон CV");
@@ -2261,7 +2229,6 @@ test("geography and required hours filter the actual search with keyboard select
     await expect(saved).toHaveCount(0);
     await member.getByRole("button", { name: /Вакансии/ }).first().click();
     await launchSearch(member);
-    await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
     const cards = member.getByRole("article");
     await expect(cards).toHaveCount(4);
     await expect(member.getByRole("article", { name: "Backend Engineer · Europe", exact: true })).toContainText("Проверьте географию");
@@ -2291,7 +2258,6 @@ test("a search checks every mandatory work window in the same sentence", async (
     await expect(member.getByRole("status").filter({ hasText: /^Сохранено ·/ })).toBeVisible();
     await member.getByRole("button", { name: /Вакансии/ }).first().click();
     await launchSearch(member);
-    await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
     await expect(member.getByRole("article")).toHaveCount(2);
     await expect(member.getByRole("article", { name: /Two incompatible windows/ })).toHaveCount(0);
     await expect(member.getByRole("article", { name: /Both windows fit/ })).toBeVisible();
@@ -2569,7 +2535,6 @@ test("public company directories are read by each search and produce vacancy car
     const result = await (await member.request.get(`${origin}/api/search-runs/${id}`)).json();
     expect(result.sources.map((source: { kind: string; count: number }) => [source.kind, source.count]))
       .toEqual(Array(3).fill(["directory", 1]));
-    await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
     for (const title of ["Sheets Employer", "Airtable Employer", "Buildin Employer"]) {
       await expect(member.getByRole("article", { name: `QA Engineer · ${title}` })).toBeVisible();
     }
@@ -2618,7 +2583,6 @@ test("design feed is optional and publishes verified employer postings", async (
     expect(result.sources).toEqual([expect.objectContaining({
       kind: "design_feed", count: 3, snapshot_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
     })]);
-    await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
     await expect(member.locator(".job-list")).toHaveAttribute("aria-busy", "false");
     await expect(member.getByRole("article", { name: "Senior Designer, Product", exact: true })).toBeVisible();
     const adjacent = member.getByRole("article", { name: "Digital Designer", exact: true });
@@ -2631,7 +2595,6 @@ test("design feed is optional and publishes verified employer postings", async (
     await expect(member.getByText(/^Сохранено ·/)).toBeVisible();
     await member.getByRole("button", { name: "Вакансии", exact: true }).click();
     await launchSearch(member);
-    await member.getByRole("button", { name: /Показать свежую выдачу/ }).click();
     await expect(member.locator(".job-list")).toHaveAttribute("aria-busy", "false");
     await expect(ukrainianRole).toBeVisible();
     await showRoleReason(ukrainianRole, "смежная роль: дизайн системы");

@@ -607,6 +607,8 @@ export function Jobs({
   const [cancelingSearch, setCancelingSearch] = useState(false);
   const [dismissedSearchId, setDismissedSearchId] = useState("");
   const [startedSearch, setStartedSearch] = useState<Task | null>(null);
+  const [refreshingSearch, setRefreshingSearch] = useState(false);
+  const displayedSearch = useRef("");
   const [undo, setUndo] = useState(false);
 
   const loadJobs = useCallback(async (signal: AbortSignal) => {
@@ -636,7 +638,10 @@ export function Jobs({
     } catch (failure) {
       if (!signal.aborted) setError(errorMessage(failure));
     } finally {
-      if (!signal.aborted) setLoading(false);
+      if (!signal.aborted) {
+        setLoading(false);
+        setRefreshingSearch(false);
+      }
     }
   }, [tab, page, run, refresh, setPage]);
   useRefreshEffect(loadJobs, revision);
@@ -679,6 +684,22 @@ export function Jobs({
   const searchTask = tasks.find(
     (task) => task.kind === "search" && isPending(task.status),
   ) ?? (currentSearch && isPending(currentSearch.status) ? currentSearch : null);
+  const completedSearch = tab === "active" && currentSearch?.status === "ready" && !unpublished
+    ? currentSearch.id : "";
+  const showSearchSkeleton = tab === "active" && (searching || refreshingSearch
+    || (searchTask && (searchTask.id === startedSearch?.id
+      || (!run && page === 1 && searchTask.status === "running")))
+    || (!!completedSearch && displayedSearch.current !== completedSearch) || (loading && !result));
+
+  useEffect(() => {
+    if (!completedSearch || displayedSearch.current === completedSearch) return;
+    displayedSearch.current = completedSearch;
+    snapshot.current = "";
+    setRefreshingSearch(true);
+    setRun("");
+    setPage(1, true);
+    setRefresh((value) => value + 1);
+  }, [completedSearch, setPage]);
   async function cancelSearch(task: Task) {
     setCancelingSearch(true);
     setError("");
@@ -755,7 +776,7 @@ export function Jobs({
         }} />
       )}
       {manualFeedback && <Notice tone="success">{manualFeedback}</Notice>}
-      <div className="list-meta">
+      {!showSearchSkeleton && <div className="list-meta">
         <span>
           {result ? `${result.total} ${vacancyUnits[vacancyPlural.select(result.total)]}` : "Ваши вакансии"}
           {result && result.pages > 1 && <><span className="dot-separator">·</span>По 10 на странице</>}
@@ -773,7 +794,7 @@ export function Jobs({
             ? `Следующее автообновление · ${formatCreatedAt(new Date(result.schedule.next_run_at * 1000).toISOString())}`
             : "Автоматическое обновление выключено"}</small>}
         </span>}
-      </div>
+      </div>}
       {error && (
         <Notice>
           {error}
@@ -782,13 +803,13 @@ export function Jobs({
           </button>
         </Notice>
       )}
-      {tab === "active" && result?.criteria_changed && <Notice tone="info">
+      {tab === "active" && !showSearchSkeleton && result?.criteria_changed && <Notice tone="info">
         Критерии изменились. Сейчас показана выдача по прежним настройкам.
         <button type="button" className="text-button" onClick={() => void search()} disabled={searching || !!searchTask}>
           Запустить поиск с этими настройками
         </button>
       </Notice>}
-      {(run ||
+      {!showSearchSkeleton && (run ||
         (result?.latest_run_id &&
           result.search_run?.id !== result.latest_run_id)) && (
         <Notice tone="info">
@@ -798,7 +819,6 @@ export function Jobs({
           </button>
         </Notice>
       )}
-      {tab === "active" && !currentSearch && searchTask && <TaskStatus task={searchTask} />}
       {tab === "active" && currentSearch?.status === "failed" && (
         <Notice onClose={() => dismissSearch(currentSearch)}>
           {currentSearch.error || "Не удалось завершить поиск. Попробуйте запустить его ещё раз."}
@@ -813,19 +833,12 @@ export function Jobs({
       {tab === "active" && currentSearch?.status === "cancelled" && (
         <Notice tone="info" onClose={() => dismissSearch(currentSearch)}>Поиск отменён.</Notice>
       )}
-      {tab === "active" && currentSearch &&
-        (isPending(currentSearch.status) || currentSearch.status === "ready") && (
+      {tab === "active" && !showSearchSkeleton && currentSearch?.status === "ready" && (
         <Notice tone="info">
-          {currentSearch.status !== "ready" ? "Поиск запущен. Новые результаты появятся после завершения."
-            : unpublished ? "Настройки изменились во время поиска. Результаты сохранены в истории."
+          {unpublished ? "Настройки изменились во время поиска. Результаты сохранены в истории."
               : searchResult?.outcome === "partial" ? "Поиск завершён частично. Доступные результаты сохранены."
                 : searchResult?.outcome === "empty" ? "Поиск завершён. Совпадений по вашим критериям нет."
                   : "Поиск завершён."}
-          {(!personal || (currentSearch.status === "ready" && !unpublished)) && (
-            <button className="text-button" onClick={fresh}>
-              Показать свежую выдачу <span aria-hidden="true">→</span>
-            </button>
-          )}
         </Notice>
       )}
       {undo && (
@@ -833,7 +846,22 @@ export function Jobs({
           Изменения сохранены.
         </Notice>
       )}
-      {loading && !result ? (
+      {showSearchSkeleton ? (
+        <div className="search-loading">
+          <p className="search-loading-status" role="status">
+            {searching ? "Запускаем поиск вакансий…" : searchTask ? "Поиск запущен. Проверяем источники и подбираем вакансии…" : "Загружаем выдачу…"}
+          </p>
+          <div className="job-list" aria-busy="true" aria-hidden="true">
+            {[1, 2, 3].map((card) => <div className="job-card job-card-compact job-skeleton" key={card}>
+              <div className="job-skeleton-company"><span /><span /></div>
+              <span className="job-skeleton-title" />
+              <span className="job-skeleton-meta" />
+              <div className="job-skeleton-actions"><span /><span /><span /></div>
+              <span className="job-skeleton-footer" />
+            </div>)}
+          </div>
+        </div>
+      ) : loading && !result ? (
         <Loading text="Подбираем ваше рабочее пространство…" />
       ) : result && result.items.length === 0 ? (
         <div className="empty-state">
@@ -955,7 +983,7 @@ export function Jobs({
           </>
         )
       )}
-      {tab === "active" && result?.search_run && <SearchDiagnostics run={result.search_run} visibleCount={result.total} />}
+      {tab === "active" && !showSearchSkeleton && result?.search_run && <SearchDiagnostics run={result.search_run} visibleCount={result.total} />}
       {personal && tab === "active" && (
         <SearchHistory
           revision={revision + refresh}
@@ -967,7 +995,7 @@ export function Jobs({
           }}
         />
       )}
-      {tab === "active" && result?.search_run && <SearchRunSummary run={result.search_run} />}
+      {tab === "active" && !showSearchSkeleton && result?.search_run && <SearchRunSummary run={result.search_run} />}
     </div>
   );
 }

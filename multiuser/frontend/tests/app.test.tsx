@@ -9,7 +9,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { App, Workspace } from "../src/App";
 import { Login } from "../src/Login";
-import { server, TestEvents, makeTask } from "./fixtures";
+import { server, TestEvents, makeJob, makeTask } from "./fixtures";
 
 it("loads ten cards, paginates, persists applied/archive and restores a vacancy", async () => {
   const backend = server();
@@ -147,13 +147,11 @@ it("handles empty search, starts a search and refreshes results while retaining 
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Поиск в очереди" })).toBeDisabled(),
   );
-  await userEvent.click(
-    screen.getByRole("button", { name: /Показать свежую выдачу/ }),
-  );
-  await waitFor(() =>
-    expect(screen.queryByText(/Поиск запущен/)).not.toBeInTheDocument(),
-  );
-  expect(screen.getByText("Обновление поиска")).toBeInTheDocument();
+  backend.state.jobs = [makeJob("fresh", { title: "Свежая вакансия" })];
+  backend.state.tasks[0] = { ...backend.state.tasks[0], status: "ready" };
+  act(() => TestEvents.latest.change?.());
+  expect(await screen.findByRole("article", { name: "Свежая вакансия" })).toBeVisible();
+  expect(screen.queryByText(/Поиск запущен/)).not.toBeInTheDocument();
 });
 
 it("generates CV in English and letters in vacancy language then shows checked downloads", async () => {
