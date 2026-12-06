@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { ApiError } from "./api";
+import { revealElement } from "./revealElement";
 
 export type Issues = Record<string, string>;
 
@@ -18,9 +19,18 @@ export function useIssues() {
       const control = Array.from(form.querySelectorAll<HTMLElement>("[data-field]"))
         .find((item) => names.includes(item.dataset.field ?? ""));
       if (control) {
-        const details = control.closest("details");
-        if (details) details.open = true;
-        requestAnimationFrame(() => control.focus());
+        let details = control.closest<HTMLDetailsElement>("details:not([open])");
+        while (details) {
+          details.open = true;
+          details = details.parentElement?.closest<HTMLDetailsElement>("details:not([open])") ?? null;
+        }
+        requestAnimationFrame(() => {
+          if (!control.isConnected) return;
+          control.focus({ preventScroll: true });
+          const label = control.closest("label");
+          const groupIssue = control.querySelector<HTMLElement>(":scope > .field-error");
+          revealElement(groupIssue ?? (label?.querySelector(".field-error") ? label : control));
+        });
       }
     }
     return names.length > 0;

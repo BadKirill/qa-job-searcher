@@ -94,8 +94,8 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
   }
   return (
     <section className="runtime-settings" aria-label="Расписание и лимиты">
-      {error && <Notice>{error}</Notice>}
-      {notice && <Notice tone="success">{notice}</Notice>}
+      {error && <Notice reveal={!!schedule && error}>{error}</Notice>}
+      {notice && <Notice tone="success" reveal={notice}>{notice}</Notice>}
       {!usage || !schedule ? (
         <Loading />
       ) : (

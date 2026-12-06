@@ -2,15 +2,17 @@ import {
   useEffect,
   useCallback,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type InputHTMLAttributes,
+  type ComponentPropsWithRef,
   type SelectHTMLAttributes,
 } from "react";
 import { ApiError, errorMessage, request } from "./api";
 import { formatCreatedAt, Loading, Notice } from "./components";
 import { PlacePicker } from "./PlacePicker";
+import { useRevealOn, useRevealTarget } from "./revealElement";
 import { collect, numberIssue, textIssue, useIssues, zoneIssue } from "./formValidation";
 import { SearchSources, type SourceType } from "./SearchSources";
 import type { Fact } from "./types";
@@ -127,7 +129,7 @@ function CriteriaInput({
   hint,
   issue,
   ...input
-}: InputHTMLAttributes<HTMLInputElement> & { label: string; hint: string; issue?: string }) {
+}: ComponentPropsWithRef<"input"> & { label: string; hint: string; issue?: string }) {
   const id = useId();
   const control = (
     <input
@@ -176,8 +178,9 @@ function CriteriaNotice({ message, onDismiss }: {
   message: string;
   onDismiss: () => void;
 }) {
+  const target = useRevealOn<HTMLDivElement>(message);
   return (
-    <div className={message ? "criteria-notice" : "sr-only"}>
+    <div ref={target} className={message ? "criteria-notice" : "sr-only"}>
       <span role="status">{message}</span>
       {message && (
         <button type="button" className="text-button" onClick={onDismiss}>
@@ -419,7 +422,7 @@ export function SearchSettings({
   const [rename, setRename] = useState<ProfileVersion | null>(null);
   const [replaceDraft, setReplaceDraft] = useState<(() => void) | null>(null);
   const [removing, setRemoving] = useState<ProfileVersion | null>(null);
-  const [criteriaNotice, setCriteriaNotice] = useState<{ area: "preset" | "save"; message: string } | null>(null);
+  const [criteriaNotice, setCriteriaNotice] = useState<{ area: "preset" | "cv" | "save"; message: string } | null>(null);
   const [legacyChoices, setLegacyChoices] = useState<Record<string, { id: string; label: string }[]> | null>(null);
   const [accountConflict, setAccountConflict] = useState(false);
   const issues = useIssues();
@@ -432,6 +435,7 @@ export function SearchSettings({
     if (page === "sources") placeQueries.current = {};
   }, [page]);
   const criteriaForm = useRef<HTMLFormElement>(null);
+  const [roleInput, revealRoles] = useRevealTarget<HTMLInputElement>(true);
   const dialog = useRef<HTMLDialogElement>(null);
   const preset = presetChoice ?? appliedPreset ?? "";
   const activePreset = appliedPreset ? presets.items[appliedPreset] : undefined;
@@ -471,7 +475,7 @@ export function SearchSettings({
     setEdited(active.variant_id ? { id: active.variant_id, name: active.name ?? "" } : null);
     loadDraft(active.profile ?? emptySearch, active.preset_id);
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (visible && (showNew || rename || replaceDraft || removing)) dialog.current?.showModal();
     else dialog.current?.close();
   }, [visible, showNew, rename, replaceDraft, removing]);
@@ -594,6 +598,8 @@ export function SearchSettings({
         workplace_types: profile.workplace_types ?? (formerMode ? ["remote", "hybrid"] : ["remote", "hybrid", "on-site"]),
       }, item.preset_id);
       setEdited({ id: item.variant_id ?? String(item.version), name: item.name ?? `Версия ${item.version}` });
+      clearCriteriaNotice();
+      revealRoles();
     });
   }
   async function versionAction(item: ProfileVersion, action: VariantAction) {
@@ -686,8 +692,8 @@ export function SearchSettings({
           Все настройки поиска
         </button>}
       </nav>
-      {error && (
-        <Notice>
+      {error && !(showNew || rename || replaceDraft || removing) && (
+        <Notice reveal={!!state && error}>
           {error}
           {(!state || accountConflict) && <button
             className="text-button"
@@ -728,7 +734,7 @@ export function SearchSettings({
               onChange={(event) => { setSaveName(event.target.value); nameIssues.clear("name"); }} />
               {nameIssues.message("name")}</label>
           )}
-          {error && (showNew || rename || replaceDraft || removing) && <Notice>{error}</Notice>}
+          {error && (showNew || rename || replaceDraft || removing) && <Notice reveal={error}>{error}</Notice>}
           <div className="source-actions">
             <button className="button secondary" type="button" onClick={closeDialog}>{replaceDraft ? "Оставить черновик" : "Отмена"}</button>
             <button className="button primary" type="submit" disabled={busy}>{replaceDraft ? "Заменить" : removing ? "Удалить" : showNew ? "Создать" : "Сохранить"}</button>
@@ -798,7 +804,8 @@ export function SearchSettings({
                       ]),
                     ) }));
                     setCvPreview(false);
-                    setCriteriaNotice({ area: "save", message: "Критерии из CV добавлены в черновик. Проверьте их и сохраните." });
+                    setCriteriaNotice({ area: "cv", message: "Критерии из CV добавлены в черновик. Проверьте их и сохраните." });
+                    revealRoles();
                   }} />
               </details>
               <fieldset className="settings-presets" disabled={busy}>
@@ -811,9 +818,12 @@ export function SearchSettings({
                 </SettingsSelect>
                 {issues.message("preset")}
                 <button type="button" className="button secondary"
-                  onClick={() => {
+                  onClick={(event) => {
                     const example = presets.items[preset];
-                    if (!example) { issues.show({ preset: "Выберите шаблон поиска." }); return; }
+                    if (!example) {
+                      issues.show({ preset: "Выберите шаблон поиска." }, event.currentTarget.closest("fieldset"));
+                      return;
+                    }
                     replaceIfConfirmed(() => {
                     setAppliedPreset(preset);
                     setPresetChoice(null);
@@ -846,10 +856,12 @@ export function SearchSettings({
                 <fieldset className="criteria-fields" disabled={busy}>
                   <legend>Критерии поиска</legend>
                   <p>В редакторе · {edited?.name ?? "Новый вариант"}</p>
+                  {criteriaNotice?.area === "cv" && <p role="status">{criteriaNotice.message}</p>}
                   {fields.filter(([field]) =>
                     !["source_queries", "candidate_locations", "hybrid_locations", "allowed_locations", "blocked_locations"].includes(field)
                   ).map(([field, label, hint]) => (
-                    <CriteriaInput key={field} label={label} hint={hint} name={field} issue={fieldErrors[field]}
+                    <CriteriaInput key={field} ref={field === "role_keywords" ? roleInput : undefined}
+                      label={label} hint={hint} name={field} issue={fieldErrors[field]}
                       required={field === "role_keywords"} value={terms[field] ?? ""}
                       onChange={(event) => { setTerms({ ...terms, [field]: event.target.value }); issues.clear(field); }} />
                   ))}

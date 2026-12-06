@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ApiError, errorMessage, request } from "./api";
 import { collect, httpsIssue, invalidBoard, invalidTelegram, textIssue, useIssues } from "./formValidation";
 import { formatCreatedAt, Notice } from "./components";
+import { revealElement, useRevealOn, useRevealTarget } from "./revealElement";
 import type { Preferences, Source } from "./SearchSettings";
 
 export type SourceType = {
@@ -16,6 +17,11 @@ type Spec = { kind: string; config: Record<string, unknown>; enabled: boolean };
 type ImportRow = { row: number; status: string; message: string; name?: string; spec?: Spec };
 type SourceCheck = { status: string; items: number; reason: string | null; stale: boolean; checked_at: string; snapshot_date?: string };
 type SourceMessage = { message: string; loading?: boolean; error?: boolean };
+
+function SourceFeedback({ result }: { result?: SourceMessage }) {
+  const target = useRevealOn<HTMLParagraphElement>(!result?.loading && (result?.message ?? ""));
+  return <p ref={target} role={result?.error ? "alert" : "status"}>{result?.message}</p>;
+}
 const aggregateKinds = ["remotive", "himalayas", "weworkremotely", "remote_com", "hirify", "design_feed"];
 const designBoards = [
   ["UI/UX Jobs Board", "https://uiuxjobsboard.com/"],
@@ -55,6 +61,7 @@ export function SearchSources({
 }) {
   const [link, setLink] = useState("");
   const [preview, setPreview] = useState<Spec | null>(null);
+  const [linkHint, setLinkHint] = useState("");
   const [sheet, setSheet] = useState("");
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [rows, setRows] = useState<ImportRow[] | null>(null);
@@ -71,6 +78,9 @@ export function SearchSources({
   const [region, setRegion] = useState("global");
   const [tags, setTags] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
+  const [connectButton, revealConnect] = useRevealTarget<HTMLButtonElement>(true);
+  const [importStart, revealImport] = useRevealTarget<HTMLElement>();
+  const messageTarget = useRevealOn<HTMLParagraphElement>(message);
   const linkIssues = useIssues();
   const importIssues = useIssues();
   const sourceIssues = useIssues();
@@ -79,7 +89,7 @@ export function SearchSources({
   const tokenKey = isTelegram ? "config.handle" : isDirectory ? "config.url" : "config.token";
   const tokenLabel = isTelegram ? "Канал Telegram" : isDirectory ? "Ссылка на каталог" : "Идентификатор доски";
   const nameLabel = isDirectory ? "Название каталога" : "Название компании";
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (action) dialog.current?.showModal();
     else dialog.current?.close();
   }, [action]);
@@ -198,13 +208,11 @@ export function SearchSources({
         aria-label={`Проверить ${source.name}`} onClick={() => void check(source)}>
         {checks[source.id]?.loading ? "Проверяем…" : "Проверить"}
       </button>
-      <p role="status">{checks[source.id]?.message}</p>
+      <SourceFeedback result={checks[source.id]} />
     </>
   );
   function revealBuiltin(kind: string) {
-    const element = document.getElementById(`source-${kind}`);
-    element?.focus();
-    element?.scrollIntoView?.({ block: "nearest" });
+    revealElement(document.getElementById(`source-${kind}`), true);
   }
   const personalSources = sources.items.filter((source) => !(source.builtin ?? aggregateKinds.includes(source.kind)));
   return (
@@ -234,7 +242,7 @@ export function SearchSources({
                   }, type.kind)}>
                   {source?.enabled ? "Выключить" : "Включить"}
                 </button>
-                {source ? renderCheck(source) : <p role="status">{checks[type.kind]?.message}</p>}
+                {source ? renderCheck(source) : <SourceFeedback result={checks[type.kind]} />}
               </div>
             </li>
           );
@@ -267,6 +275,7 @@ export function SearchSources({
           const form = event.currentTarget;
           const url = link.trim();
           setError("");
+          setLinkHint("");
           const issue = url.startsWith("@") ? textIssue(url, 2048) : httpsIssue(url);
           if (linkIssues.show(collect({ url: issue }), form)) return;
           void perform(async () => {
@@ -279,7 +288,8 @@ export function SearchSources({
               if (!(failure instanceof ApiError) || failure.status !== 422) throw failure;
               const hasFieldIssue = linkIssues.capture(failure, ["url"], form);
               const hint = "Проверьте, что ссылка открывается без входа. Для списка компаний можно загрузить CSV ниже.";
-              setError(hasFieldIssue ? hint : `${errorMessage(failure)} ${hint}`);
+              if (hasFieldIssue) setLinkHint(hint);
+              else setError(`${errorMessage(failure)} ${hint}`);
               return;
             }
             if (aggregateKinds.includes(data.spec.kind)) {
@@ -288,20 +298,24 @@ export function SearchSources({
             } else if (data.existing) {
               setPreview(null);
               setMessage(`Уже подключён · ${data.existing.name}`);
-            } else setPreview(data.spec);
+            } else {
+              setPreview(data.spec);
+              revealConnect();
+            }
           }, undefined, (failure) => linkIssues.capture(failure, ["url"], form));
         }}>
           <label>Добавить по ссылке<input aria-label="Добавить по ссылке" required value={link} {...linkIssues.props("url")}
-            onChange={(event) => { setLink(event.target.value); setPreview(null); linkIssues.clear("url"); }} />
+            onChange={(event) => { setLink(event.target.value); setPreview(null); setLinkHint(""); linkIssues.clear("url"); }} />
             {linkIssues.message("url")}</label>
           <button type="submit" className="button secondary" disabled={busy}>Определить источник</button>
         </form>
+        {linkHint && <p role="status">{linkHint}</p>}
         {preview && (
           <div>
             <p className="source-link-preview">{[
               specLabel(preview), preview.config.token ?? preview.config.handle ?? preview.config.url,
             ].filter(Boolean).join(" · ")}</p>
-            <button type="button" className="button primary" disabled={busy} onClick={() => void perform(async () => {
+            <button ref={connectButton} type="button" className="button primary" disabled={busy} onClick={() => void perform(async () => {
               await request("/sources", { method: "POST", body: preview });
               await reload();
               setPreview(null);
@@ -338,6 +352,7 @@ export function SearchSources({
             }
             setRows(data.items);
             setSelection(data.items.filter((row) => row.status === "new").map((row) => row.row));
+            revealImport();
           }, undefined, (failure) => importIssues.capture(failure, ["file", "url"], form));
         }}>
           <label>Файл CSV<input aria-label="Файл CSV" type="file" accept=".csv,text/csv" {...importIssues.props("file")}
@@ -352,8 +367,8 @@ export function SearchSources({
           <>
             {rows.length ? (
               <ul aria-label="Строки импорта">
-                {rows.map((row) => (
-                  <li key={row.row}>
+                {rows.map((row, index) => (
+                  <li key={row.row} ref={index === 0 ? (element) => { importStart.current = element; } : undefined}>
                     <label className="checkbox-row">
                       <input type="checkbox" disabled={row.status !== "new"}
                         checked={selection.includes(row.row)}
@@ -366,11 +381,12 @@ export function SearchSources({
                   </li>
                 ))}
               </ul>
-            ) : <p>В CSV нет строк для импорта.</p>}
+            ) : <p ref={(element) => { importStart.current = element; }}>В CSV нет строк для импорта.</p>}
             {importIssues.message("items")}
             <button type="button" className="button primary" disabled={busy} {...importIssues.props("items")}
-              onClick={() => {
-                if (importIssues.show(collect({ items: selection.length ? "" : "Выберите хотя бы одну строку для импорта." }))) return;
+              onClick={(event) => {
+                const panel = event.currentTarget.closest("details");
+                if (importIssues.show(collect({ items: selection.length ? "" : "Выберите хотя бы одну строку для импорта." }), panel)) return;
                 void perform(async () => {
                 const result = await request<{ items: Source[] }>("/sources/import", {
                   method: "POST",
@@ -379,7 +395,7 @@ export function SearchSources({
                 await reload();
                 setRows(null);
                 setMessage(`Добавлено источников · ${result.items.length}`);
-                }, undefined, (failure) => importIssues.capture(failure, ["items"]));
+                }, undefined, (failure) => importIssues.capture(failure, ["items"], panel));
               }}>Добавить выбранные</button>
           </>
         )}
@@ -391,8 +407,8 @@ export function SearchSources({
           <li key={url}><a href={url} target="_blank" rel="noreferrer">{label}</a></li>
         ))}</ul>
       </details>
-      <p role="status">{message}</p>
-      {error && !action && <Notice>{error}</Notice>}
+      <p ref={messageTarget} role="status">{message}</p>
+      {error && !action && <Notice reveal={error}>{error}</Notice>}
       <dialog ref={dialog} className="workspace-dialog" aria-labelledby="source-dialog-title" onCancel={(event) => { event.preventDefault(); setAction(null); }}>
         <form noValidate onSubmit={(event) => { event.preventDefault(); void changeSource(); }}>
           <h2 id="source-dialog-title">{action === "recommend" ? "Рекомендованные источники"
@@ -420,7 +436,7 @@ export function SearchSources({
                 {sourceIssues.message("config.tags")}</label>
             </>
           )}
-          {error && <Notice>{error}</Notice>}
+          {error && <Notice reveal={error}>{error}</Notice>}
           <div className="source-actions">
             <button className="button secondary" type="button" onClick={() => { setError(""); setAction(null); }}>Отмена</button>
             <button className="button primary" type="submit" disabled={busy}>{action === "delete" ? "Удалить" : action === "recommend" ? "Подключить" : "Сохранить"}</button>

@@ -39,6 +39,17 @@ class PersonalDocuments(OwnedRepository):
         with self.read() as connection:
             return self.row(connection, s.templates, template_id, "Шаблон не найден.")["payload"]
 
+    def active_cv_facts(self):
+        with self.read() as connection:
+            return (
+                connection.execute(
+                    select(s.templates.c.payload["facts"]).where(
+                        self.owned(s.templates), s.templates.c.status == "active"
+                    )
+                ).scalar_one_or_none()
+                or []
+            )
+
     def profile(self):
         with self.read() as connection:
             rows = (

@@ -29,8 +29,9 @@ it("shows sparse vacancies honestly and renders external descriptions as text", 
   const { rerender } = render(<JobCard job={job} {...props} />);
   expect(screen.getByText("Компания не указана")).toBeInTheDocument();
   expect(screen.queryByText("Компания из России")).not.toBeInTheDocument();
-  expect(screen.getByText("Рейтинг по фильтрам")).toBeInTheDocument();
+  expect(screen.getByText("Почему вакансия в выдаче")).toBeInTheDocument();
   expect(screen.getByText("роль: qa engineer")).toBeInTheDocument();
+  expect(screen.getByText("Недостаточно данных")).toBeVisible();
   expect(screen.getByText("Ссылка недоступна")).toBeInTheDocument();
   expect(
     screen.getByText(/Полное описание пока недоступно/),

@@ -647,6 +647,19 @@ small {
   width: min(42%, 160px);
   margin-block: 6px 16px;
 }
+.job-skeleton .job-skeleton-fit-badge {
+  width: 2.875rem;
+  height: 2.875rem;
+  border-radius: 50%;
+}
+.job-skeleton .job-skeleton-fit-label {
+  width: min(30%, 128px);
+}
+.job-skeleton .job-skeleton-fit-button {
+  width: min(36%, 170px);
+  height: 44px;
+  margin-inline-start: auto;
+}
 @keyframes job-skeleton-pulse {
   from { opacity: 0.55; }
   to { opacity: 1; }
@@ -753,10 +766,6 @@ small {
   margin-top: 12px;
   color: var(--muted);
   font-size: 10px;
-}
-.job-match strong {
-  color: var(--accent-dark);
-  font-size: 12px;
 }
 .job-match ul {
   display: flex;
@@ -3214,12 +3223,6 @@ textarea::placeholder {
 .diagnostics-panel {
   box-shadow: var(--shadow-card);
 }
-.job-match strong {
-  background: var(--surface-selected);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 4px 8px;
-}
 .job-sections {
   padding-block: 18px;
   border-top: 1px solid var(--border);
@@ -3418,7 +3421,7 @@ textarea::placeholder {
   pointer-events: auto;
 }
 
-.criteria-fields input {
+.criteria-fields :is(input, select, label:has(.field-error)) {
   scroll-margin-block-end: 10rem;
 }
 
@@ -3672,7 +3675,6 @@ textarea::placeholder {
   gap: 6px;
 }
 .job-match li,
-.job-match strong,
 .job-card .tag {
   border: 0;
   border-radius: 12px;

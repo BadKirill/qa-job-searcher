@@ -43,12 +43,13 @@ test("private access, pagination, applied and archive survive browser reload", a
   await expect(page.getByRole("article")).toHaveCount(10);
   await expect(page.getByText("21 вакансия", { exact: false })).toBeVisible();
   await expect(page.getByText("Последний поиск:", { exact: false })).toBeVisible();
-  await expect(
-    page.getByRole("article", { name: "Senior QA Engineer 03" }).getByText("97/100"),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("article", { name: "Senior QA Engineer 03" }).getByText("QA role"),
-  ).toBeVisible();
+  const firstPage = await page.request.get("/api/jobs");
+  expect(firstPage.ok()).toBe(true);
+  const { items } = await firstPage.json();
+  expect(items.slice(0, 3).map(({ score }: { score: number }) => score)).toEqual([99, 98, 97]);
+  const rankedCard = page.getByRole("article", { name: "Senior QA Engineer 03" });
+  await expect(rankedCard.getByText("97/100", { exact: true })).toHaveCount(0);
+  await expect(rankedCard.getByText("QA role")).toBeVisible();
   await page.getByRole("button", { name: "Страница 3", exact: true }).click();
   await expect(page.getByRole("article")).toHaveCount(1);
   await expect(

@@ -378,8 +378,14 @@ reviewer-only `get_document_draft`. Контекст привязан к вла�
 
 ## Минимальные API-контракты
 
-- `GET /api/jobs?tab=active|applied|archive&page=1&page_size=10&snapshot_id=…` — карточки,
-  total, число страниц и снимок сортировки.
+- `GET /api/jobs?tab=active|applied|archive|manual&page=1&page_size=10&snapshot_id=…` —
+  карточки, total, число страниц и снимок сортировки. `items[].match_assessment`
+  содержит итоговый `score`, `unchecked_requirements` для ручной сверки и
+  `blocks` с полями `key`, `score`, `cv`, `vacancy`, `explanation` и `required_status`.
+  `score` принимает целые значения от 1 до 10 или `null`. `required_status`
+  сообщает о подтверждении (`met`), установленном пробеле (`below`), недостатке
+  сведений (`unconfirmed`) или отсутствии обязательного условия в блоке (`null`).
+  [Методика оценки](design-search-roadmap.md#оценка-совпадения-с-cv)
 - `POST /api/search-runs` — обновление источников, `202` или существующее задание.
 - `GET /api/search-runs/{id}` — результат и ошибки источников.
 - `PATCH /api/jobs/{id}/state` — applied/отмена, архив/восстановление.

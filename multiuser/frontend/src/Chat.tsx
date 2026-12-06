@@ -2,6 +2,7 @@ import { collect, textIssue, useIssues } from "./formValidation";
 import { useEffect, useRef, useId, useState } from "react";
 import { errorMessage, forgetOperation, operationKey, request } from "./api";
 import { Icon, Loading, Notice } from "./components";
+import { useRevealOn } from "./revealElement";
 import type { Message } from "./types";
 
 export function Chat({
@@ -27,20 +28,30 @@ export function Chat({
   const [conversationId, setConversationId] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [text, setText] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<{ message: string; reveal?: boolean } | null>(null);
   const [sending, setSending] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [generationQueued, setGenerationQueued] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refresh, setRefresh] = useState(0);
+  const chatHeading = useRevealOn<HTMLHeadingElement>(!!onClose, true);
+  const generationStatus = useRevealOn<HTMLSpanElement>(generationQueued);
+  const messageList = useRef<HTMLDivElement>(null);
+  const followSend = useRef(false);
+  useEffect(() => {
+    if (!followSend.current || !messageList.current) return;
+    messageList.current.scrollTop = messageList.current.scrollHeight;
+    followSend.current = false;
+  }, [messages]);
   useEffect(() => {
     let active = true;
+    followSend.current = false;
     setConversationId("");
     setMessages([]);
     setText("");
     setGenerationQueued(false);
     setLoading(true);
-    setError("");
+    setError(null);
     request<{ id: string }>("/conversations", {
       method: "POST",
       body: {
@@ -54,7 +65,7 @@ export function Chat({
       })
       .catch((failure) => {
         if (active) {
-          setError(errorMessage(failure));
+          setError({ message: errorMessage(failure) });
           setLoading(false);
         }
       });
@@ -71,11 +82,11 @@ export function Chat({
       .then((value) => {
         if (active) {
           setMessages(value.items);
-          setError("");
+          setError(null);
         }
       })
       .catch((failure) => {
-        if (active) setError(errorMessage(failure));
+        if (active) setError({ message: errorMessage(failure), reveal: followSend.current });
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -90,11 +101,10 @@ export function Chat({
     event.preventDefault();
     if (!conversationId || sending) return;
     const form = event.currentTarget as HTMLFormElement;
-    setError("");
+    setError(null);
     if (issues.show(collect({ text: textIssue(text, 6000) || textIssue(text.trim(), 6000, "Введите сообщение.") }), form)) return;
     const key = `chat:${conversationId}:${text.trim()}`;
     setSending(true);
-    setError("");
     try {
       await request(
         `/conversations/${encodeURIComponent(conversationId)}/messages`,
@@ -105,10 +115,11 @@ export function Chat({
       );
       forgetOperation(operations.current, key);
       setText("");
+      followSend.current = true;
       setRefresh((value) => value + 1);
     } catch (failure) {
       forgetOperation(operations.current, key, failure);
-      if (!issues.capture(failure, ["text"], form)) setError(errorMessage(failure));
+      if (!issues.capture(failure, ["text"], form)) setError({ message: errorMessage(failure), reveal: true });
     } finally {
       setSending(false);
     }
@@ -118,7 +129,7 @@ export function Chat({
     const key = `document:${jobId}:${conversationId}:${documentKind}`;
     setRegenerating(true);
     setGenerationQueued(false);
-    setError("");
+    setError(null);
     try {
       await request(`/jobs/${encodeURIComponent(jobId)}/documents`, {
         method: "POST",
@@ -136,7 +147,7 @@ export function Chat({
       onGenerated?.();
     } catch (failure) {
       forgetOperation(operations.current, key, failure);
-      setError(errorMessage(failure));
+      setError({ message: errorMessage(failure), reveal: true });
     } finally {
       setRegenerating(false);
     }
@@ -145,7 +156,7 @@ export function Chat({
     <section className="chat-panel" aria-label="Диалог с агентом">
       <header className="chat-heading">
         <div>
-          <h3>Обсудим детали</h3>
+          <h3 ref={chatHeading} tabIndex={-1}>Обсудим детали</h3>
         </div>
         {onClose && (
           <button
@@ -161,8 +172,8 @@ export function Chat({
         Расскажите о предпочтениях или уточните факты. Новые сведения нужно
         подтвердить в профиле перед созданием документов.
       </p>
-      {error && <Notice>{error}</Notice>}
-      <div className="messages" role="log" aria-label="Сообщения диалога" aria-relevant="additions text">
+      {error && <Notice reveal={error.reveal ? error.message : false}>{error.message}</Notice>}
+      <div ref={messageList} className="messages" role="log" aria-label="Сообщения диалога" aria-relevant="additions text">
         {loading ? (
           <Loading />
         ) : messages.length === 0 ? (
@@ -224,7 +235,7 @@ export function Chat({
       {jobId && documentKind && (
         <div className="chat-regenerate">
           {generationQueued && (
-            <span role="status">Повторная генерация запущена.</span>
+            <span ref={generationStatus} role="status">Повторная генерация запущена.</span>
           )}
           <button
             type="button"

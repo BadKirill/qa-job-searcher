@@ -208,7 +208,7 @@ test("a personal card offers its profile link, edits a saved description and rep
   const user = userEvent.setup();
   const job = makeJob("manual", { ...original, manual_version: 1, description_quality: "provided" });
   render(<JobCard {...props} job={job} tasks={[]} hasTemplate={false} />);
-  expect(screen.queryByText("Рейтинг по фильтрам")).not.toBeInTheDocument();
+  expect(screen.queryByText("Почему вакансия в выдаче")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Сделать CV" }));
   await user.click(screen.getByRole("button", { name: "Открыть профиль" }));
   expect(props.onProfile).toHaveBeenCalledOnce();
