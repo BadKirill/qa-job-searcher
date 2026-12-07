@@ -27,7 +27,7 @@ export async function expectStableControls(
 }
 
 export async function inspectDisclosures(page: Page, scope: Locator, controls: Locator) {
-  for (const summary of await scope.locator("details > summary").all()) {
+  for (const summary of await scope.locator("details > summary:visible").all()) {
     if (!await summary.isVisible()) continue;
     const details = summary.locator("..");
     if (await details.getAttribute("open") !== null) continue;
