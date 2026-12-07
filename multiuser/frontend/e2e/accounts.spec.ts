@@ -1,5 +1,5 @@
 import { openWorkspacePage, skipWorkspaceTour } from "./workspace-navigation";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -1865,10 +1865,34 @@ test("criteria disclosures respond to hover and focus follows the form field bor
   }
 });
 
-test("layout stays aligned across workspace pages and viewport sizes", async ({ page, browser }) => {
+test("layout stays aligned across workspace pages at compact widths", async ({ page, browser }) => {
   test.setTimeout(180000);
+  await checkWorkspaceLayout(page, browser, {
+    widths: [320, 360, 390, 620, 621, 768, 800],
+    login: "design-layout-compact",
+  });
+});
+
+test("layout stays aligned across workspace pages at wide widths", async ({ page, browser }) => {
+  test.setTimeout(180000);
+  await checkWorkspaceLayout(page, browser, {
+    widths: [801, 900, 1024, 1150, 1151, 1440, 1920],
+    login: "design-layout-wide",
+    checkOverview: true,
+  });
+});
+
+async function checkWorkspaceLayout(
+  page: Page,
+  browser: Browser,
+  { widths, login: memberLogin, checkOverview }: {
+    widths: number[];
+    login: string;
+    checkOverview?: boolean;
+  },
+) {
   await signIn(page);
-  const issued = await invite(page, "design-layout");
+  const issued = await invite(page, memberLogin);
   const context = await browser.newContext();
   const guest = await browser.newContext();
   try {
@@ -1886,7 +1910,6 @@ test("layout stays aligned across workspace pages and viewport sizes", async ({ 
     await expect(member.locator(".main-footer").getByText("getCareer", { exact: true })).toBeVisible();
     const memberBrand = member.getByRole("link", { name: "getCareer", exact: true });
     const loginBrand = login.getByRole("link", { name: "getCareer", exact: true });
-    const widths = [320, 360, 390, 620, 621, 768, 800, 801, 900, 1024, 1150, 1151, 1440, 1920];
     async function contained(target: Page) {
       await expectReadableColors(target);
       await expectLayoutIntegrity(target);
@@ -2107,34 +2130,36 @@ test("layout stays aligned across workspace pages and viewport sizes", async ({ 
         await member.screenshot({ path: `test-results/design-${image}-${width}.png`, fullPage: true });
       }
     }
-    await openWorkspacePage(page, "Аккаунт и доступ");
-    await page.getByRole("button", { name: "Расписание и лимиты", exact: true }).click();
-    await page.getByRole("button", { name: "Открыть диагностику", exact: true }).click();
-    for (const width of [390, 1440]) {
-      await page.setViewportSize({ width, height: 1050 });
-      await contained(page);
-      await page.evaluate(() => window.scrollTo(0, 0));
-      await page.screenshot({ path: `test-results/design-admin-${width}.png`, fullPage: true });
-    }
-    const renamed = await member.request.patch(`${origin}/api/account`, {
-      headers: await headers(member), data: { display_name: "Алексей Смирнов" },
-    });
-    expect(renamed.ok()).toBe(true);
-    await member.reload();
-    await member.getByRole("button", { name: "Вакансии", exact: true }).click();
-    await expect(member.getByRole("heading", { name: "Подходящие вакансии", exact: true })).toBeVisible();
-    await expect(member.getByRole("status").filter({ hasText: /Загружаем|Подбираем/ })).toHaveCount(0);
-    await expect(member.getByRole("article").first()).toBeVisible();
-    await member.locator(".list-meta").click();
-    for (const width of [390, 1440]) {
-      await member.setViewportSize({ width, height: 1050 });
-      await contained(member);
-      await member.screenshot({ path: `test-results/palette-overview-${width}.png`, fullPage: true });
+    if (checkOverview) {
+      await openWorkspacePage(page, "Аккаунт и доступ");
+      await page.getByRole("button", { name: "Расписание и лимиты", exact: true }).click();
+      await page.getByRole("button", { name: "Открыть диагностику", exact: true }).click();
+      for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 1050 });
+        await contained(page);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({ path: `test-results/design-admin-${width}.png`, fullPage: true });
+      }
+      const renamed = await member.request.patch(`${origin}/api/account`, {
+        headers: await headers(member), data: { display_name: "Алексей Смирнов" },
+      });
+      expect(renamed.ok()).toBe(true);
+      await member.reload();
+      await member.getByRole("button", { name: "Вакансии", exact: true }).click();
+      await expect(member.getByRole("heading", { name: "Подходящие вакансии", exact: true })).toBeVisible();
+      await expect(member.getByRole("status").filter({ hasText: /Загружаем|Подбираем/ })).toHaveCount(0);
+      await expect(member.getByRole("article").first()).toBeVisible();
+      await member.locator(".list-meta").click();
+      for (const width of [390, 1440]) {
+        await member.setViewportSize({ width, height: 1050 });
+        await contained(member);
+        await member.screenshot({ path: `test-results/palette-overview-${width}.png`, fullPage: true });
+      }
     }
   } finally {
     await Promise.all([context.close(), guest.close()]);
   }
-});
+}
 
 test("manual vacancy preview saves privately and both documents use the checked pipeline", async ({ page, browser }) => {
   await signIn(page);
