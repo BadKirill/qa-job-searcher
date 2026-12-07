@@ -37,3 +37,18 @@ uv pip compile ci/requirements.in --python-version 3.12 --generate-hashes --no-a
 dependency/secret/IaC/image scans и проверки документов в ARM64 runtime.
 Пороги 90% строк и 90% ветвлений, ноль skipped/flaky и запрет test retries сохранены.
 Обновления остаются в PR; эта операция не сливает их в master.
+
+## Обновления 7 декабря 2026
+
+| Исходный PR | Изменения |
+| --- | --- |
+| #46 | pdfplumber 0.11.11 и требуемый pypdfium2 5.15.2 в обоих приложениях |
+| #58 | Исправление безопасности minimatch 11.0.10 для инструментов CI |
+| #63 | Новые закреплённые SHA для Setup Node, CodeQL и Configure AWS Credentials |
+| #64 | Vite 8.4.1, React plugin 6.3.1, Vitest и coverage 5.1.2 |
+| #65 | Playwright 1.65.2, user-event 14.6.14, Node typings 26.6.11, React typings 19.3.3, ESLint 10.16.0 и typescript-eslint 8.74.0 |
+
+Итоговая ветка сохраняет историю пяти исходных PR. Для pdfplumber 0.11.11
+синхронизированы оба Python lock-файла. Версия pypdfium2 5.15.2 использует
+опубликованный wheel для musllinux aarch64 в ARM64-образе. Параметры OIDC,
+сборки, проверок и выката проверяются действующим CI.

@@ -6,7 +6,7 @@
 Корневой pytest собирает `tests/`; PostgreSQL-тесты платформы выполняет отдельный
 workflow `Multiuser Quality`. Подробности — в [структуре исходников](source-layout.md).
 
-Оба quality workflows используют `ubuntu-24.04`. Playwright закреплён на 1.65.1
+Оба quality workflows используют `ubuntu-24.04`. Playwright закреплён на 1.65.2
 в обоих frontend; обновление версии и смена ОС требуют полного успешного CI,
 включая установку Chromium и системных библиотек. Плавающий `ubuntu-latest`
 для этих проверок не используется: при прежнем Playwright 1.56.1 установка
