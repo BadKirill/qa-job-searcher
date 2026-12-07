@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from qa_job_bot import pg_schema as s
 from qa_job_bot.company_origin import is_russian_company
+from qa_job_bot.cv_match import assess_cv_match, prepare_cv_match
 from qa_job_bot.geography import mentioned_places
 from qa_job_bot.job_details import extract_details
 from qa_job_bot.job_language import language_display
@@ -359,7 +360,7 @@ class PersonalJobs(OwnedRepository):
                 self.put_setting(connection, key, value)
             self.touch(connection)
 
-    def list_jobs(self, tab, page, snapshot_id=None, run_id=None):
+    def list_jobs(self, tab, page, snapshot_id=None, run_id=None, *, include_cv_match=False):
         if tab not in {"active", "applied", "archive", "manual"} or page < 1:
             raise StoreError("Некорректная страница.", 422)
         with self.read() as connection:
@@ -449,7 +450,12 @@ class PersonalJobs(OwnedRepository):
                             "score": row["score"],
                             "reasons": row["reasons"],
                         }
-                frozen = {"cards": cards, "run_id": selected_run, "search_run": run_metadata}
+                frozen = {
+                    "cards": cards,
+                    "run_id": selected_run,
+                    "search_run": run_metadata,
+                    "historical": bool(run_id),
+                }
                 snapshot_id, snapshot_at = str(uuid4()), time.time()
                 connection.execute(
                     s.snapshots.insert().values(
@@ -541,6 +547,18 @@ class PersonalJobs(OwnedRepository):
                 )
                 for key in selected[(page - 1) * 10 : page * 10]
             ]
+        if include_cv_match and items:
+            historical_roles = (
+                (inputs.get("profile") or {}).get("role_keywords")
+                if run_id or frozen.get("historical")
+                else None
+            )
+            target_roles = historical_roles or (profile["profile"] or {}).get("role_keywords", ())
+            candidate = prepare_cv_match(self.active_cv_facts())
+            for item in items:
+                item["match_assessment"] = assess_cv_match(
+                    item["title"], item.get("description", ""), candidate, target_roles=target_roles
+                )
         return {
             "items": items,
             "search_run": frozen.get("search_run"),

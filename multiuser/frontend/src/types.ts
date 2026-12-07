@@ -86,6 +86,7 @@ export type JobMatchBlock = {
 export type JobMatchAssessment = {
   score: number | null;
   blocks: JobMatchBlock[];
+  target_role?: string | null;
   unchecked_requirements?: string[];
 };
 export type Job = {

@@ -102,8 +102,13 @@
   font-weight: 650;
 }
 
-.job-fit-requirement {
+.job-fit-requirement,
+.job-fit-target {
   margin: 3px 0 0;
+}
+
+.job-fit-target {
+  color: var(--text);
 }
 
 .job-fit-values {

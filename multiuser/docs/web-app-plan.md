@@ -384,7 +384,8 @@ reviewer-only `get_document_draft`. Контекст привязан к вла�
 
 - `GET /api/jobs?tab=active|applied|archive|manual&page=1&page_size=10&snapshot_id=…` —
   карточки, total, число страниц и снимок сортировки. `items[].match_assessment`
-  содержит итоговый `score`, `unchecked_requirements` для ручной сверки и
+  содержит итоговый `score`, `target_role` для явно выбранной цели сравнения,
+  `unchecked_requirements` для ручной сверки и
   `blocks` с полями `key`, `score`, `cv`, `vacancy`, `explanation` и `required_status`.
   `score` принимает целые значения от 1 до 10 или `null`. `required_status`
   сообщает о подтверждении (`met`), установленном пробеле (`below`), недостатке
