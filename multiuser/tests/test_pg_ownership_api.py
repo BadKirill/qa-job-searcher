@@ -26,15 +26,29 @@ def test_legacy_sqlite_job_cards_show_current_cv_assessment(tmp_path):
     store = WebStore(tmp_path / "jobs.sqlite3")
     settings = WebSettings(tmp_path, ("http://testserver",))
     listing = Job("fixture", "qa", "QA Engineer", "Example", "Europe", "https://example.com/qa")
+    languages = "Languages: English (Professional) - Spanish (Native) - French (Elementary)"
     with TestClient(create_app(settings, store), headers={"origin": "http://testserver"}) as client:
         sign_in(client)
         store.upsert_jobs([listing])
-        assert client.get("/api/jobs").json()["items"][0]["match_assessment"]["score"] is None
-        template = store.add_template({"facts": [{"kind": "role", "text": "QA Engineer"}]})
+        original = client.get("/api/jobs").json()
+        assert original["items"][0]["match_assessment"]["score"] is None
+        template = store.add_template(
+            {
+                "facts": [
+                    {"kind": "role", "text": "QA Engineer"},
+                    {"kind": "body", "text": languages},
+                ]
+            }
+        )
         store.activate_template(template["id"], None)
-        assessment = client.get("/api/jobs").json()["items"][0]["match_assessment"]
+        response = client.get("/api/jobs", params={"snapshot_id": original["snapshot_id"]})
+        assessment = response.json()["items"][0]["match_assessment"]
         assert assessment["score"] is None
-        assert [block["score"] for block in assessment["blocks"] if block["key"] == "role"] == [10]
+        blocks = {block["key"]: block for block in assessment["blocks"]}
+        assert blocks["role"]["score"] == 10
+        assert blocks["languages"]["cv"] == [languages]
+        assert blocks["languages"]["vacancy"] == []
+        assert blocks["languages"]["score"] is None
 
 
 def test_cv_assessment_uses_current_confirmed_facts_for_each_owner(pg_store, tmp_path):

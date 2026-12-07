@@ -4,6 +4,8 @@ import pytest
 
 from qa_job_bot.cv_match import assess_cv_match, prepare_cv_match
 
+CV_LANGUAGES = "Languages: English (Professional) - Spanish (Native) - French (Elementary)"
+
 
 def assess(title, description, *facts):
     cv = prepare_cv_match([fact if isinstance(fact, dict) else {"text": fact} for fact in facts])
@@ -308,3 +310,25 @@ def test_skill_can_be_confirmed_by_the_candidates_team_leadership():
     )
     assert blocks["skills"]["score"] == 10
     assert blocks["skills"]["required_status"] == "met"
+
+
+@pytest.mark.parametrize(
+    ("kind", "text"),
+    [
+        ("body", f"Certificate of completion (Aug 2026). {CV_LANGUAGES}"),
+        ("heading", CV_LANGUAGES),
+    ],
+)
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_cv_languages_visible_without_language_requirement(kind, text, confirmed):
+    cv = prepare_cv_match([{"text": text, "kind": kind, "confirmed": confirmed}])
+    assessment = assess_cv_match("QA Engineer", "See the application page for details.", cv)
+    block = next(block for block in assessment["blocks"] if block["key"] == "languages")
+
+    assert cv.languages == (
+        {"en": (None, CV_LANGUAGES), "es": (6, CV_LANGUAGES), "fr": (1, CV_LANGUAGES)}
+        if confirmed
+        else {}
+    )
+    assert block["cv"] == ([CV_LANGUAGES] if confirmed else [])
+    assert (block["vacancy"], block["score"], block["required_status"]) == ([], None, None)

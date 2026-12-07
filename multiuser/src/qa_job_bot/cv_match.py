@@ -59,6 +59,7 @@ EXPERIENCE_SECTION = re.compile(
     re.I,
 )
 LANGUAGE_SECTION = re.compile(r"^(?:languages?|языки?|мови)\b", re.I)
+INLINE_LANGUAGE_LIST = re.compile(r"^(?:languages?|языки?|мови)\s*:\s*(?=\S)", re.I)
 SECTION_BOUNDARIES = re.compile(
     r"^(?:languages?|education|(?:technical\s+)?skills|certifications?|training|projects|"
     r"publications|summary|profile|about me|языки?|образование|навыки|сертификаты|"
@@ -377,8 +378,9 @@ def candidate_evidence(facts: Sequence[Mapping]) -> list[Evidence]:
             or SECTION_BOUNDARIES.fullmatch(section_name)
         ):
             section = section_name
-            continue
-        if kind in {"heading", "title", "contact"}:
+            if not INLINE_LANGUAGE_LIST.match(text):
+                continue
+        if kind in {"title", "contact"}:
             continue
         for clause in CLAUSES.split(text):
             if clean := clause.strip(" \t•*#–—-"):
@@ -738,7 +740,7 @@ def candidate_languages(evidence):
                 level is None
                 and not LANGUAGE_SECTION.match(item.section)
                 and not LANGUAGES.fullmatch(item.text.strip(".: "))
-                and not re.match(r"^(?:languages?|языки?|мови)\s*:", item.text, re.I)
+                and not INLINE_LANGUAGE_LIST.match(item.text)
             ):
                 continue
             if code not in found or (level or 0) > (found[code][0] or 0):
@@ -822,11 +824,12 @@ def languages_block(description, required, optional, mandatory, found):
     required_status = combine_required(
         language_requirement_status(group, found) for group in mandatory_groups
     )
+    cv_quotes = [quote for _, quote in found.values()]
     if not groups:
         return block(
             "languages",
             None,
-            [],
+            cv_quotes,
             [],
             "В вакансии нет явного требования или указания рабочего языка.",
         )
@@ -845,7 +848,7 @@ def languages_block(description, required, optional, mandatory, found):
         return block(
             "languages",
             None,
-            [quote for _, quote in found.values()],
+            cv_quotes,
             vacancy,
             "В CV нет подтверждения языка или указанного в вакансии уровня.",
             required_status,
@@ -858,7 +861,7 @@ def languages_block(description, required, optional, mandatory, found):
     return block(
         "languages",
         points(Fraction(sum(scores), len(scores))),
-        [*cv, *(quote for _, quote in found.values())],
+        [*cv, *cv_quotes],
         vacancy,
         explanation,
         required_status,

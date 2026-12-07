@@ -2805,8 +2805,10 @@ test("a score of ten exposes an unmet mandatory requirement and a title alone gi
   try {
     const member = await context.newPage();
     await accept(member, invitation.token);
+    const cvLanguages = "Languages: English (Professional) - Spanish (Native) - French (Elementary)";
     await activatePersonalCV(member, "Synthetic Candidate", [
       "Product Designer", "Used Figma for design systems.", "5 years of experience.", "English B2",
+      cvLanguages,
     ]);
     const listings = [
       ["Language Studio", "Requirements:\nFigma\n4 years of experience\nEnglish C1 required"],
@@ -2838,6 +2840,10 @@ test("a score of ten exposes an unmet mandatory requirement and a title alone gi
     await sparse.getByRole("button", { name: "Показать оценку по блокам" }).click();
     await expect(sparse.getByRole("region", { name: "Роль", exact: true })
       .getByRole("img", { name: "10 из 10. Очень хорошее совпадение" })).toBeVisible();
+    const sparseLanguages = sparse.getByRole("region", { name: "Языки", exact: true });
+    await expect(sparseLanguages.getByText(cvLanguages, { exact: true })).toBeVisible();
+    await expect(sparseLanguages.getByText("В описании не указано", { exact: true })).toBeVisible();
+    await expect(sparseLanguages.getByRole("img", { name: "Недостаточно данных", exact: true })).toHaveText("—");
   } finally {
     await context.close();
   }
