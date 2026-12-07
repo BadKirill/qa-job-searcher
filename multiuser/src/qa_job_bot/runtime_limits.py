@@ -70,12 +70,28 @@ class RuntimeLimits:
     def __init__(self, database):
         self.database = database
 
+    def reserve_translation(self, owner_id):
+        return self.reserve(
+            {"owner_id": owner_id, "task_id": None, "execution_id": None}, "translation"
+        )
+
+    @staticmethod
+    def check_call_owner(connection, context):
+        if context["task_id"] is not None:
+            active_task(connection, context)
+        elif not connection.execute(
+            select(s.users.c.id).where(
+                s.users.c.id == context["owner_id"], s.users.c.disabled.is_(False)
+            )
+        ).scalar_one_or_none():
+            raise QuotaExceeded("Аккаунт недоступен.")
+
     def reserve(self, context, role):
         now = time.time()
         day = datetime.fromtimestamp(now, UTC).date().isoformat()
         with self.database.transaction() as connection:
             state = control(connection)
-            active_task(connection, context)
+            self.check_call_owner(connection, context)
             limits = {**DEFAULTS, **state.get("limits", {})}
             rows = (
                 connection.execute(
@@ -149,7 +165,8 @@ class RuntimeLimits:
                     payload=payload,
                 )
             )
-            touch_owner(connection, context["owner_id"])
+            if context["task_id"] is not None:
+                touch_owner(connection, context["owner_id"])
             return identifier
 
     def progress(self, identifier, event, data):
@@ -172,7 +189,7 @@ class RuntimeLimits:
                     raise QuotaExceeded("Резерв API больше не действует.")
                 return
             if event == "sent":
-                active_task(
+                self.check_call_owner(
                     connection,
                     {
                         "owner_id": row["user_id"],
@@ -253,7 +270,8 @@ class RuntimeLimits:
                     payload={**payload, "reservation_id": identifier},
                 )
             )
-            touch_owner(connection, row["user_id"])
+            if row["task_id"] is not None:
+                touch_owner(connection, row["user_id"])
 
     def reap(self):
         with self.database.transaction() as connection:

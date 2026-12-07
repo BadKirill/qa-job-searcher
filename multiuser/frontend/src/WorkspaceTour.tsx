@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { request } from "./api";
+import { useLocale } from "./locale";
 import { Notice } from "./components";
 import "./workspace-tour.css";
 
@@ -87,6 +88,7 @@ type TourAnchors = {
 function TourDialog({ workspace, accountMenu, searchVisible, onDismiss }: TourAnchors & {
   onDismiss: (start: boolean) => void;
 }) {
+  const { t } = useLocale();
   const dialog = useRef<HTMLDialogElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -177,17 +179,17 @@ function TourDialog({ workspace, accountMenu, searchVisible, onDismiss }: TourAn
       )}
       <div className="workspace-tour-panel" ref={panel} style={placement?.panel}>
         <div className="workspace-tour-header">
-          <span id="workspace-tour-progress">Шаг {index + 1} из {steps.length}</span>
-          <button type="button" ref={skipButton} className="text-button" onClick={() => onDismiss(false)}>Пропустить</button>
+          <span id="workspace-tour-progress">{t("Шаг {0} из {1}", index + 1, steps.length)}</span>
+          <button type="button" ref={skipButton} className="text-button" onClick={() => onDismiss(false)}>{t("Пропустить")}</button>
         </div>
-        <h2 ref={title} tabIndex={-1} id="workspace-tour-title">{step.title}</h2>
-        <p id="workspace-tour-text">{step.text}</p>
+        <h2 ref={title} tabIndex={-1} id="workspace-tour-title">{t(step.title)}</h2>
+        <p id="workspace-tour-text">{t(step.text)}</p>
         <div className="workspace-tour-actions">
           {index > 0 && (
-            <button type="button" className="button secondary" onClick={() => setIndex(index - 1)}>Назад</button>
+            <button type="button" className="button secondary" onClick={() => setIndex(index - 1)}>{t("Назад")}</button>
           )}
           <button type="button" ref={nextButton} className="button primary" onClick={next}>
-            {last ? "Открыть настройки поиска" : "Далее"}
+            {last ? t("Открыть настройки поиска") : t("Далее")}
           </button>
         </div>
       </div>
@@ -196,6 +198,7 @@ function TourDialog({ workspace, accountMenu, searchVisible, onDismiss }: TourAn
 }
 
 export function WorkspaceTour({ onStart, ...anchors }: TourAnchors & { onStart: () => void }) {
+  const { t } = useLocale();
   const [open, setOpen] = useState(false);
   const [saveError, setSaveError] = useState(false);
   useEffect(() => {
@@ -224,8 +227,8 @@ export function WorkspaceTour({ onStart, ...anchors }: TourAnchors & { onStart: 
   }} />;
   return saveError && (
     <Notice>
-      Не удалось сохранить прохождение тура.
-      <button type="button" className="text-button" onClick={() => void save()}>Повторить</button>
+      {t("Не удалось сохранить прохождение тура.")}
+      <button type="button" className="text-button" onClick={() => void save()}>{t("Повторить")}</button>
     </Notice>
   );
 }

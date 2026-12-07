@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ApiError, errorMessage, request } from "./api";
+import { useLocale } from "./locale";
 import { collect, httpsIssue, invalidBoard, invalidTelegram, textIssue, useIssues } from "./formValidation";
 import { formatCreatedAt, Notice } from "./components";
 import { revealElement, useRevealOn, useRevealTarget } from "./revealElement";
@@ -19,8 +20,9 @@ type SourceCheck = { status: string; items: number; reason: string | null; stale
 type SourceMessage = { message: string; loading?: boolean; error?: boolean };
 
 function SourceFeedback({ result }: { result?: SourceMessage }) {
+  const { t } = useLocale();
   const target = useRevealOn<HTMLParagraphElement>(!result?.loading && (result?.message ?? ""));
-  return <p ref={target} role={result?.error ? "alert" : "status"}>{result?.message}</p>;
+  return <p ref={target} role={result?.error ? "alert" : "status"}>{result?.message && t(result.message)}</p>;
 }
 const aggregateKinds = ["remotive", "himalayas", "weworkremotely", "remote_com", "hirify", "design_feed"];
 const designBoards = [
@@ -59,6 +61,7 @@ export function SearchSources({
   types: SourceType[];
   onChange: (sources: Preferences["sources"]) => void;
 }) {
+  const { t, locale } = useLocale();
   const [link, setLink] = useState("");
   const [preview, setPreview] = useState<Spec | null>(null);
   const [linkHint, setLinkHint] = useState("");
@@ -87,8 +90,8 @@ export function SearchSources({
   const isTelegram = kind === "telegram";
   const isDirectory = kind === "directory";
   const tokenKey = isTelegram ? "config.handle" : isDirectory ? "config.url" : "config.token";
-  const tokenLabel = isTelegram ? "Канал Telegram" : isDirectory ? "Ссылка на каталог" : "Идентификатор доски";
-  const nameLabel = isDirectory ? "Название каталога" : "Название компании";
+  const tokenLabel = isTelegram ? t("Канал Telegram") : isDirectory ? t("Ссылка на каталог") : t("Идентификатор доски");
+  const nameLabel = isDirectory ? t("Название каталога") : t("Название компании");
   useLayoutEffect(() => {
     if (action) dialog.current?.showModal();
     else dialog.current?.close();
@@ -98,7 +101,7 @@ export function SearchSources({
   const ownTypes = types.filter((type) => !(type.builtin ?? aggregateKinds.includes(type.kind)));
   const connected = (type: SourceType) => sources.items.find((source) => source.kind === type.kind);
   const recommended = builtins.filter((type) => type.recommended !== false && !connected(type));
-  const specLabel = (spec: Spec) => types.find((type) => type.kind === spec.kind)?.name ?? spec.kind;
+  const specLabel = (spec: Spec) => t(types.find((type) => type.kind === spec.kind)?.name ?? spec.kind);
   async function perform(operation: () => Promise<void>, id?: string, fieldError?: (failure: unknown) => boolean) {
     if (busy) return;
     setBusy(true);
@@ -119,24 +122,24 @@ export function SearchSources({
   }
   async function check(source: Source) {
     if (checks[source.id]?.loading) return;
-    setChecks((current) => ({ ...current, [source.id]: { message: "Проверяем…", loading: true } }));
+    setChecks((current) => ({ ...current, [source.id]: { message: t("Проверяем…"), loading: true } }));
     let result: SourceMessage;
     try {
       const data = await request<SourceCheck>(`/sources/${source.id}/check`, {
         method: "POST", body: { expected_version: source.version },
       });
       const feedback = data.stale
-        ? "Настройки изменились во время проверки. Проверьте снова."
-        : data.snapshot_date ? `Снимок ленты от ${data.snapshot_date}. Записей во всём снимке: ${data.items}.`
+        ? t("Настройки изменились во время проверки. Проверьте снова.")
+        : data.snapshot_date ? t("Снимок ленты от {0}. Записей во всём снимке: {1}.", data.snapshot_date, data.items)
         : data.status === "ok" ? (source.kind === "directory"
-          ? `Каталог доступен. Карьерных ссылок: ${data.items}.`
-          : `Источник доступен. Объявлений в пробном ответе: ${data.items}.`)
-        : data.status === "empty" ? "Источник ответил. Пробная выборка пуста."
-        : data.reason === "rate_limited" ? "Источник ограничил запросы. Повторите позже."
-        : data.reason === "design_feed_stale" ? "Лента не обновлялась больше трёх дней."
-        : data.reason === "redirect" ? "Источник перенаправляет запрос. Автоматический переход запрещён."
-        : "Не удалось проверить источник. Повторите позже.";
-      result = { message: `${feedback} ${data.checked_at ? formatCreatedAt(data.checked_at) : ""}`, error: !["ok", "empty"].includes(data.status) };
+          ? t("Каталог доступен. Карьерных ссылок: {0}.", data.items)
+          : t("Источник доступен. Объявлений в пробном ответе: {0}.", data.items))
+        : data.status === "empty" ? t("Источник ответил. Пробная выборка пуста.")
+        : data.reason === "rate_limited" ? t("Источник ограничил запросы. Повторите позже.")
+        : data.reason === "design_feed_stale" ? t("Лента не обновлялась больше трёх дней.")
+        : data.reason === "redirect" ? t("Источник перенаправляет запрос. Автоматический переход запрещён.")
+        : t("Не удалось проверить источник. Повторите позже.");
+      result = { message: `${feedback} ${data.checked_at ? formatCreatedAt(data.checked_at, locale) : ""}`, error: !["ok", "empty"].includes(data.status) };
     } catch (failure) {
       result = { message: errorMessage(failure), error: true };
     }
@@ -172,7 +175,7 @@ export function SearchSources({
           : !normalized ? (isTelegram ? "Введите имя канала Telegram." : "Введите идентификатор доски.")
           : validToken ? "" : isTelegram ? invalidTelegram : invalidBoard,
         "config.name": !isTelegram && ([...name.normalize("NFKC").trim()].length > 120 || /[\u0000-\u001f]/u.test(name.trim()))
-          ? `${nameLabel}: максимум 120 символов без управляющих знаков.` : "",
+          ? t("{0}: максимум 120 символов без управляющих знаков.", nameLabel) : "",
         "config.tags": extra.length > 12 ? "Укажите не более 12 тегов."
           : extra.some((tag) => [...tag.normalize("NFKC")].length > 120 || /[\u0000-\u001f]/u.test(tag))
             ? "Каждый тег: от 1 до 120 символов без управляющих знаков." : "",
@@ -184,7 +187,7 @@ export function SearchSources({
     await perform(async () => {
       if (action === "recommend") {
         const result = await request<{ items: Source[] }>("/sources/recommended", { method: "POST" });
-        setMessage(`Подключено источников · ${result.items.length}`);
+        setMessage(t("Подключено источников · {0}", result.items.length));
       } else if (action === "delete" && editing) {
         await request(`/sources/${editing.id}`, { method: "DELETE", body: { expected_version: editing.version } });
       } else {
@@ -195,8 +198,8 @@ export function SearchSources({
         else await request("/sources", { method: "POST", body: { kind, config } });
       }
       await reload();
-      if (action === "new" || action === "edit") setMessage("Источник сохранён.");
-      if (action === "delete") setMessage("Источник удалён.");
+      if (action === "new" || action === "edit") setMessage(t("Источник сохранён."));
+      if (action === "delete") setMessage(t("Источник удалён."));
       setAction(null);
     }, undefined, (failure) => sourceIssues.capture(
       failure, ["kind", tokenKey, "config.name", "config.region", "config.tags"], dialog.current,
@@ -205,8 +208,8 @@ export function SearchSources({
   const renderCheck = (source: Source) => (
     <>
       <button className="button secondary" type="button" disabled={!source.valid || checks[source.id]?.loading}
-        aria-label={`Проверить ${source.name}`} onClick={() => void check(source)}>
-        {checks[source.id]?.loading ? "Проверяем…" : "Проверить"}
+        aria-label={t("Проверить {0}", source.name)} onClick={() => void check(source)}>
+        {checks[source.id]?.loading ? t("Проверяем…") : t("Проверить")}
       </button>
       <SourceFeedback result={checks[source.id]} />
     </>
@@ -216,31 +219,31 @@ export function SearchSources({
   }
   const personalSources = sources.items.filter((source) => !(source.builtin ?? aggregateKinds.includes(source.kind)));
   return (
-    <section className="source-workspace" aria-label="Источники">
-      <p>Источник — сайт вакансий, карьерная доска компании или публичный канал, откуда сервис берёт объявления.</p>
-      <a className="source-jump" href="#personal-sources">К моим источникам</a>
-      <h2>Встроенные</h2>
+    <section className="source-workspace" aria-label={t("Источники")}>
+      <p>{t("Источник — сайт вакансий, карьерная доска компании или публичный канал, откуда сервис берёт объявления.")}</p>
+      <a className="source-jump" href="#personal-sources">{t("К моим источникам")}</a>
+      <h2>{t("Встроенные")}</h2>
       {recommended.length > 0 && (
-        <button type="button" className="button secondary" onClick={() => setAction("recommend")}>Подключить рекомендованный набор</button>
+        <button type="button" className="button secondary" onClick={() => setAction("recommend")}>{t("Подключить рекомендованный набор")}</button>
       )}
       <ul className="source-list">
         {builtins.map((type) => {
           const source = connected(type);
           return (
             <li id={`source-${type.kind}`} key={type.kind} tabIndex={-1}>
-              <h3>{type.name}</h3>
-              <p>{type.description ?? type.limitations}</p>
+              <h3>{t(type.name)}</h3>
+              <p>{t(type.description ?? type.limitations)}</p>
               <p className="status-badge" data-state={source?.enabled ? "active" : "disabled"}>
-                {source ? source.enabled ? "Включён" : "Выключен" : "Ещё не подключён"}
+                {source ? source.enabled ? t("Включён") : t("Выключен") : t("Ещё не подключён")}
               </p>
               <div className="source-actions">
                 <button type="button" className="button secondary" disabled={busy}
-                  aria-label={`${source?.enabled ? "Выключить" : "Включить"} ${type.name}`}
+                  aria-label={`${source?.enabled ? t("Выключить") : t("Включить")} ${t(type.name)}`}
                   onClick={() => source ? toggle(source) : void perform(async () => {
                     await request("/sources", { method: "POST", body: { kind: type.kind } });
                     await reload();
                   }, type.kind)}>
-                  {source?.enabled ? "Выключить" : "Включить"}
+                  {source?.enabled ? t("Выключить") : t("Включить")}
                 </button>
                 {source ? renderCheck(source) : <SourceFeedback result={checks[type.kind]} />}
               </div>
@@ -248,28 +251,28 @@ export function SearchSources({
           );
         })}
       </ul>
-      <h2 id="personal-sources" tabIndex={-1}>Мои источники</h2>
-      {!personalSources.length && <p>Источники пока не добавлены.</p>}
-      <p>Кнопка «Проверить» запрашивает пробный ответ и показывает доступность площадки.</p>
+      <h2 id="personal-sources" tabIndex={-1}>{t("Мои источники")}</h2>
+      {!personalSources.length && <p>{t("Источники пока не добавлены.")}</p>}
+      <p>{t("Кнопка «Проверить» запрашивает пробный ответ и показывает доступность площадки.")}</p>
       <ul className="source-list">
         {personalSources.map((source) => (
           <li key={source.id}>
             <h3>{source.name}</h3>
-            <p>{source.limitations}</p>
-            {!source.valid && <Notice>Исправьте параметры подключения.</Notice>}
+            <p>{t(source.limitations)}</p>
+            {!source.valid && <Notice>{t("Исправьте параметры подключения.")}</Notice>}
             <div className="source-actions">
               <button className="button secondary" type="button" disabled={busy} onClick={() => toggle(source)}
-                aria-label={`${source.enabled ? "Выключить" : "Включить"} ${source.name}`}>{source.enabled ? "Выключить" : "Включить"}</button>
-              <button className="button secondary" type="button" onClick={() => edit(source)} aria-label={`Изменить ${source.name}`}>Изменить</button>
+                aria-label={`${source.enabled ? t("Выключить") : t("Включить")} ${source.name}`}>{source.enabled ? t("Выключить") : t("Включить")}</button>
+              <button className="button secondary" type="button" onClick={() => edit(source)} aria-label={t("Изменить {0}", source.name)}>{t("Изменить")}</button>
               {renderCheck(source)}
               <button className="button secondary" type="button" onClick={() => { setEditing(source); setAction("delete"); }}
-                aria-label={`Удалить ${source.name}`}>Удалить</button>
+                aria-label={t("Удалить {0}", source.name)}>{t("Удалить")}</button>
             </div>
           </li>
         ))}
       </ul>
       <div className="source-connect">
-        <p>Поддерживаются публичные каталоги Google Sheets, Airtable и Buildin.</p>
+        <p>{t("Поддерживаются публичные каталоги Google Sheets, Airtable и Buildin.")}</p>
         <form noValidate className="inline-form-fields" onSubmit={(event) => {
           event.preventDefault();
           const form = event.currentTarget;
@@ -287,9 +290,9 @@ export function SearchSources({
             } catch (failure) {
               if (!(failure instanceof ApiError) || failure.status !== 422) throw failure;
               const hasFieldIssue = linkIssues.capture(failure, ["url"], form);
-              const hint = "Проверьте, что ссылка открывается без входа. Для списка компаний можно загрузить CSV ниже.";
+              const hint = t("Проверьте, что ссылка открывается без входа. Для списка компаний можно загрузить CSV ниже.");
               if (hasFieldIssue) setLinkHint(hint);
-              else setError(`${errorMessage(failure)} ${hint}`);
+              else setError(`${t(errorMessage(failure))} ${hint}`);
               return;
             }
             if (aggregateKinds.includes(data.spec.kind)) {
@@ -297,17 +300,17 @@ export function SearchSources({
               revealBuiltin(data.spec.kind);
             } else if (data.existing) {
               setPreview(null);
-              setMessage(`Уже подключён · ${data.existing.name}`);
+              setMessage(t("Уже подключён · {0}", data.existing.name));
             } else {
               setPreview(data.spec);
               revealConnect();
             }
           }, undefined, (failure) => linkIssues.capture(failure, ["url"], form));
         }}>
-          <label>Добавить по ссылке<input aria-label="Добавить по ссылке" required value={link} {...linkIssues.props("url")}
-            onChange={(event) => { setLink(event.target.value); setPreview(null); setLinkHint(""); linkIssues.clear("url"); }} />
+          <label>{t("Добавить по ссылке")}<input aria-label={t("Добавить по ссылке")} required value={link} {...linkIssues.props("url")}
+            onChange={(event) => { setLink(event.target.value); setPreview(null); linkIssues.clear("url"); }} />
             {linkIssues.message("url")}</label>
-          <button type="submit" className="button secondary" disabled={busy}>Определить источник</button>
+          <button type="submit" className="button secondary" disabled={busy}>{t("Определить источник")}</button>
         </form>
         {linkHint && <p role="status">{linkHint}</p>}
         {preview && (
@@ -320,15 +323,15 @@ export function SearchSources({
               await reload();
               setPreview(null);
               setLink("");
-              setMessage("Источник подключён.");
-            })}>Подключить источник</button>
+              setMessage(t("Источник подключён."));
+            })}>{t("Подключить источник")}</button>
           </div>
         )}
-        <button type="button" className="text-button" onClick={() => edit()}>Указать параметры вручную</button>
+        <button type="button" className="text-button" onClick={() => edit()}>{t("Указать параметры вручную")}</button>
       </div>
       <details className="source-import">
-        <summary>Импортировать компании и источники</summary>
-        <p>CSV до 256 КБ и 100 строк. Колонки «Компания», «Ссылка» и необязательные «Теги».</p>
+        <summary>{t("Импортировать компании и источники")}</summary>
+        <p>{t("CSV до 256 КБ и 100 строк. Колонки «Компания», «Ссылка» и необязательные «Теги».")}</p>
         <form noValidate onSubmit={(event) => {
           event.preventDefault();
           const form = event.currentTarget;
@@ -355,18 +358,18 @@ export function SearchSources({
             revealImport();
           }, undefined, (failure) => importIssues.capture(failure, ["file", "url"], form));
         }}>
-          <label>Файл CSV<input aria-label="Файл CSV" type="file" accept=".csv,text/csv" {...importIssues.props("file")}
+          <label>{t("Файл CSV")}<input aria-label={t("Файл CSV")} type="file" accept=".csv,text/csv" {...importIssues.props("file")}
             onChange={(event) => { setCsvFile(event.target.files?.[0] ?? null); importIssues.show({}); setRows(null); }} />
             {importIssues.message("file")}</label>
-          <label>Или публичная ссылка на таблицу или каталог<input aria-label="Или публичная ссылка на таблицу или каталог" type="url" value={sheet} {...importIssues.props("url")}
+          <label>{t("Или публичная ссылка на таблицу или каталог")}<input aria-label={t("Или публичная ссылка на таблицу или каталог")} type="url" value={sheet} {...importIssues.props("url")}
             onChange={(event) => { setSheet(event.target.value); importIssues.show({}); setRows(null); }} disabled={!!csvFile} />
             {importIssues.message("url")}</label>
-          <button type="submit" className="button secondary" disabled={busy}>Предпросмотр импорта</button>
+          <button type="submit" className="button secondary" disabled={busy}>{t("Предпросмотр импорта")}</button>
         </form>
         {rows && (
           <>
             {rows.length ? (
-              <ul aria-label="Строки импорта">
+              <ul aria-label={t("Строки импорта")}>
                 {rows.map((row, index) => (
                   <li key={row.row} ref={index === 0 ? (element) => { importStart.current = element; } : undefined}>
                     <label className="checkbox-row">
@@ -376,12 +379,12 @@ export function SearchSources({
                           importIssues.clear("items");
                           setSelection(event.target.checked ? [...selection, row.row] : selection.filter((item) => item !== row.row));
                         }} />
-                      Строка {row.row} · {row.name ? `${row.name} · ` : ""}{row.message}
+                      {t("Строка")} {row.row} · {row.name ? `${row.name} · ` : ""}{row.message && t(row.message)}
                     </label>
                   </li>
                 ))}
               </ul>
-            ) : <p ref={(element) => { importStart.current = element; }}>В CSV нет строк для импорта.</p>}
+            ) : <p ref={(element) => { importStart.current = element; }}>{t("В CSV нет строк для импорта.")}</p>}
             {importIssues.message("items")}
             <button type="button" className="button primary" disabled={busy} {...importIssues.props("items")}
               onClick={(event) => {
@@ -394,31 +397,31 @@ export function SearchSources({
                 });
                 await reload();
                 setRows(null);
-                setMessage(`Добавлено источников · ${result.items.length}`);
+                setMessage(t("Добавлено источников · {0}", result.items.length));
                 }, undefined, (failure) => importIssues.capture(failure, ["items"], panel));
-              }}>Добавить выбранные</button>
+              }}>{t("Добавить выбранные")}</button>
           </>
         )}
       </details>
       <details>
-        <summary>Площадки для ручного поиска</summary>
-        <p>Доски из справочника Job Finder. Некоторые площадки могут попросить войти в аккаунт.</p>
+        <summary>{t("Площадки для ручного поиска")}</summary>
+        <p>{t("Доски из справочника Job Finder. Некоторые площадки могут попросить войти в аккаунт.")}</p>
         <ul>{designBoards.map(([label, url]) => (
           <li key={url}><a href={url} target="_blank" rel="noreferrer">{label}</a></li>
         ))}</ul>
       </details>
       <p ref={messageTarget} role="status">{message}</p>
-      {error && !action && <Notice reveal={error}>{error}</Notice>}
+      {error && !action && <Notice reveal={error}>{t(error)}</Notice>}
       <dialog ref={dialog} className="workspace-dialog" aria-labelledby="source-dialog-title" onCancel={(event) => { event.preventDefault(); setAction(null); }}>
         <form noValidate onSubmit={(event) => { event.preventDefault(); void changeSource(); }}>
-          <h2 id="source-dialog-title">{action === "recommend" ? "Рекомендованные источники"
-            : action === "delete" ? `Удалить ${editing?.name}?` : action === "new" ? "Добавить подключение" : "Изменить подключение"}</h2>
-          {action === "recommend" && <ul>{recommended.map((type) => <li key={type.kind}>{type.name}</li>)}</ul>}
+          <h2 id="source-dialog-title">{action === "recommend" ? t("Рекомендованные источники")
+            : action === "delete" ? t("Удалить {0}?", editing?.name) : action === "new" ? t("Добавить подключение") : t("Изменить подключение")}</h2>
+          {action === "recommend" && <ul>{recommended.map((type) => <li key={type.kind}>{t(type.name)}</li>)}</ul>}
           {(action === "new" || action === "edit") && (
             <>
-              <label>Тип источника<select aria-label="Тип источника" value={kind} {...sourceIssues.props("kind")} disabled={action === "edit"}
+              <label>{t("Тип источника")}<select aria-label={t("Тип источника")} value={kind} {...sourceIssues.props("kind")} disabled={action === "edit"}
                 onChange={(event) => { setKind(event.target.value); setRegion("global"); sourceIssues.show({}); }}>
-                {ownTypes.map((type) => <option key={type.kind} value={type.kind}>{type.name}</option>)}
+                {ownTypes.map((type) => <option key={type.kind} value={type.kind}>{t(type.name)}</option>)}
               </select>{sourceIssues.message("kind")}</label>
               <label>{tokenLabel}
                 <input aria-label={tokenLabel} required value={token} {...sourceIssues.props(tokenKey)}
@@ -427,19 +430,19 @@ export function SearchSources({
               {!isTelegram && <label>{nameLabel}<input aria-label={nameLabel} value={name} {...sourceIssues.props("config.name")}
                 onChange={(event) => { setName(event.target.value); sourceIssues.clear("config.name"); }} />
                 {sourceIssues.message("config.name")}</label>}
-              {kind === "lever" && <label>Регион<select aria-label="Регион" value={region} {...sourceIssues.props("config.region")}
+              {kind === "lever" && <label>{t("Регион")}<select aria-label={t("Регион")} value={region} {...sourceIssues.props("config.region")}
                 onChange={(event) => { setRegion(event.target.value); sourceIssues.clear("config.region"); }}>
-                <option value="global">Глобальный</option><option value="eu">Европейский</option>
+                <option value="global">{t("Глобальный")}</option><option value="eu">{t("Европейский")}</option>
               </select>{sourceIssues.message("config.region")}</label>}
-              <label>Теги через запятую<input aria-label="Теги через запятую" value={tags} {...sourceIssues.props("config.tags")}
+              <label>{t("Теги через запятую")}<input aria-label={t("Теги через запятую")} value={tags} {...sourceIssues.props("config.tags")}
                 onChange={(event) => { setTags(event.target.value); sourceIssues.clear("config.tags"); }} />
                 {sourceIssues.message("config.tags")}</label>
             </>
           )}
-          {error && <Notice reveal={error}>{error}</Notice>}
+          {error && <Notice reveal={error}>{t(error)}</Notice>}
           <div className="source-actions">
-            <button className="button secondary" type="button" onClick={() => { setError(""); setAction(null); }}>Отмена</button>
-            <button className="button primary" type="submit" disabled={busy}>{action === "delete" ? "Удалить" : action === "recommend" ? "Подключить" : "Сохранить"}</button>
+            <button className="button secondary" type="button" onClick={() => { setError(""); setAction(null); }}>{t("Отмена")}</button>
+            <button className="button primary" type="submit" disabled={busy}>{action === "delete" ? t("Удалить") : action === "recommend" ? t("Подключить") : t("Сохранить")}</button>
           </div>
         </form>
       </dialog>

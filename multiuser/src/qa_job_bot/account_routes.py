@@ -1,11 +1,12 @@
 from dataclasses import asdict
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from qa_job_bot.accounts import CurrentUser
+from qa_job_bot.preferences_routes import PersonalStore
 from qa_job_bot.web_store import StoreError
 
 
@@ -29,6 +30,10 @@ class AccountInput(BaseModel):
 
 class AccountProfile(AccountInput):
     display_name: Annotated[str, Field(min_length=1, max_length=120)]
+
+
+class InterfaceLocale(AccountInput):
+    locale: Literal["ru", "en"]
 
 
 class PasswordChange(AccountInput):
@@ -64,6 +69,12 @@ def register_account_routes(app, accounts, session_response, cookie):
     @app.get("/api/me")
     def me(user: User):
         return asdict(user)
+
+    @app.put("/api/account/locale")
+    def save_locale(data: InterfaceLocale, store: PersonalStore):
+        with store.write() as connection:
+            store.put_setting(connection, "interface_locale", data.locale)
+        return {"locale": data.locale}
 
     @app.patch("/api/account")
     def update_profile(data: AccountProfile, user: User):

@@ -1,3 +1,4 @@
+import { useLocale } from "./locale";
 import { collect, textIssue, useIssues } from "./formValidation";
 import { useRef, useState } from "react";
 import { ApiError, errorMessage, request, requestId } from "./api";
@@ -21,6 +22,7 @@ export function Profile({
   revision: number;
   onChange: () => void;
 }) {
+  const { t } = useLocale();
   const input = useRef<HTMLInputElement>(null);
   const sidePanel = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<Template | null>(null);
@@ -109,11 +111,11 @@ export function Profile({
         );
         setDraft(null);
         setNotice(
-          "Эталон сохранён. Он будет использоваться для новых документов.",
+          t("Эталон сохранён. Он будет использоваться для новых документов."),
         );
       } else {
         setNotice(
-          "Черновик сохранён. Подтвердите факты, чтобы сделать его эталоном.",
+          t("Черновик сохранён. Подтвердите факты, чтобы сделать его эталоном."),
         );
       }
       revealSave();
@@ -137,7 +139,7 @@ export function Profile({
       );
       openDraft(fresh);
       setNotice(
-        "PDF прочитан заново. Сверьте факты с оригиналом и подтвердите их повторно. Активный эталон не изменён.",
+        t("PDF прочитан заново. Сверьте факты с оригиналом и подтвердите их повторно. Активный эталон не изменён."),
       );
       onChange();
     } catch (failure) {
@@ -177,16 +179,16 @@ export function Profile({
     <div className="profile-page">
       <div className="page-heading">
         <div>
-          <h1>Эталон CV</h1>
+          <h1>{t("Эталон CV")}</h1>
           <p className="muted">
-            Проверьте факты из резюме и задайте правила для откликов.
+            {t("Проверьте факты из резюме и задайте правила для откликов.")}
           </p>
         </div>
       </div>
-      {error && <Notice reveal={error}>{error}</Notice>}
+      {error && <Notice reveal={error}>{t(error)}</Notice>}
       {notice && (
         <div ref={saveFeedback}>
-          <Notice tone="success" onClose={() => setNotice("")}>{notice}</Notice>
+          <Notice tone="success" onClose={() => setNotice("")}>{t(notice)}</Notice>
         </div>
       )}
       <input
@@ -194,7 +196,7 @@ export function Profile({
         type="file"
         accept=".pdf,.docx"
         className="sr-only"
-        aria-label="Файл эталонного CV"
+        aria-label={t("Файл эталонного CV")}
         {...issues.props("file")}
         onChange={(event) => void upload(event.target.files?.[0])}
       />
@@ -206,26 +208,24 @@ export function Profile({
           <h2>
             {profile.active
               ? profile.active.filename
-              : "Загрузите резюме"}
+              : t("Загрузите резюме")}
           </h2>
           <p className="muted">
             {profile.active
-              ? `${profile.active.facts.length} подтверждённых фактов`
-              : "Загрузите CV и проверьте извлечённые факты. Мы сохраним их как основу для ваших документов."}
+              ? t("{0} подтверждённых фактов", profile.active.facts.length)
+              : t("Загрузите CV и проверьте извлечённые факты. Мы сохраним их как основу для ваших документов.")}
           </p>
           {profile.active && (
             <span className="badge badge-active">
               <Icon name="check" size={13} />
-              Активный эталон
+              {t("Активный эталон")}
             </span>
           )}
           <details className="template-format-note muted">
-            <summary>Как переносится оформление CV</summary>
-            <p>Приложение переносит шрифт, поля и размер страницы одноколоночного CV.
-              Страницы исходного PDF доступны для визуального сравнения. Сложные
-              таблицы, колонки и фотографии могут отличаться в готовом документе.</p>
+            <summary>{t("Как переносится оформление CV")}</summary>
+            <p>{t("Приложение переносит шрифт, поля и размер страницы одноколоночного CV. Страницы исходного PDF доступны для визуального сравнения. Сложные таблицы, колонки и фотографии могут отличаться в готовом документе.")}</p>
           </details>
-          <p className="muted">CV всегда на английском. Сопроводительное письмо — на языке вакансии.</p>
+          <p className="muted">{t("CV всегда на английском. Сопроводительное письмо — на языке вакансии.")}</p>
         </div>
         <div className="template-actions">
         <button
@@ -237,12 +237,12 @@ export function Profile({
         >
           <Icon name={profile.active ? "refresh" : "plus"} />
           {busy
-            ? "Обрабатываем файл…"
+            ? t("Обрабатываем файл…")
             : profile.active
-              ? "Изменить эталонный шаблон"
-              : "Задать эталонный шаблон"}
+              ? t("Изменить эталонный шаблон")
+              : t("Задать эталонный шаблон")}
         </button>
-        <small>PDF или DOCX, до 10 МБ</small>
+        <small>{t("PDF или DOCX, до 10 МБ")}</small>
         {issues.message("file")}
       </div>
       </section>
@@ -256,7 +256,7 @@ export function Profile({
       )}
       {!draft && profile.drafts.length > 0 && (
         <section className="draft-list">
-          <h3>Незавершённые черновики</h3>
+          <h3>{t("Незавершённые черновики")}</h3>
           {profile.drafts.map((item) => (
             <button
               className="draft-item"
@@ -266,7 +266,7 @@ export function Profile({
               <Icon name="file" />
               <span>{item.filename}</span>
               <span className="muted">
-                Продолжить <span aria-hidden="true">→</span>
+                {t("Продолжить")} <span aria-hidden="true">→</span>
               </span>
             </button>
           ))}
@@ -277,11 +277,11 @@ export function Profile({
           <section className="facts-editor" ref={editor}>
             <header>
               <div>
-                <h2 ref={editorHeading} tabIndex={-1}>Факты из вашего CV</h2>
+                <h2 ref={editorHeading} tabIndex={-1}>{t("Факты из вашего CV")}</h2>
               </div>
               <button
                 className="icon-button"
-                aria-label="Закрыть черновик"
+                aria-label={t("Закрыть черновик")}
                 onClick={() => {
                   setDraft(null);
                   setError("");
@@ -293,8 +293,7 @@ export function Profile({
               </button>
             </header>
             <p className="muted">
-              Исправьте неточности и удалите лишнее. Только подтверждённые вами
-              сведения попадут в документы.
+              {t("Исправьте неточности и удалите лишнее. Только подтверждённые вами сведения попадут в документы.")}
             </p>
             <p className="file-caption">
               <Icon name="file" size={16} />
@@ -308,10 +307,10 @@ export function Profile({
                   </span>
                   <div className="fact-field">
                     <label>
-                      <span className="sr-only">Факт {index + 1}</span>
+                      <span className="sr-only">{t("Факт")} {index + 1}</span>
                       <textarea
                         ref={index === draft.facts.length - 1 ? newFact : undefined}
-                        aria-label={`Факт ${index + 1}`}
+                        aria-label={t("Факт {0}", index + 1)}
                         rows={2}
                         value={fact.text}
                         onChange={(event) =>
@@ -329,7 +328,7 @@ export function Profile({
                   </div>
                   <button
                     className="icon-button"
-                    aria-label={`Удалить факт ${index + 1}`}
+                    aria-label={t("Удалить факт {0}", index + 1)}
                     onClick={() => {
                       setDraft({
                         ...draft,
@@ -363,21 +362,21 @@ export function Profile({
               }}
             >
               <Icon name="plus" size={16} />
-              Добавить факт
+              {t("Добавить факт")}
             </button>
             {issues.message("facts")}
             <label className="instructions-field">
-              Пожелания к документам
+              {t("Пожелания к документам")}
               <textarea
                 rows={4}
-                aria-label="Пожелания к документам"
+                aria-label={t("Пожелания к документам")}
                 {...issues.props("instructions")}
                 value={draft.instructions}
                 onChange={(event) => {
                   issues.clear("instructions");
                   setDraft({ ...draft, instructions: event.target.value });
                 }}
-                placeholder="Стиль, порядок разделов, акценты…"
+                placeholder={t("Стиль, порядок разделов, акценты…")}
               />
               {issues.message("instructions")}
             </label>
@@ -388,7 +387,7 @@ export function Profile({
                 {...issues.props("confirmed")}
                 onChange={(event) => { setConfirmed(event.target.checked); issues.clear("confirmed"); }}
               />
-              <span>Подтверждаю достоверность указанных фактов.</span>
+              <span>{t("Подтверждаю достоверность указанных фактов.")}</span>
             </label>
             {issues.message("confirmed")}
             <div className="editor-actions">
@@ -397,24 +396,24 @@ export function Profile({
                 disabled={busy}
                 onClick={() => void save(false)}
               >
-                Сохранить черновик
+                {t("Сохранить черновик")}
               </button>
               <button
                 className="button primary"
                 disabled={busy}
                 onClick={() => void save(true)}
               >
-                {busy ? "Сохраняем…" : "Сохранить эталон"}
+                {busy ? t("Сохраняем…") : t("Сохранить эталон")}
                 <Icon name="check" size={16} />
               </button>
             </div>
             {profile.active && (
               <p className="muted small">
-                До сохранения нового эталона используется текущая версия.
+                {t("До сохранения нового эталона используется текущая версия.")}
               </p>
             )}
             <details className="source-preview">
-              <summary>Исходный текст CV</summary>
+              <summary>{t("Исходный текст CV")}</summary>
               <pre>{draft.extracted_text}</pre>
             </details>
           </section>
@@ -438,29 +437,27 @@ export function Profile({
         </div>
       ) : !profile.active && (
         <section className="profile-help">
-          <span>Как это работает</span>
+          <span>{t("Как это работает")}</span>
           <div>
             <article>
               <span>01</span>
-              <h3>Загрузите свой CV</h3>
+              <h3>{t("Загрузите свой CV")}</h3>
               <p>
-                PDF или DOCX, до 10 МБ. Шаблон и факты сохранятся для следующих
-                откликов.
+                {t("PDF или DOCX, до 10 МБ. Шаблон и факты сохранятся для следующих откликов.")}
               </p>
             </article>
             <article>
               <span>02</span>
-              <h3>Подтвердите опыт</h3>
+              <h3>{t("Подтвердите опыт")}</h3>
               <p>
-                Обсудите детали прямо здесь и проверьте факты перед сохранением.
+                {t("Обсудите детали прямо здесь и проверьте факты перед сохранением.")}
               </p>
             </article>
             <article>
               <span>03</span>
-              <h3>Создавайте отклики</h3>
+              <h3>{t("Создавайте отклики")}</h3>
               <p>
-                Выберите вакансию. Документы станут доступны после отдельной
-                проверки.
+                {t("Выберите вакансию. Документы станут доступны после отдельной проверки.")}
               </p>
             </article>
           </div>

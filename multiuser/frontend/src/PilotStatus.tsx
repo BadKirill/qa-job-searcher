@@ -1,3 +1,4 @@
+import { useLocale } from "./locale";
 import { useEffect, useState } from "react";
 import { request, errorMessage } from "./api";
 import { Loading, Notice } from "./components";
@@ -10,6 +11,7 @@ type Pilot = {
 };
 
 export function PilotStatus() {
+  const { t } = useLocale();
   const [status, setStatus] = useState<Pilot | null>(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
@@ -31,7 +33,7 @@ export function PilotStatus() {
             (value.limit !== 20 || !value.pair_verified)) ||
           (value.phase === "not_started" && value.limit !== null)
         )
-          throw new Error("Не удалось получить состояние пилота.");
+          throw new Error(t("Не удалось получить состояние пилота."));
         setStatus(value);
       })
       .catch((failure) => {
@@ -40,31 +42,31 @@ export function PilotStatus() {
     return () => controller.abort();
   }, [revision]);
   return (
-    <section className="pilot-panel" aria-label="Закрытый пилот">
-      <h2>Закрытый пилот</h2>
+    <section className="pilot-panel" aria-label={t("Закрытый пилот")}>
+      <h2>{t("Закрытый пилот")}</h2>
       {error && <Notice>{error}</Notice>}
       {!status && !error && <Loading />}
       {status &&
         (status.phase === "not_started" ? (
-          <p>Закрытый пилот ещё не подготовлен.</p>
+          <p>{t("Закрытый пилот ещё не подготовлен.")}</p>
         ) : (
           <>
             <p>
-              Зарезервировано мест: {status.reserved} из {status.limit}.
+              {t("Зарезервировано мест:")} {status.reserved} {t("из")} {status.limit}.
             </p>
             <p>
               {status.phase === "pair"
-                ? "Проверяются первые два аккаунта. После их активации владелец может пригласить одного бета-тестера. Для дальнейших приглашений нужно завершить проверку."
-                : "Проверка двух аккаунтов завершена. Можно приглашать участников закрытого пилота."}
+                ? t("Проверяются первые два аккаунта. После их активации владелец может пригласить одного бета-тестера. Для дальнейших приглашений нужно завершить проверку.")
+                : t("Проверка двух аккаунтов завершена. Можно приглашать участников закрытого пилота.")}
             </p>
-            <p>Неиспользованное приглашение тоже резервирует место.</p>
+            <p>{t("Неиспользованное приглашение тоже резервирует место.")}</p>
           </>
         ))}
       <button
         className="button secondary"
         onClick={() => setRevision((value) => value + 1)}
       >
-        Обновить состояние пилота
+        {t("Обновить состояние пилота")}
       </button>
     </section>
   );

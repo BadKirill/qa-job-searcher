@@ -1,3 +1,5 @@
+import { translate, type Locale } from "./locale";
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -121,13 +123,13 @@ export function forgetOperation(storage: Map<string, string>, operation: string,
   storage.delete(operation);
 }
 
-export function taskLabel(status: string, kind?: string) {
-  if (kind === "posting_check" && status === "queued") return "Проверка объявления в очереди";
-  if (kind === "posting_check" && status === "running") return "Проверяем оригинал…";
-  if (kind === "search" && status === "queued") return "Поиск в очереди";
-  if (kind === "search" && status === "running") return "Собираем вакансии";
-  if (kind === "cv" && status === "running") return "Создаём CV";
-  if (kind === "cover_letter" && status === "running") return "Создаём сопроводительное письмо";
+export function taskLabel(status: string, kind?: string, locale: Locale = "ru") {
+  if (kind === "posting_check" && status === "queued") return translate(locale, "Проверка объявления в очереди");
+  if (kind === "posting_check" && status === "running") return translate(locale, "Проверяем оригинал…");
+  if (kind === "search" && status === "queued") return translate(locale, "Поиск в очереди");
+  if (kind === "search" && status === "running") return translate(locale, "Собираем вакансии");
+  if (kind === "cv" && status === "running") return translate(locale, "Создаём CV");
+  if (kind === "cover_letter" && status === "running") return translate(locale, "Создаём сопроводительное письмо");
   const labels: Record<string, string> = {
     queued: "В очереди",
     running: "Создаётся",
@@ -139,7 +141,7 @@ export function taskLabel(status: string, kind?: string) {
     failed: "Ошибка",
     cancelled: "Отменено",
   };
-  return labels[status] ?? status;
+  return translate(locale, labels[status] ?? status);
 }
 
 export function isPending(status: string) {

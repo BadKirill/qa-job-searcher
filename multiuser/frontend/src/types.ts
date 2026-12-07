@@ -1,3 +1,5 @@
+import type { Locale } from "./locale";
+
 export type AccountUser = {
   id: string;
   login: string;
@@ -7,6 +9,7 @@ export type AccountUser = {
 export type Session = {
   maintenance?: boolean;
   account_mode?: boolean;
+  locale?: Locale | null;
   user?: AccountUser | null;
   authenticated: boolean;
   setup_required: boolean;
@@ -95,6 +98,7 @@ export type Job = {
   manual_version?: number | null;
   description_quality?: string;
   posting?: PostingStatus | null;
+  summary_version?: string;
   summary?: { field: string; value: string; evidence: string; url: string }[];
   language_evidence?: { kind: string; languages: string[]; evidence: string; alternatives?: string[][]; level?: string }[];
   work_time?: {

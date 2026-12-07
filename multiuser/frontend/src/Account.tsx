@@ -1,3 +1,4 @@
+import { useLocale } from "./locale";
 import { collect, displayNameIssue, textIssue, useIssues } from "./formValidation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -32,6 +33,7 @@ export function Account({
   onLogout: () => void;
   initialRuntime?: boolean;
 }) {
+  const { t } = useLocale();
   const [members, setMembers] = useState<Member[] | null>(null);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [revision, setRevision] = useState(0);
@@ -102,7 +104,7 @@ export function Account({
       `${window.location.origin}/#${kind}=${encodeURIComponent(issued.token)}`,
     );
     setNotice(
-      `Ссылка действует до ${new Date(issued.expires_at * 1000).toLocaleString()}. Скопируйте и передайте её адресату.`,
+      t("Ссылка действует до {0}. Скопируйте и передайте её адресату.", new Date(issued.expires_at * 1000).toLocaleString()),
     );
     setRevision((value) => value + 1);
   }
@@ -110,7 +112,7 @@ export function Account({
     <section className="account-settings">
       <header className="page-heading">
         <div>
-          <h1>Аккаунт и доступ</h1>
+          <h1>{t("Аккаунт и доступ")}</h1>
           <p className="muted">{user.display_name} · {user.login}</p>
         </div>
       </header>
@@ -120,7 +122,7 @@ export function Account({
           onClick={() => setShowRuntime((value) => !value)}
           aria-expanded={showRuntime}
         >
-          Расписание и лимиты
+          {t("Расписание и лимиты")}
         </button>
         {user.role === "admin" && (
           <button
@@ -128,7 +130,7 @@ export function Account({
             aria-expanded={showPilot}
             onClick={() => setShowPilot((value) => !value)}
           >
-            Состояние закрытого пилота
+            {t("Состояние закрытого пилота")}
           </button>
         )}
       </div>
@@ -145,7 +147,7 @@ export function Account({
           <h2 id="account-confirmation-title">{confirmation.title}</h2>
           <p id="account-confirmation-description">{confirmation.description}</p>
           <div className="source-actions">
-            <button type="button" className="button secondary" onClick={() => setConfirmation(null)}>Отмена</button>
+            <button type="button" className="button secondary" onClick={() => setConfirmation(null)}>{t("Отмена")}</button>
             <button type="button" className="button primary" disabled={busy} onClick={() => {
               setConfirmation(null);
               void action(confirmation.run);
@@ -155,12 +157,12 @@ export function Account({
       </dialog>
       {loadError && !error && (
         <Notice>
-          {loadError}
+          {t(loadError)}
           <button
             className="text-button"
             onClick={() => setRevision((value) => value + 1)}
           >
-            Повторить загрузку администрирования
+            {t("Повторить загрузку администрирования")}
           </button>
         </Notice>
       )}
@@ -178,17 +180,17 @@ export function Account({
               body: { display_name: displayName.trim() },
             });
             setDisplayName(updated.display_name);
-            setNotice("Имя обновлено.");
+            setNotice(t("Имя обновлено."));
             window.dispatchEvent(new Event("session-changed"));
           }, (failure) => profileIssues.capture(failure, ["display_name"], form));
         }}
       >
-        <h2>Личные данные</h2>
+        <h2>{t("Личные данные")}</h2>
         <label>
-          Отображаемое имя
+          {t("Отображаемое имя")}
           <input
             required
-            aria-label="Отображаемое имя"
+            aria-label={t("Отображаемое имя")}
             {...profileIssues.props("display_name")}
             value={displayName}
             onChange={(event) => { setDisplayName(event.target.value); profileIssues.clear("display_name"); }}
@@ -197,12 +199,12 @@ export function Account({
           {profileIssues.message("display_name")}
         </label>
         <button className="button primary" disabled={busy}>
-          Сохранить имя
+          {t("Сохранить имя")}
         </button>
       </form>
       {access && (
         <label>
-          Одноразовая ссылка
+          {t("Одноразовая ссылка")}
           <input
             ref={accessInput}
             value={access}
@@ -221,11 +223,11 @@ export function Account({
                 `/admin/password-resets/${encodeURIComponent(resetId)}`,
                 { method: "DELETE" },
               );
-              setNotice("Ссылка восстановления отозвана.");
+              setNotice(t("Ссылка восстановления отозвана."));
             })
           }
         >
-          Отозвать ссылку восстановления
+          {t("Отозвать ссылку восстановления")}
         </button>
       )}
       <form noValidate
@@ -247,18 +249,18 @@ export function Account({
             setCsrfToken(session.csrf_token);
             setCurrentPassword("");
             setPassword("");
-            setNotice("Пароль изменён. Остальные сессии завершены.");
+            setNotice(t("Пароль изменён. Остальные сессии завершены."));
           }, (failure) => passwordIssues.capture(failure, ["current_password", "password"], form));
         }}
       >
-        <h2>Смена пароля</h2>
+        <h2>{t("Смена пароля")}</h2>
         <label>
-          Текущий пароль
+          {t("Текущий пароль")}
           <input
             type="password"
             autoComplete="current-password"
             required
-            aria-label="Текущий пароль"
+            aria-label={t("Текущий пароль")}
             {...passwordIssues.props("current_password")}
             value={currentPassword}
             onChange={(event) => { setCurrentPassword(event.target.value); passwordIssues.clear("current_password"); }}
@@ -266,13 +268,13 @@ export function Account({
           {passwordIssues.message("current_password")}
         </label>
         <label>
-          Новый пароль
+          {t("Новый пароль")}
           <input
             type="password"
             autoComplete="new-password"
             required
             minLength={12}
-            aria-label="Новый пароль"
+            aria-label={t("Новый пароль")}
             {...passwordIssues.props("password")}
             value={password}
             onChange={(event) => { setPassword(event.target.value); passwordIssues.clear("password"); }}
@@ -280,23 +282,23 @@ export function Account({
           {passwordIssues.message("password")}
         </label>
         <button className="button primary" disabled={busy}>
-          Изменить пароль
+          {t("Изменить пароль")}
         </button>
       </form>
       <button
         className="button secondary"
         disabled={busy}
         onClick={() => setConfirmation({
-          title: "Завершить все сессии?",
-          description: "Вы выйдете из аккаунта на всех устройствах, включая это. Для продолжения потребуется войти снова.",
-          label: "Завершить сессии",
+          title: t("Завершить все сессии?"),
+          description: t("Вы выйдете из аккаунта на всех устройствах, включая это. Для продолжения потребуется войти снова."),
+          label: t("Завершить сессии"),
           run: async () => {
             await request("/account/sessions/revoke", { method: "POST" });
             onLogout();
           },
         })}
       >
-        Завершить все сессии
+        {t("Завершить все сессии")}
       </button>
       {user.role === "admin" && (
         <>
@@ -324,14 +326,14 @@ export function Account({
               }, (failure) => inviteIssues.capture(failure, ["login", "display_name"], form));
             }}
           >
-            <h2>Пригласить пользователя</h2>
+            <h2>{t("Пригласить пользователя")}</h2>
             <label>
-              Логин нового пользователя
+              {t("Логин нового пользователя")}
               <input
                 autoComplete="off"
                 required
                 minLength={3}
-                aria-label="Логин нового пользователя"
+                aria-label={t("Логин нового пользователя")}
                 {...inviteIssues.props("login")}
                 value={login}
                 onChange={(event) => { setLogin(event.target.value); inviteIssues.clear("login"); }}
@@ -339,11 +341,11 @@ export function Account({
               {inviteIssues.message("login")}
             </label>
             <label>
-              Имя пользователя
+              {t("Имя пользователя")}
               <input
                 autoComplete="off"
                 required
-                aria-label="Имя пользователя"
+                aria-label={t("Имя пользователя")}
                 {...inviteIssues.props("display_name")}
                 value={name}
                 onChange={(event) => { setName(event.target.value); inviteIssues.clear("display_name"); }}
@@ -351,15 +353,15 @@ export function Account({
               {inviteIssues.message("display_name")}
             </label>
             <button className="button primary" disabled={busy}>
-              Создать приглашение
+              {t("Создать приглашение")}
             </button>
           </form>
-          <h2>Пользователи</h2>
+          <h2>{t("Пользователи")}</h2>
           {!members ? (
             loadError ? (
-              <p>Список пользователей временно недоступен.</p>
+              <p>{t("Список пользователей временно недоступен.")}</p>
             ) : (
-              <Loading text="Загружаем пользователей…" />
+              <Loading text={t("Загружаем пользователей…")} />
             )
           ) : (
             <ul className="account-members">
@@ -370,10 +372,10 @@ export function Account({
                   </strong>
                   <span className="status-badge" data-state={member.disabled ? "disabled" : member.pending ? "pending" : "active"}>
                     {member.disabled
-                      ? "Отключён"
+                      ? t("Отключён")
                       : member.pending
-                        ? "Ожидает приглашения"
-                        : "Активен"}
+                        ? t("Ожидает приглашения")
+                        : t("Активен")}
                   </span>
                   {!member.disabled && (
                     <button
@@ -392,8 +394,8 @@ export function Account({
                       }
                     >
                       {member.pending
-                        ? "Новое приглашение"
-                        : "Ссылка восстановления"}
+                        ? t("Новое приглашение")
+                        : t("Ссылка восстановления")}
                     </button>
                   )}
                   {member.id !== user.id && (
@@ -413,30 +415,30 @@ export function Account({
                         };
                         if (member.disabled) void action(run);
                         else setConfirmation({
-                          title: `Отключить аккаунт ${member.display_name}?`,
-                          description: "Доступ будет закрыт, текущие сессии завершатся. Аккаунт можно включить снова.",
-                          label: "Отключить доступ",
+                          title: t("Отключить аккаунт {0}?", member.display_name),
+                          description: t("Доступ будет закрыт, текущие сессии завершатся. Аккаунт можно включить снова."),
+                          label: t("Отключить доступ"),
                           run,
                         });
                       }}
                     >
                       {member.disabled
-                        ? "Включить аккаунт"
-                        : "Отключить аккаунт"}
+                        ? t("Включить аккаунт")
+                        : t("Отключить аккаунт")}
                     </button>
                   )}
                 </li>
               ))}
             </ul>
           )}
-          <h2>Приглашения</h2>
+          <h2>{t("Приглашения")}</h2>
           {members &&
             !invitations.some(
               (item) =>
                 !item.used_at &&
                 !item.revoked_at &&
                 item.expires_at * 1000 > Date.now(),
-            ) && <p>Нет действующих приглашений.</p>}
+            ) && <p>{t("Нет действующих приглашений.")}</p>}
           {invitations
             .filter(
               (item) =>
@@ -447,7 +449,7 @@ export function Account({
             .map((item) => (
               <p key={item.id}>
                 {members?.find((member) => member.id === item.user_id)?.login ??
-                  "Приглашение"}
+                  t("Приглашение")}
                 <button
                   className="button secondary"
                   disabled={busy}
@@ -461,7 +463,7 @@ export function Account({
                     })
                   }
                 >
-                  Отозвать приглашение
+                  {t("Отозвать приглашение")}
                 </button>
               </p>
             ))}

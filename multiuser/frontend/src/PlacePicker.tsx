@@ -1,3 +1,4 @@
+import { useLocale } from "./locale";
 import { useEffect, useId, useState } from "react";
 import { errorMessage, request } from "./api";
 import { FieldIssue, textIssue } from "./formValidation";
@@ -15,6 +16,7 @@ export function PlacePicker({
   onQueryChange?: (query: string) => void;
   onChange: (values: string[]) => void;
 }) {
+  const { t } = useLocale();
   const id = useId();
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<Place[]>([]);
@@ -64,12 +66,12 @@ export function PlacePicker({
   }
   return (
     <div className="place-picker">
-      <label htmlFor={id}>{label}</label>
-      <ul className="place-chips" aria-label={`Выбрано · ${label}`}>
+      <label htmlFor={id}>{t(label)}</label>
+      <ul className="place-chips" aria-label={t("Выбрано · {0}", t(label))}>
         {values.map((value) => (
           <li key={value}>
             <button type="button" className="button secondary"
-              aria-label={`Убрать ${known[value] ?? value}`}
+              aria-label={t("Убрать {0}", known[value] ?? value)}
               onClick={() => onChange(values.filter((item) => item !== value))}>
               {known[value] ?? value} ×
             </button>
@@ -102,8 +104,8 @@ export function PlacePicker({
       />
       <FieldIssue id={`${id}-issue`} message={problem} />
       <div className="place-suggestions" hidden={!open || (!choices.length && !feedback)}>
-        {!problem && feedback && <p id={`${id}-feedback`} role="status">{feedback}</p>}
-        <ul id={`${id}-options`} role="listbox" aria-label={label} hidden={!choices.length}>
+        {!problem && feedback && <p id={`${id}-feedback`} role="status">{t(feedback)}</p>}
+        <ul id={`${id}-options`} role="listbox" aria-label={t(label)} hidden={!choices.length}>
         {choices.map((item, index) => (
           <li key={item.id} id={`${id}-${index}`} role="option" aria-selected={active === index}
             onMouseDown={(event) => event.preventDefault()} onClick={() => select(item)}>

@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { LocaleContext, readGuestLocale, translate, useLocale, writeGuestLocale, type Locale } from "./locale";
+import { LanguageSwitch } from "./LanguageSwitch";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { errorMessage, request, setCsrfToken, credentialsReady } from "./api";
 import { Brand, Icon, Loading, Notice } from "./components";
 import { SearchSettings } from "./SearchSettings";
@@ -49,11 +51,16 @@ export function Workspace({
   onLogout,
   user,
   csrfToken,
+  languageControl,
+  languageError,
 }: {
   onLogout: () => void;
   user?: AccountUser | null;
   csrfToken?: string;
+  languageControl?: ReactNode;
+  languageError?: string;
 }) {
+  const { t } = useLocale();
   const personal = !!user;
   const [{ view, page }, setLocation] = useState(() => readWorkspaceLocation(personal));
   const inSearchSettings = isSearchSettingsView(view);
@@ -155,11 +162,11 @@ export function Workspace({
   return (
     <div className="workspace" ref={workspace}>
       <a href="#main-content" className="skip-link">
-        К содержимому
+        {t("К содержимому")}
       </a>
       <aside className="sidebar">
         <Brand />
-        <nav aria-label="Основная навигация">
+        <nav aria-label={t("Основная навигация")}>
           <button
             data-tour-target="jobs"
             className={view === "active" || view === "manual" ? "nav-item selected" : "nav-item"}
@@ -167,7 +174,7 @@ export function Workspace({
             aria-current={view === "active" || view === "manual" ? "page" : undefined}
           >
             <Icon name="jobs" />
-            Вакансии
+            {t("Вакансии")}
           </button>
           <button
             data-tour-target="applied"
@@ -176,7 +183,7 @@ export function Workspace({
             aria-current={view === "applied" ? "page" : undefined}
           >
             <Icon name="applied" />
-            Отклики
+            {t("Отклики")}
           </button>
           {!personal && <button
             className={view === "profile" ? "nav-item selected" : "nav-item"}
@@ -184,7 +191,7 @@ export function Workspace({
             aria-current={view === "profile" ? "page" : undefined}
           >
             <Icon name="profile" />
-            Эталон CV
+            {t("Эталон CV")}
           </button>}
         </nav>
         <div className="sidebar-bottom">
@@ -194,7 +201,7 @@ export function Workspace({
             aria-current={view === "archive" ? "page" : undefined}
           >
             <Icon name="archive" />
-            Архив
+            {t("Архив")}
           </button>
           {!personal && <button
             className="text-button"
@@ -202,7 +209,7 @@ export function Workspace({
             disabled={loggingOut}
           >
             <Icon name="logout" size={16} />
-            Выйти
+            {t("Выйти")}
           </button>}
         </div>
       </aside>
@@ -216,25 +223,26 @@ export function Workspace({
                   event.currentTarget.querySelector("summary")?.focus();
                 }
               }}>
-              <summary aria-label={`Меню аккаунта · ${user.display_name}`}>
-                <span className="current-user" title={user.display_name} aria-label="Текущий пользователь">{user.display_name}</span>
+              <summary aria-label={t("Меню аккаунта · {0}", user.display_name)}>
+                <span className="current-user" title={user.display_name} aria-label={t("Текущий пользователь")}>{user.display_name}</span>
                 <span className="owner-avatar" aria-hidden="true">{user.display_name.slice(0, 1)}</span>
               </summary>
-              <nav aria-label="Меню аккаунта">
+              <nav aria-label={t("Меню аккаунта")}>
                 <button type="button" onClick={() => openFromAccount("account")} aria-current={view === "account" ? "page" : undefined}>
-                  <Icon name="access" /> Аккаунт и доступ
+                  <Icon name="access" /> {t("Аккаунт и доступ")}
                 </button>
                 <button type="button" data-tour-target="template" onClick={() => openFromAccount("profile")} aria-current={view === "profile" ? "page" : undefined}>
-                  <Icon name="profile" /> Эталон CV
+                  <Icon name="profile" /> {t("Эталон CV")}
                 </button>
                 <button type="button" data-tour-target="settings" onClick={() => openFromAccount("search_settings")} aria-current={inSearchSettings ? "page" : undefined}>
-                  <Icon name="search" /> Настройки поиска
+                  <Icon name="search" /> {t("Настройки поиска")}
                 </button>
                 <button type="button" onClick={() => void logout()} disabled={loggingOut}>
-                  <Icon name="logout" /> Выйти
+                  <Icon name="logout" /> {t("Выйти")}
                 </button>
               </nav>
             </details>}
+            {languageControl}
           </div>
         </header>
         <main
@@ -251,17 +259,17 @@ export function Workspace({
               onStart={() => setView("search_settings")}
             />
           )}
+          {languageError && <Notice>{t(languageError)}</Notice>}
           {!connected && (
             <Notice tone="info">
-              Связь с обновлениями потеряна. Повторяем подключение; данные
-              обновляются каждые 30 секунд.
+              {t("Связь с обновлениями потеряна. Повторяем подключение; данные обновляются каждые 30 секунд.")}
             </Notice>
           )}
           {error && (
             <Notice>
-              {error}
+              {t(error)}
               <button className="text-button" onClick={reload}>
-                Повторить
+                {t("Повторить")}
               </button>
             </Notice>
           )}
@@ -279,11 +287,11 @@ export function Workspace({
                 {backFromProfile.current && <button type="button" className="text-button" onClick={() => {
                   backFromProfile.current = false;
                   setView("manual");
-                }}>Вернуться к добавленным вакансиям</button>}
+                }}>{t("Вернуться к добавленным вакансиям")}</button>}
                 <Profile profile={profile} revision={revision} onChange={reload} />
               </>
             ) : (
-              <Loading text="Загружаем профиль…" />
+              <Loading text={t("Загружаем профиль…")} />
             )
           ) : (
             <Jobs
@@ -332,6 +340,43 @@ export function App() {
       ? window.location.hash
       : "",
   );
+  const [guestLocale, setGuestLocale] = useState(readGuestLocale);
+  const [savingLocale, setSavingLocale] = useState(false);
+  const [localeError, setLocaleError] = useState("");
+  const signedIn = !!session?.authenticated && !accessLink;
+  const account = signedIn ? session?.user : null;
+  const locale = account ? session?.locale ?? "ru" : guestLocale;
+  const t = useCallback((message: string, ...values: unknown[]) =>
+    translate(locale, message, ...values), [locale]);
+  useLayoutEffect(() => {
+    document.documentElement.lang = locale;
+    document.title = translate(locale, "getCareer · Поиск работы");
+  }, [locale]);
+  async function changeLocale(next: Locale) {
+    if (locale === next || savingLocale) return;
+    if (!account) {
+      setGuestLocale(next);
+      writeGuestLocale(next);
+      return;
+    }
+    const version = sessionVersion.current;
+    setSavingLocale(true);
+    setLocaleError("");
+    try {
+      const saved = await request<{ locale: Locale }>("/account/locale", {
+        method: "PUT",
+        body: { locale: next },
+      });
+      if (version === sessionVersion.current) {
+        setSession((current) => current && { ...current, locale: saved.locale });
+      }
+    } catch {
+      if (version === sessionVersion.current) setLocaleError("Не удалось сохранить язык интерфейса.");
+    } finally {
+      setSavingLocale(false);
+    }
+  }
+  const languageControl = <LanguageSwitch busy={savingLocale} onChange={(next) => void changeLocale(next)} />;
   const [linkVersion, setLinkVersion] = useState(0);
   const [authNotice, setAuthNotice] = useState("");
   useLayoutEffect(() => {
@@ -359,8 +404,10 @@ export function App() {
     }));
     setAccessLink("");
     setError("");
+    setLocaleError("");
   }
   function endSession() {
+    setLocaleError("");
     sessionVersion.current += 1;
     setCsrfToken(undefined);
     setSession((previous) => ({
@@ -426,70 +473,80 @@ export function App() {
       window.removeEventListener("maintenance-started", paused);
     };
   }, [retry]);
-  if (session?.maintenance)
-    return (
-      <main className="maintenance-screen">
-        <Brand />
-        <section className="maintenance-card" aria-label="Обслуживание сервиса">
-          <div className="maintenance-icon" aria-hidden="true">
-            <Icon name="refresh" size={28} />
-          </div>
-          <div className="maintenance-label">Сервис обновляется</div>
-          <h1>Плановое обслуживание</h1>
-          <p>Мы обновляем сервис. Попробуйте зайти позже.</p>
-          <button
-            className="button primary"
-            onClick={() => {
-              sessionVersion.current += 1;
-              setError("");
-              setSession(null);
-              setRetry((value) => value + 1);
-            }}
-          >
-            Проверить доступность
-          </button>
-        </section>
-      </main>
-    );
-  if (!session)
-    return (
-      <main className="startup">
-        {error ? (
-          <Notice>
-            {error}
+  function renderPage() {
+    if (session?.maintenance)
+      return (
+        <main className="maintenance-screen">
+          <Brand />
+          <section className="maintenance-card" aria-label={t("Обслуживание сервиса")}>
+            <div className="maintenance-icon" aria-hidden="true">
+              <Icon name="refresh" size={28} />
+            </div>
+            <div className="maintenance-label">{t("Сервис обновляется")}</div>
+            <h1>{t("Плановое обслуживание")}</h1>
+            <p>{t("Мы обновляем сервис. Попробуйте зайти позже.")}</p>
             <button
-              className="button secondary"
+              className="button primary"
               onClick={() => {
+                sessionVersion.current += 1;
                 setError("");
+                setSession(null);
                 setRetry((value) => value + 1);
               }}
             >
-              Повторить
+              {t("Проверить доступность")}
             </button>
-          </Notice>
-        ) : (
-          <Loading text="Открываем ваше пространство…" />
-        )}
-      </main>
+          </section>
+        </main>
+      );
+    if (!session)
+      return (
+        <main className="startup">
+          {error ? (
+            <Notice>
+              {t(error)}
+              <button
+                className="button secondary"
+                onClick={() => {
+                  setError("");
+                  setRetry((value) => value + 1);
+                }}
+              >
+                {t("Повторить")}
+              </button>
+            </Notice>
+          ) : (
+            <Loading text={t("Открываем ваше пространство…")} />
+          )}
+        </main>
+      );
+    return signedIn ? (
+      <Workspace
+        key={session.user?.id ?? "legacy"}
+        user={session.user}
+        csrfToken={session.csrf_token}
+        onLogout={endSession}
+        languageControl={languageControl}
+        languageError={localeError}
+      />
+    ) : (
+      <Login
+        key={accessLink ? `access-${linkVersion}` : "login"}
+        session={session}
+        onLogin={updateSession}
+        accessLink={accessLink}
+        notice={t(authNotice)}
+        onCancelAccess={() => {
+          setAccessLink("");
+          setAuthNotice("");
+        }}
+      />
     );
-  return session.authenticated && !accessLink ? (
-    <Workspace
-      key={session.user?.id ?? "legacy"}
-      user={session.user}
-      csrfToken={session.csrf_token}
-      onLogout={endSession}
-    />
-  ) : (
-    <Login
-      key={accessLink ? `access-${linkVersion}` : "login"}
-      session={session}
-      onLogin={updateSession}
-      accessLink={accessLink}
-      notice={authNotice}
-      onCancelAccess={() => {
-        setAccessLink("");
-        setAuthNotice("");
-      }}
-    />
+  }
+  return (
+    <LocaleContext.Provider value={{ locale, t }}>
+      {!signedIn && <div className="guest-language">{languageControl}</div>}
+      {renderPage()}
+    </LocaleContext.Provider>
   );
 }

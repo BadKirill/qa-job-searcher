@@ -389,7 +389,12 @@ def create_app(
             token, csrf = security.new_session()
         body = {"authenticated": True, "setup_required": False, "csrf_token": csrf}
         if accounts:
-            body.update(account_mode=True, user=issued["user"])
+            account = PostgresStore(database, issued["user"]["id"])
+            body.update(
+                account_mode=True,
+                user=issued["user"],
+                locale=account.get_setting("interface_locale", "ru"),
+            )
         response = JSONResponse(body)
         secure = f"https://{request.headers['host']}" in settings.origins
         response.set_cookie(
@@ -401,12 +406,14 @@ def create_app(
     def session(request: Request):
         current = security.session(request.cookies.get(COOKIE, ""))
         if accounts:
+            account = PostgresStore(database, current["user"].id) if current else None
             return {
                 "authenticated": bool(current),
                 "setup_required": accounts.setup_required(),
                 "csrf_token": current["csrf"] if current else None,
                 "account_mode": True,
                 "user": asdict(current["user"]) if current else None,
+                "locale": account.get_setting("interface_locale", "ru") if account else None,
             }
         return {
             "authenticated": bool(current),

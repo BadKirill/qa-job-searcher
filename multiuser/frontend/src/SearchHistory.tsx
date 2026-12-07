@@ -1,44 +1,46 @@
+import { russian, useLocale, type Translate } from "./locale";
 import { useEffect, useState } from "react";
 import { errorMessage, request } from "./api";
 import { formatCreatedAt, Loading, Notice } from "./components";
 import type { SearchRun } from "./types";
 
-export function sourceErrorMessage(value: string) {
+export function sourceErrorMessage(value: string, t: Translate = russian) {
   const separator = value.lastIndexOf(":");
   const name = separator < 0 ? value : value.slice(0, separator);
   const code = separator < 0 ? "" : value.slice(separator + 1).trim();
   const reasons: Record<string, string> = {
-    ReadTimeout: "источник не ответил вовремя",
-    ConnectTimeout: "не удалось подключиться вовремя",
-    HTTPStatusError: "источник вернул ошибку",
-    SourceNetworkError: "ответ источника не прошёл сетевую проверку",
-    JSONDecodeError: "не удалось разобрать ответ источника",
-    ValueError: "не удалось разобрать ответ источника",
-    request_limit: "достигнут лимит запросов к источнику",
-    design_feed_stale: "лента дизайна не обновлялась больше трёх дней",
-    design_feed_originals: "часть оригиналов вакансий в ленте дизайна недоступна",
-    run_request_limit: "достигнут лимит запросов этого поиска",
-    directory_window: "достигнут лимит ссылок или времени обработки каталога",
-    response_limit: "ответ источника превышает допустимый размер",
-    run_response_limit: "достигнут допустимый объём данных этого поиска",
-    blocked_address: "адрес источника не прошёл проверку безопасности",
-    blocked_resolution: "сетевой адрес источника не прошёл проверку безопасности",
-    unsupported_encoding: "источник прислал неподдерживаемый формат сжатия",
-    HTTP_429: "источник временно ограничил частоту запросов",
-    HTTP_403: "источник отказал в доступе",
-    HTTP_404: "страница источника не найдена; проверьте настройки источника",
+    ReadTimeout: t("источник не ответил вовремя"),
+    ConnectTimeout: t("не удалось подключиться вовремя"),
+    HTTPStatusError: t("источник вернул ошибку"),
+    SourceNetworkError: t("ответ источника не прошёл сетевую проверку"),
+    JSONDecodeError: t("не удалось разобрать ответ источника"),
+    ValueError: t("не удалось разобрать ответ источника"),
+    request_limit: t("достигнут лимит запросов к источнику"),
+    design_feed_stale: t("лента дизайна не обновлялась больше трёх дней"),
+    design_feed_originals: t("часть оригиналов вакансий в ленте дизайна недоступна"),
+    run_request_limit: t("достигнут лимит запросов этого поиска"),
+    directory_window: t("достигнут лимит ссылок или времени обработки каталога"),
+    response_limit: t("ответ источника превышает допустимый размер"),
+    run_response_limit: t("достигнут допустимый объём данных этого поиска"),
+    blocked_address: t("адрес источника не прошёл проверку безопасности"),
+    blocked_resolution: t("сетевой адрес источника не прошёл проверку безопасности"),
+    unsupported_encoding: t("источник прислал неподдерживаемый формат сжатия"),
+    HTTP_429: t("источник временно ограничил частоту запросов"),
+    HTTP_403: t("источник отказал в доступе"),
+    HTTP_404: t("страница источника не найдена; проверьте настройки источника"),
   };
   const reason = reasons[code] ?? (/^HTTP_5\d\d$/.test(code)
-    ? "на стороне источника произошёл сбой"
-    : "не удалось получить вакансии");
-  return `${name}: ${reason}. Повторите поиск позже.`;
+    ? t("на стороне источника произошёл сбой")
+    : t("не удалось получить вакансии"));
+  return t("{0}: {1}. Повторите поиск позже.", name, reason);
 }
 
 function SourceErrors({ errors }: { errors: string[] }) {
+  const { t } = useLocale();
   return (
     <details>
-      <summary>Проблемы источников: {errors.length}</summary>
-      <ul>{errors.map((error, index) => <li key={index}>{sourceErrorMessage(error)}</li>)}</ul>
+      <summary>{t("Проблемы источников:")} {errors.length}</summary>
+      <ul>{errors.map((error, index) => <li key={index}>{sourceErrorMessage(error, t)}</li>)}</ul>
     </details>
   );
 }
@@ -50,6 +52,7 @@ export function SearchHistory({
   revision: number;
   onSelect: (id: string) => void;
 }) {
+  const { t, locale } = useLocale();
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<{
@@ -77,59 +80,59 @@ export function SearchHistory({
     return () => controller.abort();
   }, [page, revision, retry, open]);
   const labels: Record<string, string> = {
-    pending: "Выполняется",
-    published: "Опубликован",
-    superseded: "Настройки изменились: сохранён в истории",
-    cancelled: "Отменён",
-    failed: "Ошибка",
-    ready: "Завершён",
-    queued: "В очереди",
-    running: "Выполняется",
+    pending: t("Выполняется"),
+    published: t("Опубликован"),
+    superseded: t("Настройки изменились: сохранён в истории"),
+    cancelled: t("Отменён"),
+    failed: t("Ошибка"),
+    ready: t("Завершён"),
+    queued: t("В очереди"),
+    running: t("Выполняется"),
   };
   return (
     <details
       className="search-history"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>История поиска</summary>
+      <summary>{t("История поиска")}</summary>
       {error && (
         <Notice>
-          {error}
+          {t(error)}
           <button
             className="text-button"
             onClick={() => setRetry((value) => value + 1)}
           >
-            Повторить загрузку истории
+            {t("Повторить загрузку истории")}
           </button>
         </Notice>
       )}
       {!data ? (
-        <Loading text="Загружаем историю…" />
+        <Loading text={t("Загружаем историю…")} />
       ) : (
         <>
-          {data.items.length === 0 && <p>Поисковых запусков пока нет.</p>}
+          {data.items.length === 0 && <p>{t("Поисковых запусков пока нет.")}</p>}
           <ol>
             {data.items.map((run) => (
               <li key={run.id}>
-                <strong>{formatCreatedAt(run.created_at)}</strong> ·{" "}
-                {run.state === "published" && run.outcome === "partial" ? "Частичный результат"
-                  : run.state === "published" && run.outcome === "empty" ? "Совпадений нет"
+                <strong>{formatCreatedAt(run.created_at, locale)}</strong> ·{" "}
+                {run.state === "published" && run.outcome === "partial" ? t("Частичный результат")
+                  : run.state === "published" && run.outcome === "empty" ? t("Совпадений нет")
                     : labels[run.state ?? run.task_status] ?? run.task_status}
                 {run.profile_version && (
-                  <span> · профиль v{run.profile_version}</span>
+                  <span> {t("· профиль v")}{run.profile_version}</span>
                 )}
                 {run.completed_at && run.task_status !== "failed" && (
                   <>
-                    <span> · вакансий: {run.count ?? 0}</span>
+                    <span> {t("· вакансий:")} {run.count ?? 0}</span>
                     <button
                       className="text-button"
                       onClick={() => onSelect(run.id)}
                     >
-                      Открыть выдачу запуска {run.id.slice(0, 8)}
+                      {t("Открыть выдачу запуска")} {run.id.slice(0, 8)}
                     </button>
                   </>
                 )}
-                {run.task_error && <p>{run.task_error}</p>}
+                {run.task_error && <p>{t(run.task_error)}</p>}
                 {!!run.errors?.length && <SourceErrors errors={[...new Set(run.errors)]} />}
               </li>
             ))}
@@ -140,15 +143,15 @@ export function SearchHistory({
               disabled={page === 1}
               onClick={() => setPage((value) => value - 1)}
             >
-              Предыдущие запуски
+              {t("Предыдущие запуски")}
             </button>
-            <span>Страница истории {page}</span>
+            <span>{t("Страница истории")} {page}</span>
             <button
               className="button secondary"
               disabled={!data.has_more}
               onClick={() => setPage((value) => value + 1)}
             >
-              Следующие запуски
+              {t("Следующие запуски")}
             </button>
           </div>
         </>
@@ -171,6 +174,7 @@ const rejectionLabels: Record<string, [string, string]> = {
 };
 
 export function SearchDiagnostics({ run, visibleCount }: { run: SearchRun; visibleCount: number }) {
+  const { t } = useLocale();
   const details = run.diagnostics;
   if (!details) return null;
   const rejected = Object.entries(details.rejected).sort(([, a], [, b]) => b - a);
@@ -183,52 +187,53 @@ export function SearchDiagnostics({ run, visibleCount }: { run: SearchRun; visib
         : "Подключённые источники вернули мало объявлений для этого запуска.");
   return (
     <details className="search-run-summary">
-      <summary>Как получилась эта выдача</summary>
-      {visibleCount < 5 && <p>{hint}</p>}
-      <p>Получено {details.fetched} объявлений · дублей {details.duplicates} · совпадений {run.count ?? 0}</p>
+      <summary>{t("Как получилась эта выдача")}</summary>
+      {visibleCount < 5 && <p>{t(hint)}</p>}
+      <p>{t("Получено {0} объявлений · дублей {1} · совпадений {2}", details.fetched, details.duplicates, run.count ?? 0)}</p>
       {(details.retained > 0 || details.archived > 0 || details.applied > 0) && (
-        <p>На момент запуска из прежней выдачи {details.retained}, в архиве {details.archived}, в откликах {details.applied}.</p>
+        <p>{t("На момент запуска из прежней выдачи {0}, в архиве {1}, в откликах {2}.", details.retained, details.archived, details.applied)}</p>
       )}
       {rejected.length > 0 && <ul>{rejected.map(([code, count]) => (
-        <li key={code}>{rejectionLabels[code]?.[0] ?? code} · {count}</li>
+        <li key={code}>{t(rejectionLabels[code]?.[0] ?? code)} · {count}</li>
       ))}</ul>}
     </details>
   );
 }
 
 export function SearchRunSummary({ run }: { run: SearchRun }) {
+  const { t, locale } = useLocale();
   const errors = run.sources?.some((source) => source.error)
     ? run.sources.filter((source) => source.error).map((source) => `${source.name}: ${source.error}`)
     : [...new Set(run.errors ?? [])];
   return (
     <section
       className="search-run-summary"
-      aria-label="Результат поискового запуска"
+      aria-label={t("Результат поискового запуска")}
     >
       <p>
-        {run.inputs?.profile_name ?? `Профиль поиска v${run.profile_version ?? "—"}`}
+        {run.inputs?.profile_name ?? t("Профиль поиска v{0}", run.profile_version ?? "—")}
         {run.published === false &&
-          " · Сохранён в истории, текущая выдача не заменена"}
+          t(" · Сохранён в истории, текущая выдача не заменена")}
       </p>
-      {run.completed_at && <time dateTime={run.completed_at}>{formatCreatedAt(run.completed_at)}</time>}
+      {run.completed_at && <time dateTime={run.completed_at}>{formatCreatedAt(run.completed_at, locale)}</time>}
       {errors.length > 0 && (
         <Notice>
-          Не все источники загружены полностью. Доступные результаты сохранены.
+          {t("Не все источники загружены полностью. Доступные результаты сохранены.")}
           <SourceErrors errors={errors} />
         </Notice>
       )}
       {!!run.sources?.length && (
         <details>
-          <summary>Источники поиска: {run.sources.length}</summary>
+          <summary>{t("Источники поиска:")} {run.sources.length}</summary>
           {run.sources.some((source) => source.limited) &&
-            <p>Некоторые источники предоставляют ограниченное окно объявлений. Отсутствие вакансии в ответе не подтверждает её закрытие.</p>}
+            <p>{t("Некоторые источники предоставляют ограниченное окно объявлений. Отсутствие вакансии в ответе не подтверждает её закрытие.")}</p>}
           <ul>{run.sources.map((source) => (
             <li key={source.id}>
-              {source.name} · {source.error ? (source.count ? "получено частично" : "ошибка получения") : "получено"}
-              {source.count !== undefined && ` · объявлений: ${source.count}`}
-              {source.snapshot_date && ` · снимок от ${source.snapshot_date}`}
-              {" · "}{formatCreatedAt(source.fetched_at)}
-              {source.cached && " · из кэша"}
+              {source.name} · {source.error ? (source.count ? t("получено частично") : t("ошибка получения")) : t("получено")}
+              {source.count !== undefined && t(" · объявлений: {0}", source.count)}
+              {source.snapshot_date && t(" · снимок от {0}", source.snapshot_date)}
+              {" · "}{formatCreatedAt(source.fetched_at, locale)}
+              {source.cached && t(" · из кэша")}
             </li>
           ))}</ul>
         </details>

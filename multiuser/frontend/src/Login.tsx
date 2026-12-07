@@ -1,3 +1,4 @@
+import { useLocale } from "./locale";
 import { useEffect, useId, useState } from "react";
 import { errorMessage, request, withCredentialChange } from "./api";
 import { Brand, Icon, Notice } from "./components";
@@ -17,6 +18,7 @@ export function Login({
   notice?: string;
   onCancelAccess?: () => void;
 }) {
+  const { t } = useLocale();
   const errorId = useId();
   const [link, setLink] = useState(() => {
     const values = new URLSearchParams(
@@ -93,7 +95,7 @@ export function Login({
         <Brand />
         <div>
           <p className="login-description">
-            Портал для поиска работы в IT и смежных профессиях. Подбирайте вакансии и готовьте документы для отклика.
+            {t("Портал для поиска работы в IT и смежных профессиях. Подбирайте вакансии и готовьте документы для отклика.")}
           </p>
         </div>
       </div>
@@ -101,21 +103,21 @@ export function Login({
         <form noValidate className="login-form" onSubmit={submit}>
           <h1>
             {link.kind === "invite"
-              ? "Принять приглашение"
+              ? t("Принять приглашение")
               : link.kind === "reset"
-                ? "Восстановить доступ"
+                ? t("Восстановить доступ")
                 : session.setup_required
-                  ? "Добро пожаловать"
-                  : "Вход в getCareer"}
+                  ? t("Добро пожаловать")
+                  : t("Вход в getCareer")}
           </h1>
           <p className="muted">
             {link.kind === "invite"
-              ? "Задайте пароль для своего личного кабинета."
+              ? t("Задайте пароль для своего личного кабинета.")
               : link.kind === "reset"
-                ? "Задайте новый пароль. Затем войдите со своим логином."
+                ? t("Задайте новый пароль. Затем войдите со своим логином.")
                 : session.setup_required
-                  ? "Задайте пароль, чтобы вакансии, резюме и документы были доступны только вам."
-                  : "Войдите, чтобы продолжить поиск."}
+                  ? t("Задайте пароль, чтобы вакансии, резюме и документы были доступны только вам.")
+                  : t("Войдите, чтобы продолжить поиск.")}
           </p>
           {notice && <Notice tone="info">{notice}</Notice>}
           {error && (
@@ -127,24 +129,24 @@ export function Login({
           {link.kind && issues.message("token")}
           {session.setup_required && !link.kind && (
             <label>
-              Код первоначальной настройки
+              {t("Код первоначальной настройки")}
               <input
                 value={token}
                 onChange={(event) => { setToken(event.target.value); issues.clear("token"); }}
                 {...issues.props("token", `${errorId}-setup-hint`)}
-                aria-label="Код первоначальной настройки"
+                aria-label={t("Код первоначальной настройки")}
                 autoComplete="off"
                 required
                 type="password"
               />
-              <small id={`${errorId}-setup-hint`}>Код хранится в локальном файле настройки сервиса.</small>
+              <small id={`${errorId}-setup-hint`}>{t("Код хранится в локальном файле настройки сервиса.")}</small>
               {issues.message("token")}
             </label>
           )}
           {session.account_mode && !session.setup_required && !link.kind && (
             <label>
-              Логин
-              <input aria-label="Логин"
+              {t("Логин")}
+              <input aria-label={t("Логин")}
                 value={login}
                 onChange={(event) => { setLogin(event.target.value); issues.clear("login"); }}
                 {...issues.props("login")}
@@ -155,9 +157,9 @@ export function Login({
             </label>
           )}
           <label>
-            Пароль
+            {t("Пароль")}
             <input
-              aria-label="Пароль"
+              aria-label={t("Пароль")}
               type="password"
               value={password}
               onChange={(event) => { setPassword(event.target.value); issues.clear("password"); }}
@@ -171,7 +173,7 @@ export function Login({
               minLength={session.setup_required || link.kind ? 12 : 1}
             />
             {(session.setup_required || link.kind) && (
-              <small id={`${errorId}-hint`}>Не менее 12 символов.</small>
+              <small id={`${errorId}-hint`}>{t("Не менее 12 символов.")}</small>
             )}
             {issues.message("password")}
           </label>
@@ -180,14 +182,14 @@ export function Login({
             disabled={busy || (!!link.kind && !link.token)}
           >
             {busy
-              ? "Подождите…"
+              ? t("Подождите…")
               : link.kind === "invite"
-                ? "Принять приглашение"
+                ? t("Принять приглашение")
                 : link.kind === "reset"
-                  ? "Сохранить новый пароль"
+                  ? t("Сохранить новый пароль")
                   : session.setup_required
-                    ? "Создать рабочее пространство"
-                    : "Войти"}
+                    ? t("Создать рабочее пространство")
+                    : t("Войти")}
             <Icon name="arrow" />
           </button>
           {link.kind ? (
@@ -203,14 +205,13 @@ export function Login({
                 onCancelAccess?.();
               }}
             >
-              Вернуться ко входу
+              {t("Вернуться ко входу")}
             </button>
           ) : (
             session.account_mode &&
             !session.setup_required && (
               <p className="muted small">
-                Для регистрации или восстановления пароля попросите
-                администратора выдать одноразовую ссылку.
+                {t("Для регистрации или восстановления пароля попросите администратора выдать одноразовую ссылку.")}
               </p>
             )
           )}

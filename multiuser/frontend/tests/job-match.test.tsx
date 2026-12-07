@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { JobMatch } from "../src/JobMatch";
+import { LocaleContext, translate } from "../src/locale";
 import type { JobMatchAssessment } from "../src/types";
 
 test.each([
@@ -140,4 +141,34 @@ test("an assessed role alone is visible without a total score or formula", async
   expect(screen.getByText(/Оценка роли показана отдельно/)).toBeVisible();
   expect(within(screen.getByRole("region", { name: "Роль" })).getByRole("img", { name: "10 из 10. Очень хорошее совпадение" })).toBeVisible();
   expect(screen.queryByText(/→/)).not.toBeInTheDocument();
+});
+
+
+test("localizes the CV match explanation and preserves the original evidence", async () => {
+  const assessment: JobMatchAssessment = { score: 8, target_role: "QA Engineer", blocks: [
+    {
+      key: "role", score: 10, cv: ["Инженер по тестированию"], vacancy: ["Тестировщик"],
+      explanation: "Оценивается выбранная роль «QA Engineer». Подтверждена та же должность.",
+    },
+    {
+      key: "skills", score: 6, cv: ["Тестировал API"], vacancy: ["Опыт тестирования API и Selenium"],
+      explanation: "Полностью подтверждено 1 из 2 групп навыков (обязательных). С учётом частичных совпадений зачтено 1.25 групп.",
+    },
+  ] };
+  render(
+    <LocaleContext.Provider value={{ locale: "en", t: translate.bind(null, "en") }}>
+      <JobMatch hasTemplate assessment={assessment} />
+    </LocaleContext.Provider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Show score breakdown" }));
+  const role = screen.getByRole("region", { name: "Role" });
+  expect(within(role).getByText("Target role: QA Engineer")).toBeVisible();
+  expect(within(role).getByText("Инженер по тестированию")).toBeVisible();
+  expect(within(role).getByText("Тестировщик")).toBeVisible();
+  expect(within(role).getByText("The selected role, “QA Engineer,” is being assessed. The same role is confirmed.")).toBeVisible();
+  const skills = screen.getByRole("region", { name: "Skills" });
+  expect(within(skills).getByText("Тестировал API")).toBeVisible();
+  expect(within(skills).getByText("Опыт тестирования API и Selenium")).toBeVisible();
+  expect(within(skills).getByText("Fully confirmed 1 of 2 required skill groups. Partial matches bring the total to 1.25 groups.")).toBeVisible();
 });

@@ -352,7 +352,7 @@ artifacts = owned(
 )
 usage_events = owned(
     "usage_events",
-    Column("task_id", String(128), nullable=False),
+    Column("task_id", String(128)),
     Column("role", Text, nullable=False),
     Column("external_id", Text),
     payload(),
@@ -360,7 +360,7 @@ usage_events = owned(
 )
 usage_reservations = owned(
     "usage_reservations",
-    Column("task_id", String(128), nullable=False),
+    Column("task_id", String(128)),
     payload(),
     ForeignKeyConstraint(["user_id", "task_id"], ["tasks.user_id", "tasks.id"]),
 )

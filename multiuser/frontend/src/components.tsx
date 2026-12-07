@@ -1,3 +1,4 @@
+import { translate, useLocale, type Locale } from "./locale";
 import { useId, useState, type ReactNode } from "react";
 import { errorMessage, isPending, request, taskLabel } from "./api";
 import type { DocumentPreview, Task } from "./types";
@@ -13,10 +14,10 @@ export function Brand() {
   );
 }
 
-export function formatCreatedAt(value: string) {
+export function formatCreatedAt(value: string, locale: Locale = "ru") {
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Время создания неизвестно";
-  return new Intl.DateTimeFormat("ru-RU", {
+  if (Number.isNaN(date.getTime())) return translate(locale, "Время создания неизвестно");
+  return new Intl.DateTimeFormat(locale === "ru" ? "ru-RU" : "en-GB", {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
@@ -78,18 +79,19 @@ export function Notice({
   reveal?: string | boolean;
 }) {
   const target = useRevealOn<HTMLDivElement>(reveal);
+  const { t } = useLocale();
   return (
     <div
       ref={target}
       className={`notice notice-${tone}`}
       role={tone === "error" ? "alert" : "status"}
     >
-      <span>{children}</span>
+      <span>{typeof children === "string" ? t(children) : children}</span>
       {onClose && (
         <button
           type="button"
           className="icon-button"
-          aria-label="Закрыть уведомление"
+          aria-label={t("Закрыть уведомление")}
           onClick={onClose}
         >
           <Icon name="close" />
@@ -100,10 +102,11 @@ export function Notice({
 }
 
 export function Loading({ text = "Загружаем…" }: { text?: string }) {
+  const { t } = useLocale();
   return (
     <div className="loading" role="status">
       <span className="spinner" />
-      {text}
+      {t(text)}
     </div>
   );
 }
@@ -125,6 +128,7 @@ export function TaskStatus({
   deleting?: boolean;
   reveal?: boolean;
 }) {
+  const { t, locale } = useLocale();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const previewId = useId();
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -135,7 +139,7 @@ export function TaskStatus({
   const cancelDelete = useRevealOn<HTMLButtonElement>(confirmingDelete, true);
   const taskHeading = useRevealOn<HTMLDivElement>(reveal && (isPending(task.status) ? "pending" : task.status));
   const isDocument = ["cv", "cover_letter"].includes(task.kind);
-  const createdAt = formatCreatedAt(task.created_at);
+  const createdAt = formatCreatedAt(task.created_at, locale);
   async function togglePreview() {
     if (previewOpen) {
       setPreviewOpen(false);
@@ -165,39 +169,39 @@ export function TaskStatus({
             ? "CV"
             : task.kind === "cover_letter"
               ? "Cover letter"
-              : "Обновление поиска"}
+              : t("Обновление поиска")}
         </span>
         <div className="task-meta">
           {isDocument && (
-            <time dateTime={task.created_at} title="Дата и время создания">
+            <time dateTime={task.created_at} title={t("Дата и время создания")}>
               {createdAt}
             </time>
           )}
           <span className="task-label" aria-live="polite">
             {isPending(task.status) && <span className="spinner" />}
-            {taskLabel(task.status, task.kind)}
+            {taskLabel(task.status, task.kind, locale)}
           </span>
         </div>
       </div>
       {task.input_summary && (
         <p className="task-inputs">
-          Эталон: {task.input_summary.template_filename || "CV"}
+          {t("Эталон:")} {task.input_summary.template_filename || "CV"}
           {task.input_summary.confirmed_at &&
-            ` · подтверждён ${formatCreatedAt(task.input_summary.confirmed_at)}`}
+            t(" · подтверждён {0}", formatCreatedAt(task.input_summary.confirmed_at, locale))}
           {task.input_summary.job_title &&
-            ` · Вакансия: ${task.input_summary.job_title}`}
-          {task.input_summary.job_version && " · версия вакансии закреплена"}
-          {task.input_summary.document_source?.kind === "original" && " · описание из оригинала"}
-          {task.input_summary.document_source?.kind === "saved" && " · сохранённое описание"}
+            t(" · Вакансия: {0}", task.input_summary.job_title)}
+          {task.input_summary.job_version && t(" · версия вакансии закреплена")}
+          {task.input_summary.document_source?.kind === "original" && t(" · описание из оригинала")}
+          {task.input_summary.document_source?.kind === "saved" && t(" · сохранённое описание")}
         </p>
       )}
-      {task.error && <p className="task-error">{task.error}</p>}
+      {task.error && <p className="task-error">{t(task.error)}</p>}
       {onUseSaved && <button type="button" className="text-button" onClick={onUseSaved}>
-        Создать по сохранённому описанию
+        {t("Создать по сохранённому описанию")}
       </button>}
       {onCancel && isPending(task.status) && (
         <button className="text-button" onClick={onCancel}>
-          Отменить создание
+          {t("Отменить создание")}
         </button>
       )}
       {task.status === "ready" && (
@@ -211,7 +215,7 @@ export function TaskStatus({
                   rel="noopener noreferrer"
                   className="download-link"
                 >
-                  Просмотреть PDF
+                  {t("Просмотреть PDF")}
                 </a>
               )}
               <a
@@ -220,7 +224,7 @@ export function TaskStatus({
                 download={artifact.filename}
               >
                 <Icon name="file" size={15} />
-                Скачать {artifact.format.toUpperCase()}
+                {t("Скачать")} {artifact.format.toUpperCase()}
               </a>
             </span>
           ))}
@@ -234,15 +238,15 @@ export function TaskStatus({
           aria-controls={previewId}
           onClick={() => void togglePreview()}
         >
-          Содержание и подтверждённые факты
+          {t("Содержание и подтверждённые факты")}
         </button>
       )}
       {onDiscuss &&
         ["needs_input", "blocked", "failed", "ready"].includes(task.status) && (
           <button className="text-button" onClick={onDiscuss}>
             {task.status === "ready"
-              ? "Обсудить и доработать"
-              : "Обсудить с агентом"}{" "}
+              ? t("Обсудить и доработать")
+              : t("Обсудить с агентом")}{" "}
             <span aria-hidden="true">↗</span>
           </button>
         )}
@@ -253,9 +257,9 @@ export function TaskStatus({
           <div
             className="task-delete-confirmation"
             role="group"
-            aria-label="Подтверждение удаления"
+            aria-label={t("Подтверждение удаления")}
           >
-            <span>Документ и его файлы будут удалены.</span>
+            <span>{t("Документ и его файлы будут удалены.")}</span>
             <div>
               <button
                 type="button"
@@ -263,7 +267,7 @@ export function TaskStatus({
                 disabled={deleting}
                 onClick={onDelete}
               >
-                {deleting ? "Удаляем…" : "Удалить документ"}
+                {deleting ? t("Удаляем…") : t("Удалить документ")}
               </button>
               <button
                 ref={cancelDelete}
@@ -272,7 +276,7 @@ export function TaskStatus({
                 disabled={deleting}
                 onClick={() => setConfirmingDelete(false)}
               >
-                Отмена
+                {t("Отмена")}
               </button>
             </div>
           </div>
@@ -282,7 +286,7 @@ export function TaskStatus({
             className="text-button task-delete-button"
             onClick={() => setConfirmingDelete(true)}
           >
-            Удалить
+            {t("Удалить")}
           </button>
         ))}
       {task.status === "ready" && task.preview_available && previewOpen && (
@@ -290,10 +294,10 @@ export function TaskStatus({
           id={previewId}
           className="document-preview"
           role="region"
-          aria-label="Проверенное содержание документа"
+          aria-label={t("Проверенное содержание документа")}
         >
-          {previewLoading && <Loading text="Загружаем содержание…" />}
-          {previewError && <Notice reveal={previewError}>{previewError}</Notice>}
+          {previewLoading && <Loading text={t("Загружаем содержание…")} />}
+          {previewError && <Notice reveal={previewError}>{t(previewError)}</Notice>}
           {preview && (
             <>
               <h4 ref={previewHeading}>{preview.draft.title}</h4>
@@ -304,7 +308,7 @@ export function TaskStatus({
                     <div className="preview-paragraph" key={paragraphIndex}>
                       <p>{paragraph.text}</p>
                       <details>
-                        <summary>Подтверждённые факты</summary>
+                        <summary>{t("Подтверждённые факты")}</summary>
                         <ul>
                           {paragraph.fact_ids.map((id) => {
                             const fact = preview.facts.find(

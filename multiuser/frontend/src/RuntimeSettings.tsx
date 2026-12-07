@@ -1,3 +1,4 @@
+import { useLocale } from "./locale";
 import { collect, numberIssue, useIssues } from "./formValidation";
 import { useEffect, useState } from "react";
 import { errorMessage, request } from "./api";
@@ -36,6 +37,7 @@ function limitsFor(key: string): [number, number] {
 }
 
 export function RuntimeSettings({ admin }: { admin: boolean }) {
+  const { t } = useLocale();
   const [usage, setUsage] = useState<Usage | null>(null);
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const [configuration, setConfiguration] = useState<Configuration | null>(
@@ -84,7 +86,7 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
     setNotice("");
     try {
       await request(path, { method: "PUT", body });
-      setNotice("Настройки исполнения сохранены.");
+      setNotice(t("Настройки исполнения сохранены."));
       setRevision((value) => value + 1);
     } catch (failure) {
       if (!fieldError(failure)) setError(errorMessage(failure));
@@ -93,27 +95,26 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
     }
   }
   return (
-    <section className="runtime-settings" aria-label="Расписание и лимиты">
-      {error && <Notice reveal={!!schedule && error}>{error}</Notice>}
-      {notice && <Notice tone="success" reveal={notice}>{notice}</Notice>}
+    <section className="runtime-settings" aria-label={t("Расписание и лимиты")}>
+      {error && <Notice reveal={!!schedule && error}>{t(error)}</Notice>}
+      {notice && <Notice tone="success" reveal={notice}>{t(notice)}</Notice>}
       {!usage || !schedule ? (
         <Loading />
       ) : (
         <>
           <section className="usage-summary" aria-labelledby="usage-title">
-            <h2 id="usage-title">Использование OpenAI</h2>
+            <h2 id="usage-title">{t("Использование OpenAI")}</h2>
             <p>
-              Вызовы за {usage.day} (UTC): {usage.used_calls} из{" "}
+              {t("Вызовы за")} {usage.day} (UTC): {usage.used_calls} {t("из")}{" "}
               {usage.daily_calls}.
             </p>
             <p>
-              Токены с известным расходом: {usage.tokens}. Вызовы без точного
-              учёта: {usage.unknown_calls}.
+              {t("Токены с известным расходом:")} {usage.tokens}{t(". Вызовы без точного учёта:")} {usage.unknown_calls}.
             </p>
-            <p className="muted">Генерация, проверка, исправление и чат расходуют лимит отдельно.</p>
+            <p className="muted">{t("Генерация, проверка, исправление и чат расходуют лимит отдельно.")}</p>
             {usage.cooldown_until * 1000 > Date.now() && (
               <Notice tone="info">
-                OpenAI запросил паузу. Задания ожидают доступности API.
+                {t("OpenAI запросил паузу. Задания ожидают доступности API.")}
               </Notice>
             )}
           </section>
@@ -128,30 +129,30 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
               }, (failure) => scheduleFields.capture(failure, ["enabled", "interval_seconds"], form));
             }}
           >
-            <h2>Ваше расписание поиска</h2>
+            <h2>{t("Ваше расписание поиска")}</h2>
             <label>
               <input
                 type="checkbox"
                 checked={schedule.enabled}
                 {...scheduleFields.props("enabled")}
-                aria-label="Автоматический поиск"
+                aria-label={t("Автоматический поиск")}
                 onChange={(event) => {
                   scheduleFields.clear("enabled");
                   setSchedule({ ...schedule, enabled: event.target.checked });
                 }}
               />
-              Автоматический поиск
+              {t("Автоматический поиск")}
               {scheduleFields.message("enabled")}
             </label>
             <label>
-              Интервал поиска в минутах
+              {t("Интервал поиска в минутах")}
               <input
                 type="number"
                 required
                 min={15}
                 max={1440}
                 value={interval}
-                aria-label="Интервал поиска в минутах"
+                aria-label={t("Интервал поиска в минутах")}
                 {...scheduleFields.props("interval_seconds")}
                 onChange={(event) => {
                   scheduleFields.clear("interval_seconds");
@@ -162,11 +163,11 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
             </label>
             <p>
               {schedule.enabled
-                ? `Следующий запуск · ${new Date(schedule.next_run_at * 1000).toLocaleString()}. Нужны сохранённые критерии и включённые источники.`
-                : "Автоматический поиск выключен. Ручной поиск доступен на странице вакансий."}
+                ? t("Следующий запуск · {0}. Нужны сохранённые критерии и включённые источники.", new Date(schedule.next_run_at * 1000).toLocaleString())
+                : t("Автоматический поиск выключен. Ручной поиск доступен на странице вакансий.")}
             </p>
             <button className="button primary" disabled={busy}>
-              Сохранить расписание
+              {t("Сохранить расписание")}
             </button>
           </form>
           {configuration && (
@@ -175,7 +176,7 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
                 className="button secondary"
                 onClick={() => setDiagnostics((value) => !value)}
               >
-                {diagnostics ? "Закрыть диагностику" : "Открыть диагностику"}
+                {diagnostics ? t("Закрыть диагностику") : t("Открыть диагностику")}
               </button>
               {diagnostics && <Diagnostics />}
               <form noValidate
@@ -190,16 +191,16 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
                   void save("/admin/runtime", limits, (failure) => runtimeFields.capture(failure, Object.keys(limits), form));
                 }}
               >
-                <h2>Общие ограничения исполнения</h2>
+                <h2>{t("Общие ограничения исполнения")}</h2>
                 {Object.entries(configuration.limits).map(([key, value]) => (
                   <label key={key}>
-                    {labels[key]}
+                    {t(labels[key])}
                     <input
                       type="number"
                       required
                       min={limitsFor(key)[0]}
                       max={limitsFor(key)[1]}
-                      aria-label={labels[key]}
+                      aria-label={t(labels[key])}
                       {...runtimeFields.props(key)}
                       value={numberValue(key, value)}
                       onChange={(event) => {
@@ -211,7 +212,7 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
                   </label>
                 ))}
                 <button className="button primary" disabled={busy}>
-                  Сохранить общие лимиты
+                  {t("Сохранить общие лимиты")}
                 </button>
               </form>
               {configuration.users.map((member) => (
@@ -231,14 +232,14 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
                   }}
                 >
                   <label>
-                    Суточный лимит {member.login}
+                    {t("Суточный лимит")} {member.login}
                     <input
                       type="number"
                       required
                       min={0}
                       max={1000000}
                       value={numberValue(member.id, member.daily_calls)}
-                      aria-label={`Суточный лимит ${member.login}`}
+                      aria-label={t("Суточный лимит {0}", member.login)}
                       {...(member.id === memberId ? memberFields.props("daily_calls") : { "data-field": "daily_calls" })}
                       onChange={(event) => {
                         if (member.id === memberId) memberFields.clear("daily_calls");
@@ -247,9 +248,9 @@ export function RuntimeSettings({ admin }: { admin: boolean }) {
                     />
                     {member.id === memberId && memberFields.message("daily_calls")}
                   </label>
-                  <p>Зарезервировано и использовано: {member.used_calls}.</p>
+                  <p>{t("Зарезервировано и использовано:")} {member.used_calls}.</p>
                   <button className="button secondary" disabled={busy}>
-                    Сохранить лимит {member.login}
+                    {t("Сохранить лимит")} {member.login}
                   </button>
                 </form>
               ))}

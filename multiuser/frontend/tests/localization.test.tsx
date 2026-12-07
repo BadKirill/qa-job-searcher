@@ -1,0 +1,119 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { App } from "../src/App";
+import { JobCard } from "../src/Jobs";
+import { LocaleContext, readGuestLocale, translate, writeGuestLocale, type Locale } from "../src/locale";
+import { formatCreatedAt } from "../src/components";
+import { makeJob, server } from "./fixtures";
+
+const group = () => screen.getByRole("group", { name: /Язык интерфейса|Interface language/ });
+const langButton = (name: "RU" | "EN") => within(group()).getByRole("button", { name });
+const response = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+const provider = (locale: Locale, child: React.ReactNode) => (
+  <LocaleContext.Provider value={{ locale, t: translate.bind(null, locale) }}>{child}</LocaleContext.Provider>
+);
+
+afterEach(() => {
+  localStorage.clear();
+});
+
+it("keeps untranslated data intact and formats dynamic validation in the selected locale", () => {
+  expect(translate("en", "Минимум 12 символов.")).toBe("Use at least 12 characters.");
+  expect(translate("en", "Максимум 256 символов.")).toBe("Use up to 256 characters.");
+  expect(translate("en", "Максимум 8 значений.")).toBe("Enter up to 8 values.");
+  expect(translate("en", "Введите целое число от 0 до 100.")).toBe("Enter a whole number between 0 and 100.");
+  expect(translate("ru", "Введите целое число от 0 до 100.")).toBe("Введите целое число от 0 до 100.");
+  expect(translate("en", "роль: qa engineer")).toBe("Role: qa engineer");
+  expect(translate("en", "Именованная компания")).toBe("Именованная компания");
+  expect(translate("en", "toString")).toBe("toString");
+  expect(formatCreatedAt("invalid", "en")).toBe("Creation time unknown");
+  expect(formatCreatedAt("2026-01-02T12:00:00", "en")).toMatch(/02\/01\/2026/);
+});
+
+it("keeps a guest choice through remount and tolerates unavailable browser storage", async () => {
+  const backend = server();
+  backend.state.session = { authenticated: false, setup_required: false, account_mode: true };
+  const view = render(<App />);
+  await screen.findByRole("heading", { name: "Вход в getCareer" });
+  await userEvent.click(langButton("EN"));
+  expect(document.documentElement.lang).toBe("en");
+  expect(readGuestLocale()).toBe("en");
+  view.unmount();
+  render(<App />);
+  await screen.findByRole("heading", { name: "Sign in to getCareer" });
+  await userEvent.click(langButton("RU"));
+  expect(readGuestLocale()).toBe("ru");
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+  expect(readGuestLocale()).toBe("ru");
+  await userEvent.click(langButton("EN"));
+  expect(document.documentElement.lang).toBe("en");
+  expect(() => writeGuestLocale("ru")).not.toThrow();
+});
+
+it("saves language through the account API and keeps the previous language when saving fails", async () => {
+  const backend = server();
+  const user = { id: "member", login: "member", display_name: "Member", role: "user" as const };
+  backend.state.session = { ...backend.state.session, user };
+  const baseFetch = window.fetch;
+  let finishSave: (result: Response) => void = () => undefined;
+  const requests: unknown[] = [];
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+    if (url !== "/api/account/locale") return baseFetch(url, init);
+    requests.push(JSON.parse(String(init.body)));
+    return new Promise<Response>((resolve) => { finishSave = resolve; });
+  });
+  render(<App />);
+  await screen.findByRole("navigation", { name: "Основная навигация" });
+  await userEvent.click(langButton("RU"));
+  expect(requests).toHaveLength(0);
+  await userEvent.click(langButton("EN"));
+  expect(langButton("RU")).toBeDisabled();
+  await act(async () => finishSave(response({}, 503)));
+  await screen.findByText("Не удалось сохранить язык интерфейса.");
+  expect(langButton("RU")).toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(langButton("EN"));
+  await act(async () => finishSave(response({ locale: "en" })));
+  expect(langButton("EN")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
+  expect(requests).toEqual([{ locale: "en" }, { locale: "en" }]);
+  expect(readGuestLocale()).toBe("ru");
+});
+
+it("translates the open summary, retries failures and ignores a response from an earlier language", async () => {
+  const original = "Создаём инструменты для тестирования сложных продуктов.";
+  const description = "О компании: " + original;
+  const job = makeJob("localization", {
+    description,
+    summary_version: "a".repeat(64),
+    summary: [{ field: "company_focus", value: original, evidence: description, url: "https://example.test/job" }],
+    language_evidence: [{ kind: "required", languages: ["en", "ru"], evidence: "English and Russian", alternatives: [["en"], ["ru"]] }],
+  });
+  const requests: { body: object; signal: AbortSignal; resolve: (value: Response) => void }[] = [];
+  vi.stubGlobal("fetch", (_url: string, init: RequestInit) => new Promise<Response>((resolve) => {
+    requests.push({ body: JSON.parse(String(init.body)), signal: init.signal!, resolve });
+  }));
+  const props = { tasks: [], hasTemplate: false, onProfile: vi.fn(), onState: vi.fn(), onTask: vi.fn(), revision: 0 };
+  const card = <JobCard personal job={job} snapshotId="snapshot" {...props} />;
+  const { rerender } = render(provider("en", card));
+  const details = screen.getByText("Job details").closest("details")!;
+  expect(requests).toHaveLength(0);
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0].body).toEqual({ locale: "en", version: job.summary_version, snapshot_id: "snapshot" });
+  expect(screen.getByText("Translating job highlights…")).toBeVisible();
+  await act(async () => requests[0].resolve(response({}, 503)));
+  expect(screen.getByRole("list", { name: "Job at a glance" })).toHaveTextContent(original);
+  await userEvent.click(screen.getByRole("button", { name: "Retry translation" }));
+  await waitFor(() => expect(requests).toHaveLength(2));
+  rerender(provider("ru", card));
+  await waitFor(() => expect(requests).toHaveLength(3));
+  expect(requests[1].signal.aborted).toBe(true);
+  await act(async () => requests[1].resolve(response({ values: ["Old response"] })));
+  expect(screen.queryByText("Old response")).not.toBeInTheDocument();
+  await act(async () => requests[2].resolve(response({ values: ["Русская сводка"] })));
+  expect(screen.getByRole("list", { name: "Кратко о вакансии" })).toHaveTextContent("Русская сводка");
+  expect(screen.getByRole("link", { name: "Источник" })).toHaveAttribute("title", description);
+  expect(screen.getByText(description, { exact: true })).toBeInTheDocument();
+});

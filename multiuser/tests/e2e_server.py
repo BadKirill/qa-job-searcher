@@ -37,6 +37,16 @@ from qa_job_bot.web_security import WebSettings
 from qa_job_bot.worker import Worker
 
 
+class FixturePostingTranslator:
+    async def translate(self, locale, values, audit):
+        original = "Создаём инструменты для тестирования сложных продуктов."
+        if values != [original]:
+            raise ValueError("No translation fixture for this summary")
+        audit("sent", {})
+        audit("usage", {"usage": {"input_tokens": 25, "output_tokens": 11}})
+        return ["We build tools for testing complex products." if locale == "en" else original]
+
+
 class FixtureGateway:
     async def generate(self, context):
         if context["job"].get("title") == "Senior QA Engineer 04":
@@ -719,6 +729,8 @@ def main():
         )
         client_factory = partial(fixture_source_client, include_qa=cutover)
         app.state.source_client_factory = client_factory
+        if account_mode:
+            app.state.posting_translator = FixturePostingTranslator()
         if cutover:
             Cutover(database, settings.data_dir).record(services_stopped=True)
             with sqlite3.connect(
