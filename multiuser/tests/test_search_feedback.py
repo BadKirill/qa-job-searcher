@@ -565,7 +565,7 @@ def test_appending_roles_and_skills_adds_independent_matches():
         skill_keywords=["figma"],
         working_languages=["ru"],
         remote_place_ids=["city:rs-belgrade"],
-        min_score=100,
+        min_cv_score=10,
     )
     expanded = original.model_copy(
         update={
@@ -613,29 +613,39 @@ def test_appending_roles_and_skills_adds_independent_matches():
 
 
 @pytest.mark.parametrize(
-    ("title", "place", "description", "accepted"),
+    ("title", "place", "description", "expected_rejection", "expected_location"),
     [
-        ("QA Engineer", "United States", "", True),
-        ("QA Engineer", "United States only", "", False),
-        ("QA Engineer", "Remote", "Только США.", False),
-        ("QA Engineer · USA only", "", "Test our web application.", False),
-        ("QA Engineer", "", "Our US team works on customer platforms.", True),
-        ("QA Engineer", "Worldwide", "Candidates can work from Germany or anywhere.", True),
-        ("QA Engineer", "", "Working language: Ukrainian.", False),
-        ("QA Engineer", "", "The team is building a new internal tool.", True),
+        ("QA Engineer", "United States", "", None, "unknown"),
+        ("QA Engineer", "United States only", "", "geography", "blocked"),
+        ("QA Engineer", "Remote", "Только США.", "geography", "blocked"),
+        ("QA Engineer · USA only", "", "Test our web application.", "geography", "blocked"),
+        ("QA Engineer", "", "Our US team works on customer platforms.", None, "unknown"),
+        (
+            "QA Engineer",
+            "Worldwide",
+            "Candidates can work from Germany or anywhere.",
+            None,
+            "allowed",
+        ),
+        ("QA Engineer", "", "Working language: Ukrainian.", "language", "unknown"),
+        ("QA Engineer", "", "The team is building a new internal tool.", None, "unknown"),
     ],
 )
-def test_qa_keeps_uncertain_matches_and_proven_restrictions(title, place, description, accepted):
+def test_qa_keeps_uncertain_matches_and_proven_restrictions(
+    title, place, description, expected_rejection, expected_location
+):
     profile = SearchSpec(
         role_keywords=["qa engineer"],
         remote_place_ids=["city:rs-belgrade"],
         working_languages=["ru"],
-        min_score=99,
+        min_cv_score=10,
     ).runtime()
     result = match_job(vacancy(title=title, location=place, description=description), profile)
-    assert result.accepted is accepted
-    if accepted:
-        assert "слабое совпадение по критериям" in result.reasons
+    assert result.accepted is (expected_rejection is None)
+    assert result.rejection == expected_rejection
+    assert result.location_status == expected_location
+    if result.accepted:
+        assert "уточните рабочий язык" in result.reasons
 
 
 def test_missing_workplace_from_ats_is_uncertain_and_office_only_is_excluded():

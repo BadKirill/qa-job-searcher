@@ -278,15 +278,18 @@ test("search templates update a named draft, and only the bottom save records a 
     }
     await member.setViewportSize({ width: 390, height: 844 });
     await member.getByLabel("Англоязычные").check();
-    await member.getByLabel("Отметка слабого совпадения").fill("50");
+    const threshold = member.getByLabel("Порог слабого совпадения с CV");
+    await threshold.fill("5");
     await save.click();
     await expect(member.getByText(/^Сохранено · Версия 1/)).toBeVisible();
     await member.reload();
     await expect(roles).toHaveValue(designAliases);
     await expect(examples).toHaveValue("designer");
+    await expect(threshold).toHaveValue("5");
     await member.getByText("Другие версии", { exact: true }).click();
     const currentVersion = member.locator(".profile-versions [data-active='true']");
     await currentVersion.locator("summary").click();
+    await expect(currentVersion.getByText("5 из 10", { exact: true })).toBeVisible();
     await expect(roles).not.toBeInViewport();
     await currentVersion.getByRole("button", { name: "Редактировать эту версию" }).click();
     await expect(roles).toBeInViewport({ ratio: 1 });

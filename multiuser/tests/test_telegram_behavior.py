@@ -192,7 +192,10 @@ async def test_empty_allowlist_denies_user(bot) -> None:
 
 async def test_settings_and_stats_empty_and_populated(bot) -> None:
     await bot._handle_update(message("/settings"))
-    assert "Минимальный score: 35" in bot.api.send.await_args.args[1]
+    settings = bot.api.send.await_args.args[1]
+    assert "Активный профиль" in settings
+    assert "Основные роли:" in settings
+    assert "Минимальный score" not in settings
     await bot._handle_update(message("/stats"))
     assert "Последнее обновление: ещё нет" in bot.api.send.await_args.args[1]
     assert "0 точных + 0 на проверку" in bot.api.send.await_args.args[1]
