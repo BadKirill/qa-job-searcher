@@ -27,12 +27,18 @@ def document_job(job):
         "summary",
         "language_evidence",
         "description_quality",
+        "summary_version",
     }
     return {key: copy.deepcopy(value) for key, value in job.items() if key not in excluded}
 
 
 class PersonalDocumentContext(OwnedRepository):
     def selected_document_job(self, connection, job_id, snapshot_id=None, run_id=None):
+        card, run_id = self.selected_job_card(connection, job_id, snapshot_id, run_id)
+        job = document_job(card)
+        return job, {"run_id": run_id, "snapshot_id": snapshot_id, "content_hash": digest(job)}
+
+    def selected_job_card(self, connection, job_id, snapshot_id=None, run_id=None):
         row = self.job_row(connection, job_id)
         card = None
         if snapshot_id:
@@ -59,8 +65,7 @@ class PersonalDocumentContext(OwnedRepository):
             if item is None:
                 raise StoreError("Вакансии нет в выбранном поиске.", 404)
             card = item["payload"]
-        job = document_job(self.card_data(connection, row, card))
-        return job, {"run_id": run_id, "snapshot_id": snapshot_id, "content_hash": digest(job)}
+        return self.card_data(connection, row, card), run_id
 
     def job_conversation(self, connection, job_id, snapshot_id=None, run_id=None):
         job, version = self.selected_document_job(connection, job_id, snapshot_id, run_id)

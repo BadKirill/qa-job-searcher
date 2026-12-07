@@ -1,11 +1,13 @@
 import { useId, useState } from "react";
 import { ApiError } from "./api";
 import { revealElement } from "./revealElement";
+import { useLocale } from "./locale";
 
 export type Issues = Record<string, string>;
 
 export function FieldIssue({ id, message }: { id: string; message?: string }) {
-  return message ? <small id={id} className="field-error" role="alert">{message}</small> : null;
+  const { t } = useLocale();
+  return message ? <small id={id} className="field-error" role="alert">{t(message)}</small> : null;
 }
 
 export function useIssues() {

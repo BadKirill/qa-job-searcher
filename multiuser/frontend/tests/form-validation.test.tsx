@@ -1,3 +1,4 @@
+import { LocaleContext, translate, type Locale } from "../src/locale";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Login } from "../src/Login";
 import { ManualJob } from "../src/ManualJob";
@@ -215,4 +216,32 @@ test("chat announces empty and oversized messages beside the editor", async () =
     issue("Сообщение агенту", expected);
   }
   expect(backend.calls.some((call) => call.method === "POST" && call.path.endsWith("/messages"))).toBe(false);
+});
+
+test("showing a field error preserves its association when the interface language changes", async () => {
+  const message = "Неверный логин или пароль.";
+  const fetcher = vi.fn().mockResolvedValue(response({
+    code: "invalid_credentials", detail: message, fields: { password: message },
+  }, 401));
+  vi.stubGlobal("fetch", fetcher);
+  const form = <Login session={{ authenticated: false, setup_required: false, account_mode: true }} onLogin={vi.fn()} />;
+  const localized = (locale: Locale) => (
+    <LocaleContext.Provider value={{ locale, t: translate.bind(null, locale) }}>
+      {form}
+    </LocaleContext.Provider>
+  );
+  const { rerender } = render(localized("en"));
+  submit("Sign in");
+  issue("Username", "Enter a username.");
+  issue("Password", "Enter a password.");
+  rerender(localized("ru"));
+  issue("Логин", "Введите логин.");
+  issue("Пароль", "Введите пароль.");
+  fill("Логин", "member");
+  fill("Пароль", "incorrect");
+  submit("Войти");
+  await screen.findByText(message);
+  rerender(localized("en"));
+  issue("Password", "Incorrect username or password.");
+  await waitFor(() => expect(field("Password")).toHaveFocus());
 });

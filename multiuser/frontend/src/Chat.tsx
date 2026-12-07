@@ -1,3 +1,4 @@
+import { useLocale } from "./locale";
 import { collect, textIssue, useIssues } from "./formValidation";
 import { useEffect, useRef, useId, useState } from "react";
 import { errorMessage, forgetOperation, operationKey, request } from "./api";
@@ -24,6 +25,7 @@ export function Chat({
   onGenerated?: () => void;
   onClose?: () => void;
 }) {
+  const { t } = useLocale();
   const messageInputId = useId();
   const [conversationId, setConversationId] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
@@ -153,35 +155,34 @@ export function Chat({
     }
   }
   return (
-    <section className="chat-panel" aria-label="Диалог с агентом">
+    <section className="chat-panel" aria-label={t("Диалог с агентом")}>
       <header className="chat-heading">
         <div>
-          <h3 ref={chatHeading} tabIndex={-1}>Обсудим детали</h3>
+          <h3 ref={chatHeading} tabIndex={-1}>{t("Обсудим детали")}</h3>
         </div>
         {onClose && (
           <button
             className="icon-button"
             onClick={onClose}
-            aria-label="Закрыть диалог"
+            aria-label={t("Закрыть диалог")}
           >
             <Icon name="close" />
           </button>
         )}
       </header>
       <p className="muted chat-explanation">
-        Расскажите о предпочтениях или уточните факты. Новые сведения нужно
-        подтвердить в профиле перед созданием документов.
+        {t("Расскажите о предпочтениях или уточните факты. Новые сведения нужно подтвердить в профиле перед созданием документов.")}
       </p>
-      {error && <Notice reveal={error.reveal ? error.message : false}>{error.message}</Notice>}
-      <div ref={messageList} className="messages" role="log" aria-label="Сообщения диалога" aria-relevant="additions text">
+      {error && <Notice reveal={error.reveal ? error.message : false}>{t(error.message)}</Notice>}
+      <div ref={messageList} className="messages" role="log" aria-label={t("Сообщения диалога")} aria-relevant="additions text">
         {loading ? (
           <Loading />
         ) : messages.length === 0 ? (
           <div className="chat-empty">
             <Icon name="file" size={28} />
-            <p>Здесь сохранится ваш диалог.</p>
+            <p>{t("Здесь сохранится ваш диалог.")}</p>
             <span>
-              Например: «Выдели подтверждённый опыт, подходящий вакансии».
+              {t("Например: «Выдели подтверждённый опыт, подходящий вакансии».")}
             </span>
           </div>
         ) : (
@@ -191,16 +192,16 @@ export function Chat({
               className={`message message-${message.role === "user" ? "user" : "assistant"}`}
             >
               <span className="message-author">
-                {message.role === "user" ? "Вы" : "Помощник"}
+                {message.role === "user" ? t("Вы") : t("Помощник")}
               </span>
               <p>{message.text}</p>
               {message.status && message.status !== "ready" && (
                 <small>
                   {message.status === "queued"
-                    ? "Ожидает ответа"
+                    ? t("Ожидает ответа")
                     : message.status === "running"
-                      ? "Помощник готовит ответ"
-                      : "Ответ не получен. Попробуйте отправить сообщение снова."}
+                      ? t("Помощник готовит ответ")
+                      : t("Ответ не получен. Попробуйте отправить сообщение снова.")}
                 </small>
               )}
             </div>
@@ -209,14 +210,14 @@ export function Chat({
       </div>
       <form noValidate className="chat-form" onSubmit={send}>
         <label htmlFor={messageInputId}>
-          Сообщение агенту
+          {t("Сообщение агенту")}
         </label>
         <textarea
           id={messageInputId}
           value={text}
           onChange={(event) => { setText(event.target.value); issues.clear("text"); }}
           {...issues.props("text")}
-          placeholder="Написать сообщение…"
+          placeholder={t("Написать сообщение…")}
           rows={3}
           disabled={!conversationId}
         />
@@ -227,7 +228,7 @@ export function Chat({
             className="button primary"
             disabled={!conversationId || sending}
           >
-            {sending ? "Отправляем…" : "Отправить"}
+            {sending ? t("Отправляем…") : t("Отправить")}
             <Icon name="send" size={16} />
           </button>
         </div>
@@ -235,7 +236,7 @@ export function Chat({
       {jobId && documentKind && (
         <div className="chat-regenerate">
           {generationQueued && (
-            <span ref={generationStatus} role="status">Повторная генерация запущена.</span>
+            <span ref={generationStatus} role="status">{t("Повторная генерация запущена.")}</span>
           )}
           <button
             type="button"
@@ -244,7 +245,7 @@ export function Chat({
             onClick={() => void regenerate()}
           >
             <Icon name="refresh" size={16} />
-            {regenerating ? "Создаём заново…" : "Сгенерировать заново"}
+            {regenerating ? t("Создаём заново…") : t("Сгенерировать заново")}
           </button>
         </div>
       )}

@@ -1,3 +1,4 @@
+import { useLocale } from "./locale";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, forgetOperation, isPending, operationKey, request, safeJobUrl, taskLabel } from "./api";
 import { SearchDiagnostics, SearchHistory, SearchRunSummary } from "./SearchHistory";
@@ -30,26 +31,27 @@ const languageEvidenceLabels: Record<string, string> = {
 };
 const languageNames: Record<string, string> = { ru: "русский", en: "английский", uk: "украинский" };
 const postingLabels = { open: "Вакансия открыта", closed: "Вакансия закрыта", unconfirmed: "Не удалось подтвердить оригинал" };
-const vacancyPlural = new Intl.PluralRules("ru");
+const vacancyPlural = { ru: new Intl.PluralRules("ru"), en: new Intl.PluralRules("en") };
 const vacancyUnits = { one: "вакансия", few: "вакансии", many: "вакансий", other: "вакансии", zero: "вакансий", two: "вакансии" };
 
 function CvComparison({ job, facts }: { job: Job; facts: Fact[] }) {
+  const { t } = useLocale();
   const groups = [
     ["Обязательные требования", job.details.requirements],
     ["Желательные требования", job.details.preferred_requirements ?? []],
   ] as const;
   return (
     <details className="job-description cv-comparison">
-      <summary>Сравнить отдельные требования</summary>
-      <p>Сверяем формулировки с подтверждёнными фактами вашего эталона.</p>
+      <summary>{t("Сравнить отдельные требования")}</summary>
+      <p>{t("Сверяем формулировки с подтверждёнными фактами вашего эталона.")}</p>
       {groups.filter(([, requirements]) => requirements.length).map(([title, requirements]) => (
         <section key={title}>
-          <h3>{title}</h3>
+          <h3>{t(title)}</h3>
           <ul>{requirements.map((requirement, index) => {
             const { label, fact } = compareRequirement(requirement, facts);
             return <li key={index}>
               <p>{requirement}</p>
-              <strong>{label}</strong>
+              <strong>{t(label)}</strong>
               {fact && <blockquote>{fact.text}</blockquote>}
             </li>;
           })}</ul>
@@ -84,8 +86,35 @@ export function JobCard({
   onContentChange?: () => void;
   revision: number;
 }) {
+  const { t, locale } = useLocale();
   const operations = useRef(new Map<string, string>());
   const [busy, setBusy] = useState("");
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [translationAttempt, setTranslationAttempt] = useState(0);
+  const [translation, setTranslation] = useState<{
+    key: string;
+    values?: string[];
+  } | null>(null);
+  const summaryVersion = job.summary?.length ? job.summary_version : undefined;
+  const translationKey = `${locale}:${summaryVersion}:${translationAttempt}`;
+  const translated = translation?.key === translationKey ? translation : null;
+  useEffect(() => {
+    if (!summaryVersion || (personal && !detailsOpen) || translated) return;
+    const controller = new AbortController();
+    request<{ values: string[] }>(`/jobs/${encodeURIComponent(job.id)}/summary-translation`, {
+      method: "POST",
+      signal: controller.signal,
+      body: { locale, version: summaryVersion, ...(snapshotId ? { snapshot_id: snapshotId } : {}) },
+    }).then(
+      ({ values }) => {
+        if (!controller.signal.aborted) setTranslation({ key: translationKey, values });
+      },
+      () => {
+        if (!controller.signal.aborted) setTranslation({ key: translationKey });
+      },
+    );
+    return () => controller.abort();
+  }, [detailsOpen, job.id, locale, personal, snapshotId, summaryVersion, translated, translationKey]);
   const [editingJob, setEditingJob] = useState(false);
   const [checking, setChecking] = useState(false);
   const [postingNotice, setPostingNotice] = useState<PostingStatus | null>(null);
@@ -227,45 +256,57 @@ export function JobCard({
     <>
       {(job.published_at || job.updated_at) && (
         <p className="small">
-          {job.published_at && `Опубликовано · ${formatCreatedAt(job.published_at)}`}
+          {job.published_at && t("Опубликовано · {0}", formatCreatedAt(job.published_at, locale))}
           {job.published_at && job.updated_at && " · "}
-          {job.updated_at && `Обновлено · ${formatCreatedAt(job.updated_at)}`}
+          {job.updated_at && t("Обновлено · {0}", formatCreatedAt(job.updated_at, locale))}
         </p>
       )}
       {!job.manual_version && job.match_reasons?.length > 0 && <div className="job-match">
-        <span>Почему вакансия в выдаче</span>
+        <span>{t("Почему вакансия в выдаче")}</span>
         <ul>
           {job.match_reasons.slice(0, 3).map((reason, index) => (
-            <li key={`${reason}-${index}`}>{reason}</li>
+            <li key={`${reason}-${index}`}>{t(reason)}</li>
           ))}
         </ul>
       </div>}
       {!!job.summary?.length && (
-        <ul className="posting-summary" aria-label="Кратко о вакансии">
+        <div>
+        {summaryVersion && !translated?.values && (
+          <p className="small muted">
+            {translated ? t("Перевод пока недоступен. Показан исходный текст.") : t("Переводим краткую информацию…")}
+            {translated && (
+              <button type="button" className="text-button" onClick={() => setTranslationAttempt((value) => value + 1)}>
+                {t("Повторить перевод")}
+              </button>
+            )}
+          </p>
+        )}
+        <ul className="posting-summary" aria-label={t("Кратко о вакансии")} aria-busy={!!summaryVersion && !translated}>
           {job.summary.map((item, index) => (
             <li key={`${item.field}-${index}`}>
-              <strong>{summaryLabels[item.field] ?? item.field}</strong>
-              <p>{item.value} {safeJobUrl(item.url) && <a href={safeJobUrl(item.url)!} target="_blank" rel="noreferrer" title={item.evidence}>Источник</a>}</p>
+              <strong>{t(summaryLabels[item.field] ?? item.field)}</strong>
+              <p>{translated?.values?.[index] ?? item.value} {safeJobUrl(item.url) && <a href={safeJobUrl(item.url)!} target="_blank" rel="noreferrer" title={item.evidence}>{t("Источник")}</a>}</p>
             </li>
           ))}
         </ul>
+        </div>
       )}
       {job.language_evidence?.map((item, index) => (
         <p className="small" key={`${item.kind}-${index}`} title={item.evidence}>
-          {languageEvidenceLabels[item.kind] ?? "Язык публикации, предположение"}
+          {t(languageEvidenceLabels[item.kind] ?? "Язык публикации, предположение")}
           {" · "}
           {item.alternatives?.length
-            ? item.alternatives.map((group) => group.map((language) => languageNames[language] ?? language).join(" и ")).join(" или ")
-            : item.languages.map((language) => languageNames[language] ?? language).join(", ")}
+            ? item.alternatives.map((group) => group.map((language) => t(languageNames[language] ?? language)).join(t(" и "))).join(t(" или "))
+            : item.languages.map((language) => t(languageNames[language] ?? language)).join(", ")}
           {item.level && ` · ${item.level}`}
         </p>
       ))}
       {workTime && (
         <p className="small">
           {workTime.needs_review
-            ? workTime.zone ? `Часовой пояс · ${workTime.zone} · Проверьте рабочие часы` : "Проверьте рабочие часы"
-            : `${workTime.mandatory ? "Обязательные часы" : "Рабочие часы"} · ${workTime.start}–${workTime.end} ${workTime.zone}`}
-          {workTime.local_start && workTime.local_end && ` · ваше время ${workTime.local_start.slice(11, 16)}–${workTime.local_end.slice(11, 16)}`}
+            ? workTime.zone ? t("Часовой пояс · {0} · Проверьте рабочие часы", workTime.zone) : t("Проверьте рабочие часы")
+            : `${workTime.mandatory ? t("Обязательные часы") : t("Рабочие часы")} · ${workTime.start}–${workTime.end} ${workTime.zone}`}
+          {workTime.local_start && workTime.local_end && t(" · ваше время {0}–{1}", workTime.local_start.slice(11, 16), workTime.local_end.slice(11, 16))}
           {" · "}{workTime.evidence}
         </p>
       )}
@@ -280,7 +321,7 @@ export function JobCard({
           ))}
           {!job.language_evidence && job.details.languages.map((language) => (
             <span className="tag" key={language}>
-              Язык: {language}
+              {t("Язык:")} {language}
             </span>
           ))}
           {job.details.programming_languages.map((language) => (
@@ -292,11 +333,11 @@ export function JobCard({
       )}
       {(job.details.responsibilities.length > 0 || job.details.requirements.length > 0 || !!job.details.preferred_requirements?.length) && (
         <details className="job-description">
-          <summary>Обязанности и требования</summary>
+          <summary>{t("Обязанности и требования")}</summary>
           <div className="job-sections">
             {job.details.responsibilities.length > 0 && (
               <section>
-                <h3>Чем предстоит заниматься</h3>
+                <h3>{t("Чем предстоит заниматься")}</h3>
                 <ul>
                   {job.details.responsibilities.map((item, index) => (
                     <li key={index}>{item}</li>
@@ -306,7 +347,7 @@ export function JobCard({
             )}
             {job.details.requirements.length > 0 && (
               <section>
-                <h3>Что понадобится</h3>
+                <h3>{t("Что понадобится")}</h3>
                 <ul>
                   {job.details.requirements.map((item, index) => (
                     <li key={index}>{item}</li>
@@ -316,7 +357,7 @@ export function JobCard({
             )}
             {!!job.details.preferred_requirements?.length && (
               <section>
-                <h3>Будет плюсом</h3>
+                <h3>{t("Будет плюсом")}</h3>
                 <ul>
                   {job.details.preferred_requirements.map((item, index) => (
                     <li key={index}>{item}</li>
@@ -330,26 +371,26 @@ export function JobCard({
       {job.description && (
         <details className="job-description">
           <summary>
-            {job.description_quality === "fragment" ? "Фрагмент описания" : "Полное описание"} <span aria-hidden="true">+</span>
+            {job.description_quality === "fragment" ? t("Фрагмент описания") : t("Полное описание")} <span aria-hidden="true">+</span>
           </summary>
           <p>{job.description}</p>
         </details>
       )}
       {!job.description && (
         <p className="muted small">
-          Полное описание пока недоступно. Откройте оригинал вакансии.
+          {t("Полное описание пока недоступно. Откройте оригинал вакансии.")}
         </p>
       )}
       {personal && (
         <div className="posting-check" data-posting-status={posting?.status}>
           <div ref={postingFeedback} role="status">
-            <strong>{postingPending ? taskLabel(postingTask!.status, "posting_check") : postingTask?.status === "failed" ? "Проверка прервалась" : posting ? postingLabels[posting.status] : "Статус объявления ещё не проверен."}</strong>
-            {!postingPending && (postingTask?.status === "failed" ? <p>{postingTask.error}</p> : posting && <p>{posting.evidence} <time dateTime={posting.checked_at}>{formatCreatedAt(posting.checked_at)}</time></p>)}
+            <strong>{postingPending ? taskLabel(postingTask!.status, "posting_check", locale) : postingTask?.status === "failed" ? t("Проверка прервалась") : posting ? t(postingLabels[posting.status]) : t("Статус объявления ещё не проверен.")}</strong>
+            {!postingPending && (postingTask?.status === "failed" ? <p>{t(postingTask.error ?? "")}</p> : posting && <p>{t(posting.evidence)} <time dateTime={posting.checked_at}>{formatCreatedAt(posting.checked_at, locale)}</time></p>)}
           </div>
           <button className="button secondary" type="button" disabled={checking || postingPending}
             onClick={() => void checkOriginal()}>
-            {checking ? "Проверяем оригинал…" : posting?.status !== "closed" && (job.description_quality === "fragment" || job.description_quality === "missing")
-              ? "Найти полное описание" : "Проверить объявление"}
+            {checking ? t("Проверяем оригинал…") : posting?.status !== "closed" && (job.description_quality === "fragment" || job.description_quality === "missing")
+              ? t("Найти полное описание") : t("Проверить объявление")}
           </button>
         </div>
       )}
@@ -366,15 +407,15 @@ export function JobCard({
             {job.company.slice(0, 1).toUpperCase() || "Q"}
           </span>
           <div className="company-details">
-            <span>{job.company || "Компания не указана"}</span>
+            <span>{job.company || t("Компания не указана")}</span>
             {job.location && <span className="job-location">{job.location}</span>}
-            {job.russian_company && <span className="job-location">Компания из России</span>}
+            {job.russian_company && <span className="job-location">{t("Компания из России")}</span>}
           </div>
         </div>
         {job.applied_at && (
           <span className="applied-badge">
             <Icon name="check" size={14} />
-            Отклик отправлен
+            {t("Отклик отправлен")}
           </span>
         )}
       </div>
@@ -385,29 +426,29 @@ export function JobCard({
       {job.freshness && job.freshness !== "legacy" && (
         <p className="job-freshness">
           {job.freshness === "retained"
-            ? "Сохранённая вакансия: источник недоступен"
+            ? t("Сохранённая вакансия: источник недоступен")
             : job.freshness === "unconfirmed"
-              ? "Не подтверждена в последнем ограниченном фиде; закрытие не установлено"
-            : job.source ? `Источник · ${job.source}` : "Получена из источника"}
-          {job.fetched_at && ` · ${formatCreatedAt(job.fetched_at)}`}
-          {job.location_status === "unknown" && " · Географию нужно проверить"}
+              ? t("Не подтверждена в последнем ограниченном фиде; закрытие не установлено")
+            : job.source ? t("Источник · {0}", job.source) : t("Получена из источника")}
+          {job.fetched_at && ` · ${formatCreatedAt(job.fetched_at, locale)}`}
+          {job.location_status === "unknown" && t(" · Географию нужно проверить")}
         </p>
       )}
       {!personal && vacancyDetails}
       {needsTemplate && (
         <Notice tone="info" reveal>
-          Для документов нужен подтверждённый шаблон CV. Вакансия сохранена в разделе «Добавленные вручную».
-          <button type="button" className="text-button" onClick={onProfile}>Открыть профиль</button>
+          {t("Для документов нужен подтверждённый шаблон CV. Вакансия сохранена в разделе «Добавленные вручную».")}
+          <button type="button" className="text-button" onClick={onProfile}>{t("Открыть профиль")}</button>
         </Notice>
       )}
-      {job.manual_version && <button className="text-button" type="button" onClick={() => setEditingJob(true)}>Изменить вакансию</button>}
+      {job.manual_version && <button className="text-button" type="button" onClick={() => setEditingJob(true)}>{t("Изменить вакансию")}</button>}
       {editingJob && (
         <ManualJob job={job} onClose={() => setEditingJob(false)}
           onSave={() => { setEditingJob(false); onContentChange?.(); }} />
       )}
       {job.needs_refresh && (
         <Notice>
-          Историческая вакансия без описания. Обновите её перед генерацией.
+          {t("Историческая вакансия без описания. Обновите её перед генерацией.")}
         </Notice>
       )}
       {error && !confirmingApplied && <Notice reveal={error}>{error}</Notice>}
@@ -427,7 +468,7 @@ export function JobCard({
               setConfirmingApplied(true);
             }}
           >
-            Перейти на страницу вакансии
+            {t("Перейти на страницу вакансии")}
             <Icon name="arrow" size={16} />
           </a>
         )}
@@ -443,7 +484,7 @@ export function JobCard({
           onClick={() => void generate("cv")}
         >
           <Icon name="file" size={16} />
-          {busy === "cv" ? "Создаём задание…" : "Сделать CV"}
+          {busy === "cv" ? t("Создаём задание…") : t("Сделать CV")}
         </button>
         <button
           className="button secondary"
@@ -457,11 +498,11 @@ export function JobCard({
           onClick={() => void generate("cover_letter")}
         >
           {busy === "cover_letter"
-            ? "Создаём задание…"
-            : "Сделать кавер леттер"}
+            ? t("Создаём задание…")
+            : t("Сделать кавер леттер")}
         </button>
         {!url && (
-          <span className="muted small">Ссылка недоступна</span>
+          <span className="muted small">{t("Ссылка недоступна")}</span>
         )}
       </div>
       <footer className="job-footer">
@@ -471,7 +512,7 @@ export function JobCard({
           onClick={() => void state({ archived: !job.archived_at })}
         >
           <Icon name={job.archived_at ? "refresh" : "close"} size={14} />
-          {job.archived_at ? "Вернуть из архива" : "Не подходит"}
+          {job.archived_at ? t("Вернуть из архива") : t("Не подходит")}
         </button>
         {job.applied_at && (
           <button
@@ -479,7 +520,7 @@ export function JobCard({
             disabled={!!busy}
             onClick={() => void state({ applied: false })}
           >
-            Отменить отметку об отклике
+            {t("Отменить отметку об отклике")}
           </button>
         )}
       </footer>
@@ -508,8 +549,10 @@ export function JobCard({
         </div>
       )}
       {personal && (
-        <details className="job-card-details">
-          <summary>Подробнее о вакансии</summary>
+        <details className="job-card-details" onToggle={(event) => {
+          if (event.target === event.currentTarget) setDetailsOpen(event.currentTarget.open);
+        }}>
+          <summary>{t("Подробнее о вакансии")}</summary>
           {vacancyDetails}
         </details>
       )}
@@ -532,10 +575,10 @@ export function JobCard({
             aria-modal="true"
             aria-labelledby={`applied-question-${job.id}`}
           >
-            <p>Статус вакансии</p>
-            <h2 id={`applied-question-${job.id}`}>Ты откликнулся?</h2>
+            <p>{t("Статус вакансии")}</p>
+            <h2 id={`applied-question-${job.id}`}>{t("Ты откликнулся?")}</h2>
             <p className="muted">
-              Если да, вакансия перейдёт из общего списка во вкладку Applied.
+              {t("Если да, вакансия перейдёт из общего списка во вкладку Applied.")}
             </p>
             {error && <Notice reveal={error}>{error}</Notice>}
             <div className="confirmation-actions">
@@ -549,7 +592,7 @@ export function JobCard({
                   }
                 }}
               >
-                {busy ? "Сохраняем…" : "Да"}
+                {busy ? t("Сохраняем…") : t("Да")}
               </button>
               <button
                 ref={declineApplied}
@@ -558,7 +601,7 @@ export function JobCard({
                 disabled={!!busy}
                 onClick={() => setConfirmingApplied(false)}
               >
-                Нет
+                {t("Нет")}
               </button>
             </div>
           </section>
@@ -595,6 +638,7 @@ export function Jobs({
   onProfile: () => void;
   onTask: () => void;
 }) {
+  const { t, locale } = useLocale();
   const [localPage, setLocalPage] = useState(1);
   const page = listingPage ?? localPage;
   const setPage = useCallback((next: number, replace?: boolean) => {
@@ -731,19 +775,19 @@ export function Jobs({
   }
   const headings = {
     active: {
-      title: "Подходящие вакансии",
+      title: t("Подходящие вакансии"),
     },
     applied: {
-      title: "Отклики",
-      description: "Вакансии, на которые вы уже откликнулись.",
+      title: t("Отклики"),
+      description: t("Вакансии, на которые вы уже откликнулись."),
     },
     manual: {
-      title: "Добавленные вручную",
-      description: "Вакансии, которые вы сохранили по ссылке или описанию.",
+      title: t("Добавленные вручную"),
+      description: t("Вакансии, которые вы сохранили по ссылке или описанию."),
     },
     archive: {
-      title: "Архив вакансий",
-      description: "Вакансии, которые вы отложили. Любую можно вернуть.",
+      title: t("Архив вакансий"),
+      description: t("Вакансии, которые вы отложили. Любую можно вернуть."),
     },
   }[tab];
   return (
@@ -763,26 +807,26 @@ export function Jobs({
             disabled={searching || !!searchTask}
           >
             <Icon name="refresh" size={16} />
-            {searchTask ? taskLabel(searchTask.status, "search") : searching ? "Запускаем поиск…" : "Обновить поиск"}
+            {searchTask ? taskLabel(searchTask.status, "search", locale) : searching ? t("Запускаем поиск…") : t("Обновить поиск")}
           </button>
         )}
       </div>
       {tab === "active" && searchTask && (
         <button type="button" className="text-button" disabled={cancelingSearch}
-          onClick={() => void cancelSearch(searchTask)}>Отменить поиск</button>
+          onClick={() => void cancelSearch(searchTask)}>{t("Отменить поиск")}</button>
       )}
       {personal && (tab === "active" || tab === "manual") && (
         <div className="job-list-actions">
-          <button type="button" className="button secondary" onClick={() => setAddJob(true)}>Добавить вакансию</button>
+          <button type="button" className="button secondary" onClick={() => setAddJob(true)}>{t("Добавить вакансию")}</button>
           {tab === "active" && onManual && (
-            <button type="button" className="text-button" onClick={onManual}>Добавленные вручную</button>
+            <button type="button" className="text-button" onClick={onManual}>{t("Добавленные вручную")}</button>
           )}
         </div>
       )}
       {addJob && (
         <ManualJob onClose={() => setAddJob(false)} onSave={(_, existing) => {
           setAddJob(false);
-          setManualFeedback(existing ? "Эта вакансия уже добавлена." : "Вакансия сохранена.");
+          setManualFeedback(existing ? t("Эта вакансия уже добавлена.") : t("Вакансия сохранена."));
           if (tab === "active" && onManual) onManual();
           else fresh();
         }} />
@@ -790,78 +834,78 @@ export function Jobs({
       {manualFeedback && <Notice tone="success" reveal={manualFeedback}>{manualFeedback}</Notice>}
       {!showSearchSkeleton && <div className="list-meta" ref={listMeta} tabIndex={-1}>
         <span>
-          {result ? `${result.total} ${vacancyUnits[vacancyPlural.select(result.total)]}` : "Ваши вакансии"}
-          {result && result.pages > 1 && <><span className="dot-separator">·</span>По 10 на странице</>}
+          {result ? `${result.total} ${t(vacancyUnits[vacancyPlural[locale].select(result.total)])}` : t("Ваши вакансии")}
+          {result && result.pages > 1 && <><span className="dot-separator">·</span>{t("По 10 на странице")}</>}
         </span>
         {tab === "active" && <span>
           {result?.last_search_at
-            ? `Последний поиск: ${formatCreatedAt(result.last_search_at)}`
-            : "Поиск ещё не завершался"}
+            ? t("Последний поиск: {0}", formatCreatedAt(result.last_search_at, locale))
+            : t("Поиск ещё не завершался")}
           {result?.snapshot_at &&
             result.last_search_at &&
             new Date(result.snapshot_at).getTime() <
               new Date(result.last_search_at).getTime() &&
-            " · Просматривается сохранённый снимок"}
+            t(" · Просматривается сохранённый снимок")}
           {result?.schedule && <small className="search-freshness-schedule">{result.schedule.enabled
-            ? `Следующее автообновление · ${formatCreatedAt(new Date(result.schedule.next_run_at * 1000).toISOString())}`
-            : "Автоматическое обновление выключено"}</small>}
+            ? t("Следующее автообновление · {0}", formatCreatedAt(new Date(result.schedule.next_run_at * 1000).toISOString(), locale))
+            : t("Автоматическое обновление выключено")}</small>}
         </span>}
       </div>}
       {error && (
         <Notice reveal={error.reveal ? error.message : false}>
-          {error.message}
+          {t(error.message)}
           <button className="text-button" onClick={fresh}>
-            Повторить
+            {t("Повторить")}
           </button>
         </Notice>
       )}
       {tab === "active" && !showSearchSkeleton && result?.criteria_changed && <Notice tone="info">
-        Критерии изменились. Сейчас показана выдача по прежним настройкам.
+        {t("Критерии изменились. Сейчас показана выдача по прежним настройкам.")}
         <button type="button" className="text-button" onClick={() => void search()} disabled={searching || !!searchTask}>
-          Запустить поиск с этими настройками
+          {t("Запустить поиск с этими настройками")}
         </button>
       </Notice>}
       {!showSearchSkeleton && (run ||
         (result?.latest_run_id &&
           result.search_run?.id !== result.latest_run_id)) && (
         <Notice tone="info">
-          Просматривается сохранённый запуск.
+          {t("Просматривается сохранённый запуск.")}
           <button className="text-button" onClick={fresh}>
-            Показать текущую выдачу
+            {t("Показать текущую выдачу")}
           </button>
         </Notice>
       )}
       {tab === "active" && currentSearch?.status === "failed" && (
         <Notice reveal={currentSearch.id === startedSearch?.id} onClose={() => dismissSearch(currentSearch)}>
-          {currentSearch.error || "Не удалось завершить поиск. Попробуйте запустить его ещё раз."}
-          {searchResult?.outcome === "failed" && result?.last_search_at && " Показана предыдущая выдача."}
+          {t(currentSearch.error || "Не удалось завершить поиск. Попробуйте запустить его ещё раз.")}
+          {searchResult?.outcome === "failed" && result?.last_search_at && t(" Показана предыдущая выдача.")}
           {searchResult?.outcome === "failed" && (
             <button className="text-button" disabled={searching || !!searchTask} onClick={() => void search()}>
-              Повторить поиск
+              {t("Повторить поиск")}
             </button>
           )}
         </Notice>
       )}
       {tab === "active" && currentSearch?.status === "cancelled" && (
-        <Notice tone="info" reveal={currentSearch.id === startedSearch?.id} onClose={() => dismissSearch(currentSearch)}>Поиск отменён.</Notice>
+        <Notice tone="info" reveal={currentSearch.id === startedSearch?.id} onClose={() => dismissSearch(currentSearch)}>{t("Поиск отменён.")}</Notice>
       )}
       {tab === "active" && !showSearchSkeleton && currentSearch?.status === "ready" && (
         <Notice tone="info" reveal={currentSearch.id === startedSearch?.id}>
-          {unpublished ? "Настройки изменились во время поиска. Результаты сохранены в истории."
-              : searchResult?.outcome === "partial" ? "Поиск завершён частично. Доступные результаты сохранены."
-                : searchResult?.outcome === "empty" ? "Поиск завершён. Совпадений по вашим критериям нет."
-                  : "Поиск завершён."}
+          {unpublished ? t("Настройки изменились во время поиска. Результаты сохранены в истории.")
+              : searchResult?.outcome === "partial" ? t("Поиск завершён частично. Доступные результаты сохранены.")
+                : searchResult?.outcome === "empty" ? t("Поиск завершён. Совпадений по вашим критериям нет.")
+                  : t("Поиск завершён.")}
         </Notice>
       )}
       {undo && (
         <Notice tone="success" reveal onClose={() => setUndo(false)}>
-          Изменения сохранены.
+          {t("Изменения сохранены.")}
         </Notice>
       )}
       {showSearchSkeleton ? (
         <div className="search-loading">
           <p className="search-loading-status" role="status">
-            {searching ? "Запускаем поиск вакансий…" : searchTask ? "Поиск запущен. Проверяем источники и подбираем вакансии…" : "Загружаем выдачу…"}
+            {searching ? t("Запускаем поиск вакансий…") : searchTask ? t("Поиск запущен. Проверяем источники и подбираем вакансии…") : t("Загружаем выдачу…")}
           </p>
           <div className="job-list" aria-busy="true" aria-hidden="true">
             {[1, 2, 3].map((card) => <div className="job-card job-card-compact job-skeleton" key={card}>
@@ -879,7 +923,7 @@ export function Jobs({
           </div>
         </div>
       ) : loading && !result ? (
-        <Loading text="Подбираем ваше рабочее пространство…" />
+        <Loading text={t("Подбираем ваше рабочее пространство…")} />
       ) : result && result.items.length === 0 ? (
         <div className="empty-state">
           <div className="round-icon">
@@ -896,20 +940,20 @@ export function Jobs({
           </div>
           <h2>
             {tab === "active"
-              ? searchResult?.outcome === "failed" && !result.last_search_at ? "Выдача пока недоступна"
-                : result.last_search_at ? "Подходящих вакансий пока нет" : "Начните поиск"
+              ? searchResult?.outcome === "failed" && !result.last_search_at ? t("Выдача пока недоступна")
+                : result.last_search_at ? t("Подходящих вакансий пока нет") : t("Начните поиск")
               : tab === "applied"
-                ? "Откликов пока нет"
-                : tab === "manual" ? "Добавленных вручную вакансий пока нет" : "В архиве пока пусто"}
+                ? t("Откликов пока нет")
+                : tab === "manual" ? t("Добавленных вручную вакансий пока нет") : t("В архиве пока пусто")}
           </h2>
           <p>
             {tab === "active"
-              ? searchResult?.outcome === "failed" && !result.last_search_at ? "Повторите поиск, чтобы загрузить вакансии."
-                : result.last_search_at ? "Обновите поиск или измените критерии в настройках." : "Запустите поиск, чтобы получить актуальные вакансии."
+              ? searchResult?.outcome === "failed" && !result.last_search_at ? t("Повторите поиск, чтобы загрузить вакансии.")
+                : result.last_search_at ? t("Обновите поиск или измените критерии в настройках.") : t("Запустите поиск, чтобы получить актуальные вакансии.")
               : tab === "applied"
-                ? "После подтверждения отклика вакансия появится здесь."
-                : tab === "manual" ? "Добавьте вакансию по ссылке или вставьте её описание."
-                  : "Здесь будут вакансии, для которых вы выбрали «Не подходит»."}
+                ? t("После подтверждения отклика вакансия появится здесь.")
+                : tab === "manual" ? t("Добавьте вакансию по ссылке или вставьте её описание.")
+                  : t("Здесь будут вакансии, для которых вы выбрали «Не подходит».")}
           </p>
           {tab === "active" && (
             <button
@@ -917,12 +961,12 @@ export function Jobs({
               disabled={searching || !!searchTask}
               onClick={() => void search()}
             >
-              Найти вакансии
+              {t("Найти вакансии")}
               <Icon name="arrow" />
             </button>
           )}
           {(tab === "applied" || tab === "archive") && onBrowse && (
-            <button type="button" className="button primary" onClick={onBrowse}>Перейти к вакансиям</button>
+            <button type="button" className="button primary" onClick={onBrowse}>{t("Перейти к вакансиям")}</button>
           )}
         </div>
       ) : (
@@ -950,16 +994,16 @@ export function Jobs({
               ))}
             </div>
             {result.pages > 1 && (
-              <nav className="pagination" aria-label="Пагинация вакансий">
+              <nav className="pagination" aria-label={t("Пагинация вакансий")}>
                 <span>
-                  Страница {page} из {result.pages}
+                  {t("Страница")} {page} {t("из")} {result.pages}
                 </span>
                 <div>
                   <button
                     className="page-button"
                     disabled={page === 1 || loading}
                     onClick={() => openPage(page - 1)}
-                    aria-label="Предыдущая страница"
+                    aria-label={t("Предыдущая страница")}
                   >
                     ←
                   </button>
@@ -977,7 +1021,7 @@ export function Jobs({
                         )}
                         <button
                           className={`page-button${number === page ? " current" : ""}`}
-                          aria-label={`Страница ${number}`}
+                          aria-label={t("Страница {0}", number)}
                           aria-current={number === page ? "page" : undefined}
                           disabled={loading}
                           onClick={() => openPage(number)}
@@ -990,7 +1034,7 @@ export function Jobs({
                     className="page-button"
                     disabled={page === result.pages || loading}
                     onClick={() => openPage(page + 1)}
-                    aria-label="Следующая страница"
+                    aria-label={t("Следующая страница")}
                   >
                     →
                   </button>

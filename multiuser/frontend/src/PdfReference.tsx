@@ -1,3 +1,4 @@
+import { useLocale } from "./locale";
 import { useEffect, useState } from "react";
 import { Icon, Notice } from "./components";
 import type { Template } from "./types";
@@ -33,31 +34,33 @@ export function PdfFactSource({
   pageCount: number;
   onSelect: (page: number, block: number) => void;
 }) {
+  const { t } = useLocale();
   const location = pdfFactLocation(source);
   return (
     <small className="fact-source">
       {location && location.page <= pageCount ? (
         <>
           {source.startsWith("user_confirmed;")
-            ? "Уточнено вами · исходник: "
-            : "Источник: "}
+            ? t("Уточнено вами · исходник: ")
+            : t("Источник: ")}
           <button
             type="button"
             className="text-button fact-source-link"
             onClick={() => onSelect(location.page, location.block)}
-            aria-label={`Показать источник: страница ${location.page}, блок ${location.block}`}
+            aria-label={t("Показать источник: страница {0}, блок {1}", location.page, location.block)}
           >
-            Стр. {location.page}, блок {location.block}
+            {t("Стр.")} {location.page}{t(", блок")} {location.block}
           </button>
         </>
       ) : (
-        <>Источник: {source}</>
+        <>{t("Источник:")} {source}</>
       )}
     </small>
   );
 }
 
 function PdfPage({ templateId, page }: { templateId: string; page: number }) {
+  const { t } = useLocale();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [zoomed, setZoomed] = useState(false);
@@ -65,7 +68,7 @@ function PdfPage({ templateId, page }: { templateId: string; page: number }) {
   return (
     <div className="pdf-page">
       <div className="pdf-page-actions">
-        <span>Страница {page}</span>
+        <span>{t("Страница")} {page}</span>
         <div>
           <button
             className="text-button"
@@ -73,7 +76,7 @@ function PdfPage({ templateId, page }: { templateId: string; page: number }) {
             aria-pressed={zoomed}
             onClick={() => setZoomed((value) => !value)}
           >
-            {zoomed ? "Уместить по ширине" : "Увеличить"}
+            {zoomed ? t("Уместить по ширине") : t("Увеличить")}
           </button>
           <a
             className="text-button"
@@ -81,15 +84,14 @@ function PdfPage({ templateId, page }: { templateId: string; page: number }) {
             target="_blank"
             rel="noopener noreferrer"
           >
-            Открыть страницу
+            {t("Открыть страницу")}
             <Icon name="arrow" size={13} />
           </a>
         </div>
       </div>
       {failed ? (
         <Notice>
-          Не удалось загрузить страницу PDF. Проверьте соединение и доступ к
-          аккаунту.
+          {t("Не удалось загрузить страницу PDF. Проверьте соединение и доступ к аккаунту.")}
           <button
             type="button"
             className="text-button"
@@ -98,7 +100,7 @@ function PdfPage({ templateId, page }: { templateId: string; page: number }) {
               setAttempt((value) => value + 1);
             }}
           >
-            Повторить загрузку страницы
+            {t("Повторить загрузку страницы")}
           </button>
         </Notice>
       ) : (
@@ -106,7 +108,7 @@ function PdfPage({ templateId, page }: { templateId: string; page: number }) {
           <img
             key={attempt}
             src={`${path}?attempt=${attempt}`}
-            alt={`Исходный PDF, страница ${page}`}
+            alt={t("Исходный PDF, страница {0}", page)}
             onError={() => setFailed(true)}
           />
         </div>
@@ -128,6 +130,7 @@ export function PdfReference({
   busy: boolean;
   initiallyOpen?: boolean;
 }) {
+  const { t } = useLocale();
   const [open, setOpen] = useState(initiallyOpen);
   const [page, setPage] = useState(1);
   const pageCount = template.reference?.page_count ?? 0;
@@ -139,18 +142,17 @@ export function PdfReference({
   }, [selected, pageCount]);
 
   return (
-    <section className="pdf-reference" aria-label="Исходный PDF">
+    <section className="pdf-reference" aria-label={t("Исходный PDF")}>
       <header className="pdf-reference-heading">
         <div>
-          <span>Сверьтесь с оригиналом</span>
-          <h3>Исходный PDF</h3>
+          <span>{t("Сверьтесь с оригиналом")}</span>
+          <h3>{t("Исходный PDF")}</h3>
           <p>{template.filename}</p>
         </div>
         <Icon name="file" size={23} />
       </header>
       <p className="muted pdf-reference-explanation">
-        Сравните текст, порядок разделов и оформление. Выберите источник факта,
-        чтобы открыть нужную страницу и сверить абзац с оригиналом.
+        {t("Сравните текст, порядок разделов и оформление. Выберите источник факта, чтобы открыть нужную страницу и сверить абзац с оригиналом.")}
       </p>
       <div className="pdf-reference-actions">
         <a
@@ -158,7 +160,7 @@ export function PdfReference({
           href={`/api/templates/${encodeURIComponent(template.id)}/source`}
           download={template.filename}
         >
-          Скачать исходный PDF
+          {t("Скачать исходный PDF")}
           <Icon name="arrow" size={13} />
         </a>
         <button
@@ -168,7 +170,7 @@ export function PdfReference({
           disabled={busy}
         >
           <Icon name="refresh" size={13} />
-          {busy ? "Обрабатываем PDF…" : "Перечитать PDF"}
+          {busy ? t("Обрабатываем PDF…") : t("Перечитать PDF")}
         </button>
       </div>
       {pageCount > 0 ? (
@@ -178,27 +180,27 @@ export function PdfReference({
           onToggle={(event) => setOpen(event.currentTarget.open)}
         >
           <summary>
-            Страницы исходника <span>{pageCount}</span>
+            {t("Страницы исходника")} <span>{pageCount}</span>
           </summary>
           {open && (
             <>
-              <nav className="pdf-pagination" aria-label="Страницы PDF">
+              <nav className="pdf-pagination" aria-label={t("Страницы PDF")}>
                 <button
                   type="button"
                   className="page-button"
-                  aria-label="Предыдущая страница PDF"
+                  aria-label={t("Предыдущая страница PDF")}
                   disabled={page === 1}
                   onClick={() => setPage((value) => value - 1)}
                 >
                   ←
                 </button>
                 <span>
-                  Страница {page} из {pageCount}
+                  {t("Страница")} {page} {t("из")} {pageCount}
                 </span>
                 <button
                   type="button"
                   className="page-button"
-                  aria-label="Следующая страница PDF"
+                  aria-label={t("Следующая страница PDF")}
                   disabled={page === pageCount}
                   onClick={() => setPage((value) => value + 1)}
                 >
@@ -207,7 +209,7 @@ export function PdfReference({
               </nav>
               {selected?.page === page && (
                 <p className="pdf-selected-source" role="status">
-                  Источник выбранного факта: страница {page}, блок{" "}
+                  {t("Источник выбранного факта: страница")} {page}{t(", блок")}{" "}
                   {selected.block}.
                 </p>
               )}
@@ -221,9 +223,7 @@ export function PdfReference({
         </details>
       ) : (
         <p className="pdf-legacy-note">
-          У этого эталона ещё нет изображений страниц. Нажмите «Перечитать PDF»,
-          чтобы получить новый черновик для проверки. Активный эталон сохранится
-          до подтверждения.
+          {t("У этого эталона ещё нет изображений страниц. Нажмите «Перечитать PDF», чтобы получить новый черновик для проверки. Активный эталон сохранится до подтверждения.")}
         </p>
       )}
     </section>

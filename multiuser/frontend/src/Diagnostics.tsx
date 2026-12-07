@@ -1,3 +1,4 @@
+import { useLocale } from "./locale";
 import { useEffect, useState } from "react";
 import { errorMessage, request } from "./api";
 import { Loading, Notice } from "./components";
@@ -23,6 +24,7 @@ const services: Record<string, string> = {
 };
 
 export function Diagnostics() {
+  const { t } = useLocale();
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
@@ -40,13 +42,13 @@ export function Diagnostics() {
     return () => controller.abort();
   }, [revision]);
   return (
-    <section className="diagnostics-panel" aria-label="Диагностика исполнения">
-      <h2>Диагностика исполнения</h2>
+    <section className="diagnostics-panel" aria-label={t("Диагностика исполнения")}>
+      <h2>{t("Диагностика исполнения")}</h2>
       <button
         className="button secondary"
         onClick={() => setRevision((value) => value + 1)}
       >
-        Обновить диагностику
+        {t("Обновить диагностику")}
       </button>
       {error && <Notice>{error}</Notice>}
       {!status && !error && <Loading />}
@@ -54,26 +56,25 @@ export function Diagnostics() {
         <>
           <div className="diagnostics-summary">
             <p>
-              Просроченные задания: {status.expired_leases}. Самое долгое
-              ожидание: {status.oldest_wait_seconds} с.
+              {t("Просроченные задания:")} {status.expired_leases}{t(". Самое долгое ожидание:")} {status.oldest_wait_seconds} {t("с.")}
             </p>
             <p>
-              Вызовы без точного учёта: {status.unknown_usage}. Пауза OpenAI:{" "}
-              {status.cooldown_seconds} с.
+              {t("Вызовы без точного учёта:")} {status.unknown_usage}{t(". Пауза OpenAI:")}{" "}
+              {status.cooldown_seconds} {t("с.")}
             </p>
-            <p>Ошибки источников за всю историю: {status.source_errors}.</p>
+            <p>{t("Ошибки источников за всю историю:")} {status.source_errors}.</p>
           </div>
-          <h3>Сервисы с сигналом за последнюю минуту</h3>
+          <h3>{t("Сервисы с сигналом за последнюю минуту")}</h3>
           <ul>
             {Object.entries(status.services).map(([name, count]) => (
               <li key={name}>
-                {services[name]}: {count}
+                {t(services[name] ?? name)}: {count}
               </li>
             ))}
           </ul>
-          <h3>Очередь</h3>
+          <h3>{t("Очередь")}</h3>
           {status.queue.length === 0 ? (
-            <p>Заданий пока нет.</p>
+            <p>{t("Заданий пока нет.")}</p>
           ) : (
             <ul>
               {status.queue.map((item) => (
@@ -83,9 +84,9 @@ export function Diagnostics() {
               ))}
             </ul>
           )}
-          <h3>Состояния вызовов API за всю историю</h3>
+          <h3>{t("Состояния вызовов API за всю историю")}</h3>
           {Object.keys(status.usage_states).length === 0 ? (
-            <p>Вызовов пока нет.</p>
+            <p>{t("Вызовов пока нет.")}</p>
           ) : (
             <ul>
               {Object.entries(status.usage_states).map(([name, count]) => (

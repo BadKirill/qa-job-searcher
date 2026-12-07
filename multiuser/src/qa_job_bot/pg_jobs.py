@@ -282,6 +282,7 @@ class PersonalJobs(OwnedRepository):
         )
         description = job.get("description", "")
         details = extract_details(description, job["title"])
+        summary = posting_summary(description, details, job["url"])
         work_time = card.get("work_time")
         if job is not saved_job or "work_time" not in card:
             run = search_run or {}
@@ -310,7 +311,8 @@ class PersonalJobs(OwnedRepository):
             "russian_company": is_russian_company(job.get("description", ""), job["company"]),
             "details": details,
             "language_evidence": language_display(description, job["company"]),
-            "summary": posting_summary(description, details, job["url"]),
+            "summary": summary,
+            "summary_version": digest(summary),
             "documents": self.task_list(connection, row["id"]),
         }
 

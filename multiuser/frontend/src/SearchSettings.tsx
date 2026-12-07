@@ -1,3 +1,4 @@
+import { useLocale } from "./locale";
 import {
   useEffect,
   useCallback,
@@ -130,6 +131,7 @@ function CriteriaInput({
   issue,
   ...input
 }: ComponentPropsWithRef<"input"> & { label: string; hint: string; issue?: string }) {
+  const { t } = useLocale();
   const id = useId();
   const control = (
     <input
@@ -146,11 +148,11 @@ function CriteriaInput({
     <label className={input.type === "checkbox" ? "checkbox-row" : undefined}>
       {input.type === "checkbox" && control}
       <span>
-        <span id={id}>{label}</span>
-        <FieldHint id={`${id}-hint`}>{hint}</FieldHint>
+        <span id={id}>{t(label)}</span>
+        <FieldHint id={`${id}-hint`}>{t(hint ?? "")}</FieldHint>
       </span>
       {input.type !== "checkbox" && control}
-      {issue && <small id={`${id}-issue`} className="field-error" role="alert">{issue}</small>}
+      {issue && <small id={`${id}-issue`} className="field-error" role="alert">{t(issue)}</small>}
     </label>
   );
 }
@@ -160,12 +162,13 @@ function SettingsSelect({
   hint,
   ...select
 }: SelectHTMLAttributes<HTMLSelectElement> & { label: string; hint: string }) {
+  const { t } = useLocale();
   const id = useId();
   return (
     <label>
       <span>
-        <span id={id}>{label}</span>
-        <FieldHint id={`${id}-hint`}>{hint}</FieldHint>
+        <span id={id}>{t(label)}</span>
+        <FieldHint id={`${id}-hint`}>{t(hint ?? "")}</FieldHint>
       </span>
       <span className="settings-select">
         <select {...select} aria-labelledby={id} aria-describedby={[`${id}-hint`, select["aria-describedby"]].filter(Boolean).join(" ")} />
@@ -178,13 +181,14 @@ function CriteriaNotice({ message, onDismiss }: {
   message: string;
   onDismiss: () => void;
 }) {
+  const { t } = useLocale();
   const target = useRevealOn<HTMLDivElement>(message);
   return (
     <div ref={target} className={message ? "criteria-notice" : "sr-only"}>
       <span role="status">{message}</span>
       {message && (
         <button type="button" className="text-button" onClick={onDismiss}>
-          Закрыть уведомление
+          {t("Закрыть уведомление")}
         </button>
       )}
     </div>
@@ -214,6 +218,7 @@ function ProfileHistory({ onLoad, onAction }: {
   onLoad: (item: ProfileVersion) => void;
   onAction: (item: ProfileVersion, action: VariantAction) => void;
 }) {
+  const { t, locale } = useLocale();
   const [items, setItems] = useState<ProfileVersion[] | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -236,7 +241,7 @@ function ProfileHistory({ onLoad, onAction }: {
   if (error) {
     return (
       <Notice>
-        {error}
+        {t(error)}
         <button
           type="button"
           className="text-button"
@@ -245,13 +250,13 @@ function ProfileHistory({ onLoad, onAction }: {
             setRetry((value) => value + 1);
           }}
         >
-          Повторить загрузку версий
+          {t("Повторить загрузку версий")}
         </button>
       </Notice>
     );
   }
-  if (!items) return <Loading text="Загружаем версии профиля…" />;
-  if (!items.length) return <p>Сохранённых версий пока нет.</p>;
+  if (!items) return <Loading text={t("Загружаем версии профиля…")} />;
+  if (!items.length) return <p>{t("Сохранённых версий пока нет.")}</p>;
   return (
     <ol className="profile-versions" role="list">
       {[...items].reverse().filter((item) => !item.deleted).map((item) => {
@@ -260,55 +265,55 @@ function ProfileHistory({ onLoad, onAction }: {
         <li key={version} data-active={active} data-version={version}>
           <details>
             <summary>
-              {name ?? `Версия ${version}`}{active ? " · используется в поиске" : ""}
-              {created_at && <small> · {formatCreatedAt(created_at)}</small>}
+              {name ?? t("Версия {0}", version)}{active ? t(" · используется в поиске") : ""}
+              {created_at && <small> · {formatCreatedAt(created_at, locale)}</small>}
             </summary>
-            <p className="version-hint">Откройте критерии этой версии для правок или переключите поиск на неё.</p>
+            <p className="version-hint">{t("Откройте критерии этой версии для правок или переключите поиск на неё.")}</p>
             <div className="source-actions">
-              <button type="button" className="button secondary" onClick={() => onLoad(item)}>Редактировать эту версию</button>
+              <button type="button" className="button secondary" onClick={() => onLoad(item)}>{t("Редактировать эту версию")}</button>
               <button type="button" className="button secondary" disabled={active}
-                onClick={() => onAction(item, "activate")}>Использовать в поиске</button>
+                onClick={() => onAction(item, "activate")}>{t("Использовать в поиске")}</button>
               <button type="button" className="button secondary"
-                onClick={() => onAction(item, "rename")}>Переименовать</button>
+                onClick={() => onAction(item, "rename")}>{t("Переименовать")}</button>
               <button type="button" className="button secondary"
                 disabled={active && items.length > 1}
-                onClick={() => onAction(item, "delete")}>Удалить вариант</button>
+                onClick={() => onAction(item, "delete")}>{t("Удалить вариант")}</button>
             </div>
             <dl>
               {fields.filter(([field]) => profile[field]?.length).map(([field, label]) => (
                 <div key={field}>
-                  <dt>{label}</dt>
+                  <dt>{t(label)}</dt>
                   <dd>{profile[field]?.join(", ")}</dd>
                 </div>
               ))}
               <div>
-                <dt>Формат работы</dt>
+                <dt>{t("Формат работы")}</dt>
                 <dd>
                   {workplace
                     .filter(([mode]) => profile.workplace_types?.includes(mode))
-                    .map(([, label]) => label)
+                    .map(([, label]) => t(label))
                     .join(", ") ||
-                    (profile.require_remote ? "Удалённо или допустимый гибрид" : "Любой")}
+                    (profile.require_remote ? t("Удалённо или допустимый гибрид") : t("Любой"))}
                 </dd>
               </div>
               <div>
-                <dt>Рабочий язык</dt>
+                <dt>{t("Рабочий язык")}</dt>
                 <dd>
                   {workingLanguages
                     .filter(([language]) => profile.working_languages?.includes(language))
-                    .map(([, label]) => label)
-                    .join(", ") || "Любой"}
+                    .map(([, label]) => t(label))
+                    .join(", ") || t("Любой")}
                 </dd>
               </div>
               {flags.map(([field, label]) => (
                 <div key={field}>
-                  <dt>{label}</dt>
-                  <dd>{profile[field] ? "Да" : "Нет"}</dd>
+                  <dt>{t(label)}</dt>
+                  <dd>{profile[field] ? t("Да") : t("Нет")}</dd>
                 </div>
               ))}
               <div>
-                <dt>Отметка слабого совпадения</dt>
-                <dd>{profile.min_score ?? "—"} из 100</dd>
+                <dt>{t("Отметка слабого совпадения")}</dt>
+                <dd>{profile.min_score ?? "—"} {t("из 100")}</dd>
               </div>
             </dl>
           </details>
@@ -326,10 +331,11 @@ function CvCriteriaPreview({ facts, templates, draftSkills, onProfile, onApply }
   onProfile?: () => void;
   onApply: (values: Record<string, string>) => void;
 }) {
+  const { t } = useLocale();
   const { relatedSkills, ...choices } = useMemo(() => criteriaFromCv(facts ?? [], Object.values(templates.items)), [facts, templates]);
   const [checked, setChecked] = useState<Record<string, boolean>>({});
-  if (!facts) return <p>Сначала загрузите и подтвердите эталон CV. {onProfile && (
-    <button type="button" className="text-button" onClick={onProfile}>Открыть эталон CV</button>
+  if (!facts) return <p>{t("Сначала загрузите и подтвердите эталон CV.")} {onProfile && (
+    <button type="button" className="text-button" onClick={onProfile}>{t("Открыть эталон CV")}</button>
   )}</p>;
   const groups = fields.filter(([field]) => field in choices).map(([field, label]) => ({
     field, label, values: choices[field as keyof typeof choices], byDefault: true,
@@ -337,7 +343,7 @@ function CvCriteriaPreview({ facts, templates, draftSkills, onProfile, onApply }
   const extraGroups = relatedSkills.map(({ label, skills }) => ({
     label, field: "skill_keywords", values: skills, byDefault: false,
   }));
-  if (!groups.length && !extraGroups.length) return <p>Подтверждённых формулировок для подстановки пока нет.</p>;
+  if (!groups.length && !extraGroups.length) return <p>{t("Подтверждённых формулировок для подстановки пока нет.")}</p>;
   const isChecked = (field: string, value: string, byDefault: boolean) => checked[`${field}:${value}`] ?? byDefault;
   const extras = extraGroups.flatMap(({ values }) => values);
   const allExtrasChecked = extras.every((value) => isChecked("skill_keywords", value, false));
@@ -363,7 +369,7 @@ function CvCriteriaPreview({ facts, templates, draftSkills, onProfile, onApply }
   function renderGroup({ field, label, values, byDefault }: typeof extraGroups[number]) {
     return (
       <fieldset key={label} className="cv-criteria-group">
-        <legend>{label}</legend>
+        <legend>{t(label)}</legend>
         {values.map((value) => (
           <label key={value} className="checkbox-row"><input type="checkbox" checked={isChecked(field, value, byDefault)}
             onChange={(event) => {
@@ -376,21 +382,21 @@ function CvCriteriaPreview({ facts, templates, draftSkills, onProfile, onApply }
   }
   return (
     <div className="cv-criteria-preview">
-      <p>Выбранные предложения добавятся к вашим критериям в черновике.</p>
+      <p>{t("Выбранные предложения добавятся к вашим критериям в черновике.")}</p>
       {groups.map(renderGroup)}
       {extraGroups.length > 0 && <details className="cv-related-skills">
-        <summary>Дополнительные навыки по специальностям · {extras.length}</summary>
-        <p>Отметьте навыки, которые хотите добавить в поиск.</p>
+        <summary>{t("Дополнительные навыки по специальностям · {0}", extras.length)}</summary>
+        <p>{t("Отметьте навыки, которые хотите добавить в поиск.")}</p>
         <button type="button" className="button secondary" onClick={() => setChecked((current) => ({
           ...current, ...Object.fromEntries(extras.map((value) => [`skill_keywords:${value}`, !allExtrasChecked && bulkOptions.has(value)])),
-        }))}>{allExtrasChecked ? "Снять выбор со всех дополнительных навыков" : limitedBulk ? "Выбрать навыки до лимита" : "Выбрать все дополнительные навыки"}</button>
-        {limitedBulk && <p>В профиле можно сохранить до {termLimits.skill_keywords} навыков.</p>}
+        }))}>{allExtrasChecked ? t("Снять выбор со всех дополнительных навыков") : limitedBulk ? t("Выбрать навыки до лимита") : t("Выбрать все дополнительные навыки")}</button>
+        {limitedBulk && <p>{t("В профиле можно сохранить до {0} навыков.", termLimits.skill_keywords)}</p>}
         {extraGroups.map(renderGroup)}
       </details>}
-      {skillsOverflow && <p role="status">Снимите часть отметок, чтобы в черновике было до {termLimits.skill_keywords} навыков.</p>}
+      {skillsOverflow && <p role="status">{t("Снимите часть отметок, чтобы в черновике было до {0} навыков.", termLimits.skill_keywords)}</p>}
       <button type="button" className="button secondary" disabled={!Object.keys(selected).length || skillsOverflow} onClick={() =>
         onApply(Object.fromEntries(Object.entries(selected).map(([field, values]) => [field, values.join(", ")]))) }>
-        Добавить в черновик
+        {t("Добавить в черновик")}
       </button>
     </div>
   );
@@ -413,6 +419,7 @@ export function SearchSettings({
   cvFacts?: Fact[];
   onProfile?: () => void;
 }) {
+  const { t } = useLocale();
   const [localPage, setLocalPage] = useState(section);
   const page = onSection ? section : localPage;
   const choosePage = (value: "all" | "criteria" | "sources") => {
@@ -600,7 +607,7 @@ export function SearchSettings({
         setEdited({ id: saved.saved_variant_id, name: saved.saved_name ?? "" });
       }
       setBaseline(draft);
-      setCriteriaNotice({ area: "save", message: `Сохранено · ${saved.saved_name ?? edited?.name ?? saved.name ?? "Профиль поиска"}` });
+      setCriteriaNotice({ area: "save", message: t("Сохранено · {0}", saved.saved_name ?? edited?.name ?? saved.name ?? t("Профиль поиска")) });
       closeDialog();
       onChange?.();
     });
@@ -614,7 +621,7 @@ export function SearchSettings({
         ...profile,
         workplace_types: profile.workplace_types ?? (formerMode ? ["remote", "hybrid"] : ["remote", "hybrid", "on-site"]),
       }, item.preset_id);
-      setEdited({ id: item.variant_id ?? String(item.version), name: item.name ?? `Версия ${item.version}` });
+      setEdited({ id: item.variant_id ?? String(item.version), name: item.name ?? t("Версия {0}", item.version) });
       clearCriteriaNotice();
       revealRoles();
     });
@@ -638,8 +645,8 @@ export function SearchSettings({
       }
       setState({ ...state, search_profile: saved });
       setCriteriaNotice({ area: "save", message: action === "activate"
-        ? `Используется в поиске · ${item.name ?? `Версия ${item.version}`}`
-        : "Список версий обновлён." });
+        ? t("Используется в поиске · {0}", item.name ?? t("Версия {0}", item.version))
+        : t("Список версий обновлён.") });
       closeDialog();
       onChange?.();
     });
@@ -670,48 +677,48 @@ export function SearchSettings({
       preferred_place_ids: form.preferred_place_ids?.length ? form.preferred_place_ids : idsFor("allowed_locations", () => true),
       excluded_place_ids: form.excluded_place_ids?.length ? form.excluded_place_ids : idsFor("blocked_locations", () => true),
     });
-    setCriteriaNotice({ area: "save", message: "Проверьте подставленные локации перед сохранением. Место офиса выберите отдельно." });
+    setCriteriaNotice({ area: "save", message: t("Проверьте подставленные локации перед сохранением. Место офиса выберите отдельно.") });
   }
   return (
     <section className="search-settings">
       <header className="page-heading">
         <div>
           <h1>
-            {landing ? "Настройки поиска" : page === "criteria"
-              ? "Критерии"
+            {landing ? t("Настройки поиска") : page === "criteria"
+              ? t("Критерии")
               : page === "sources"
-                ? "Источники"
-                : "Настройки поиска"}
+                ? t("Источники")
+                : t("Настройки поиска")}
           </h1>
-          <p className="muted">Ваши критерии и подключения. Значения в списках разделяйте запятыми.</p>
+          <p className="muted">{t("Ваши критерии и подключения. Значения в списках разделяйте запятыми.")}</p>
         </div>
       </header>
-      <nav className="settings-sections" aria-label="Разделы поиска">
+      <nav className="settings-sections" aria-label={t("Разделы поиска")}>
         <button
           className="button secondary"
           aria-pressed={page === "criteria"}
           onClick={() => choosePage("criteria")}
         >
-          Критерии
+          {t("Критерии")}
         </button>
         <button
           className="button secondary"
           aria-pressed={page === "sources"}
           onClick={() => choosePage("sources")}
         >
-          Источники
+          {t("Источники")}
         </button>
         {!onSection && <button
           className="button secondary"
           aria-pressed={page === "all"}
           onClick={() => choosePage("all")}
         >
-          Все настройки поиска
+          {t("Все настройки поиска")}
         </button>}
       </nav>
       {error && !(showNew || rename || replaceDraft || removing) && (
         <Notice reveal={!!state && error}>
-          {error}
+          {t(error)}
           {(!state || accountConflict) && <button
             className="text-button"
             onClick={() => {
@@ -721,12 +728,12 @@ export function SearchSettings({
                 void act(async () => {
                   const latest = await request<Preferences>("/search-settings");
                   setState(latest);
-                  setCriteriaNotice({ area: "save", message: "Актуальный вариант загружен в историю. Черновик сохранён в форме." });
+                  setCriteriaNotice({ area: "save", message: t("Актуальный вариант загружен в историю. Черновик сохранён в форме.") });
                 });
               }
             }}
           >
-            Загрузить актуальные настройки
+            {t("Загрузить актуальные настройки")}
           </button>}
         </Notice>
       )}
@@ -742,47 +749,47 @@ export function SearchSettings({
           else if (removing) void versionAction(removing, "delete");
           else void saveProfile(true);
         }}>
-          <h2 id={`${historyId}-confirmation`}>{replaceDraft ? "Заменить несохранённые поля?" : removing
-            ? "Удалить версию?" : rename ? "Переименовать версию" : "Новая версия поиска"}</h2>
-          {removing && <p>Критерии этой версии будут удалены. Завершённые запуски останутся в истории.</p>}
-          {showNew && <p>Создадим копию показанных критериев. Её можно отдельно выбрать для поиска.</p>}
+          <h2 id={`${historyId}-confirmation`}>{replaceDraft ? t("Заменить несохранённые поля?") : removing
+            ? t("Удалить версию?") : rename ? t("Переименовать версию") : t("Новая версия поиска")}</h2>
+          {removing && <p>{t("Критерии этой версии будут удалены. Завершённые запуски останутся в истории.")}</p>}
+          {showNew && <p>{t("Создадим копию показанных критериев. Её можно отдельно выбрать для поиска.")}</p>}
           {(showNew || rename) && (
-            <label>Название версии<input aria-label="Название версии" required value={saveName} {...nameIssues.props("name")}
+            <label>{t("Название версии")}<input aria-label={t("Название версии")} required value={saveName} {...nameIssues.props("name")}
               onChange={(event) => { setSaveName(event.target.value); nameIssues.clear("name"); }} />
               {nameIssues.message("name")}</label>
           )}
-          {error && (showNew || rename || replaceDraft || removing) && <Notice reveal={error}>{error}</Notice>}
+          {error && (showNew || rename || replaceDraft || removing) && <Notice reveal={error}>{t(error)}</Notice>}
           <div className="source-actions">
-            <button className="button secondary" type="button" onClick={closeDialog}>{replaceDraft ? "Оставить черновик" : "Отмена"}</button>
-            <button className="button primary" type="submit" disabled={busy}>{replaceDraft ? "Заменить" : removing ? "Удалить" : showNew ? "Создать" : "Сохранить"}</button>
+            <button className="button secondary" type="button" onClick={closeDialog}>{replaceDraft ? t("Оставить черновик") : t("Отмена")}</button>
+            <button className="button primary" type="submit" disabled={busy}>{replaceDraft ? t("Заменить") : removing ? t("Удалить") : showNew ? t("Создать") : t("Сохранить")}</button>
           </div>
         </form>
       </dialog>
       {!state ? (
-        <Loading text="Загружаем настройки поиска…" />
+        <Loading text={t("Загружаем настройки поиска…")} />
       ) : (
         <>
           {!state.search_profile.configured && (
             <Notice tone="info">
-              Профиль поиска ещё не настроен. Заполните критерии вручную или примените шаблон, затем сохраните критерии и подключите источники.
+              {t("Профиль поиска ещё не настроен. Заполните критерии вручную или примените шаблон, затем сохраните критерии и подключите источники.")}
             </Notice>
           )}
           {page !== "sources" && (
             <>
               <div className="version-heading">
                 <div>
-                  <h2>{edited?.name || state.search_profile.name || "Версия 1"}</h2>
-                  <p className="muted">Версия — сохранённый набор критериев поиска.</p>
+                  <h2>{edited?.name || state.search_profile.name || t("Версия {0}", 1)}</h2>
+                  <p className="muted">{t("Версия — сохранённый набор критериев поиска.")}</p>
                   {state.search_profile.configured && <p id={`${historyId}-status`}>
                     {edited?.id === state.search_profile.variant_id
-                      ? "Эта версия используется в поиске"
-                      : `В поиске используется ${state.search_profile.name ?? "другая версия"}`}
+                      ? t("Эта версия используется в поиске")
+                      : t("В поиске используется {0}", state.search_profile.name ?? t("другая версия"))}
                   </p>}
                 </div>
                 {state.search_profile.configured && (
                   <button className="button secondary" type="button" onClick={() => {
                     if (buildProfile()) setShowNew(true);
-                  }}>Создать версию</button>
+                  }}>{t("Создать версию")}</button>
                 )}
               </div>
               <details
@@ -792,7 +799,7 @@ export function SearchSettings({
               >
                 <summary aria-labelledby={historyId}>
                   <span className="profile-history-heading">
-                    <strong id={historyId}>Другие версии</strong>
+                    <strong id={historyId}>{t("Другие версии")}</strong>
                   </span>
                 </summary>
                 <div className="profile-history-content">
@@ -801,7 +808,7 @@ export function SearchSettings({
                       onLoad={editRevision} onAction={(item, action) => {
                         if (action === "activate") void versionAction(item, action);
                         if (action === "rename") {
-                          setSaveName(item.name ?? `Версия ${item.version}`);
+                          setSaveName(item.name ?? t("Версия {0}", item.version));
                           setRename(item);
                         }
                         if (action === "delete") setRemoving(item);
@@ -811,7 +818,7 @@ export function SearchSettings({
                 </div>
               </details>
               <details className="settings-presets" open={cvPreview} onToggle={(event) => setCvPreview(event.currentTarget.open)}>
-                <summary>Заполнить из CV</summary>
+                <summary>{t("Заполнить из CV")}</summary>
                 <CvCriteriaPreview facts={cvFacts} templates={presets} draftSkills={terms.skill_keywords ?? ""} onProfile={onProfile}
                   onApply={(values) => {
                     setTerms((current) => ({ ...current, ...Object.fromEntries(
@@ -821,17 +828,17 @@ export function SearchSettings({
                       ]),
                     ) }));
                     setCvPreview(false);
-                    setCriteriaNotice({ area: "cv", message: "Критерии из CV добавлены в черновик. Проверьте их и сохраните." });
+                    setCriteriaNotice({ area: "cv", message: t("Критерии из CV добавлены в черновик. Проверьте их и сохраните.") });
                     revealRoles();
                   }} />
               </details>
               <fieldset className="settings-presets" disabled={busy}>
-                <legend>Шаблоны поиска</legend>
-                <p>Шаблон подставляет названия ролей, запросы, направления, навыки и инструменты в текущий черновик. Чтобы записать изменения, нажмите «Сохранить» внизу.</p>
-                <SettingsSelect label="Шаблон поиска" hint="выберите профессию или направление"
+                <legend>{t("Шаблоны поиска")}</legend>
+                <p>{t("Шаблон подставляет названия ролей, запросы, направления, навыки и инструменты в текущий черновик. Чтобы записать изменения, нажмите «Сохранить» внизу.")}</p>
+                <SettingsSelect label={t("Шаблон поиска")} hint={t("выберите профессию или направление")}
                   {...issues.props("preset")} value={preset} onChange={(event) => { setPresetChoice(event.target.value); issues.clear("preset"); }}>
-                  <option value="">Выберите шаблон</option>
-                  {Object.keys(presets.items).map((id) => <option key={id} value={id}>{presets.labels?.[id] ?? id}</option>)}
+                  <option value="">{t("Выберите шаблон")}</option>
+                  {Object.keys(presets.items).map((id) => <option key={id} value={id}>{t(presets.labels?.[id] ?? id)}</option>)}
                 </SettingsSelect>
                 {issues.message("preset")}
                 <button type="button" className="button secondary"
@@ -842,8 +849,8 @@ export function SearchSettings({
                       return;
                     }
                     replaceIfConfirmed(() => {
-                    setAppliedPreset(preset);
-                    setPresetChoice(null);
+                      setAppliedPreset(preset);
+                      setPresetChoice(null);
                       setForm((current) => ({ ...current, qa_title_fallback: example.qa_title_fallback }));
                       setTerms((current) => ({
                         ...current,
@@ -853,12 +860,12 @@ export function SearchSettings({
                         skill_keywords: example.skill_keywords.join(", "),
                       }));
                       issues.show({});
-                      setCriteriaNotice({ area: "preset", message: `Шаблон применён к черновику · ${presets.labels?.[preset] ?? preset}` });
+                      setCriteriaNotice({ area: "preset", message: t("Шаблон применён к черновику · {0}", t(presets.labels?.[preset] ?? preset)) });
                     });
                   }}>
-                  Применить шаблон
+                  {t("Применить шаблон")}
                 </button>
-                {activePreset && <p>На основе шаблона «{presets.labels?.[appliedPreset!] ?? appliedPreset}»{presetEdited ? " · изменён" : ""}</p>}
+                {appliedPreset && activePreset && <p>{t("На основе шаблона «{0}»", t(presets.labels?.[appliedPreset] ?? appliedPreset))}{presetEdited ? t(" · изменён") : ""}</p>}
                 <CriteriaNotice
                   message={criteriaNotice?.area === "preset" ? criteriaNotice.message : ""}
                   onDismiss={clearCriteriaNotice}
@@ -871,8 +878,8 @@ export function SearchSettings({
                 }}
                 onSubmit={(event) => { event.preventDefault(); void saveProfile(); }}>
                 <fieldset className="criteria-fields" disabled={busy}>
-                  <legend>Критерии поиска</legend>
-                  <p>В редакторе · {edited?.name ?? "Новый вариант"}</p>
+                  <legend>{t("Критерии поиска")}</legend>
+                  <p>{t("В редакторе ·")} {edited?.name ?? t("Новый вариант")}</p>
                   {criteriaNotice?.area === "cv" && <p role="status">{criteriaNotice.message}</p>}
                   {fields.filter(([field]) =>
                     !["source_queries", "candidate_locations", "hybrid_locations", "allowed_locations", "blocked_locations"].includes(field)
@@ -884,13 +891,13 @@ export function SearchSettings({
                   ))}
                   <div className="criteria-geography">
                     <details>
-                      <summary>Дополнительные настройки</summary>
+                      <summary>{t("Дополнительные настройки")}</summary>
                       <CriteriaInput label={fields[1][1]} hint={fields[1][2]} name="source_queries" issue={fieldErrors.source_queries}
                         value={terms.source_queries ?? ""}
                         onChange={(event) => { setTerms({ ...terms, source_queries: event.target.value }); issues.clear("source_queries"); }} />
                     </details>
                     <fieldset>
-                      <legend>География вакансии и рабочие часы</legend>
+                      <legend>{t("География вакансии и рабочие часы")}</legend>
                       {geographicFields.map(([field, label, kinds]) => (
                         <PlacePicker key={`${field}-${placeRevision}`} label={label} kinds={kinds} values={form[field] ?? []}
                           field={field} issue={fieldErrors[field]}
@@ -902,26 +909,26 @@ export function SearchSettings({
                       ))}
                       {fields.slice(-4).some(([field]) => terms[field]) && (
                         <details>
-                          <summary>География из прежнего профиля · проверьте перед заменой</summary>
+                          <summary>{t("География из прежнего профиля · проверьте перед заменой")}</summary>
                           {fields.slice(-4).filter(([field]) => terms[field]).map(([field, label]) => (
-                            <p key={field}>{label} · {terms[field]}</p>
+                            <p key={field}>{t(label)} · {terms[field]}</p>
                           ))}
-                          <button type="button" className="button secondary" onClick={() => void suggestLegacyPlaces()}>Сверить прежние локации</button>
+                          <button type="button" className="button secondary" onClick={() => void suggestLegacyPlaces()}>{t("Сверить прежние локации")}</button>
                           {legacyChoices && (
                             <>
                               <ul>{Object.entries(legacyChoices).map(([value, matches]) => (
-                                <li key={value}>{value} · {matches.length === 1 ? matches[0].label : "Требует уточнения"}</li>
+                                <li key={value}>{value} · {matches.length === 1 ? matches[0].label : t("Требует уточнения")}</li>
                               ))}</ul>
-                              <button type="button" className="button secondary" onClick={adoptLegacyPlaces}>Подставить распознанные локации</button>
+                              <button type="button" className="button secondary" onClick={adoptLegacyPlaces}>{t("Подставить распознанные локации")}</button>
                             </>
                           )}
                           <button type="button" className="button secondary" onClick={() => replaceIfConfirmed(() => {
                             setTerms({ ...terms, candidate_locations: "", hybrid_locations: "", allowed_locations: "", blocked_locations: "" });
-                          })}>Убрать прежние значения</button>
+                          })}>{t("Убрать прежние значения")}</button>
                         </details>
                       )}
                       <details open={form.availability ? true : undefined}>
-                        <summary>Часы доступности</summary>
+                        <summary>{t("Часы доступности")}</summary>
                         <CriteriaInput label="Учитывать часы доступности" type="checkbox"
                           hint="сравниваем с обязательными часами работодателя" checked={!!form.availability}
                           onChange={(event) => setForm({ ...form, availability: event.target.checked
@@ -952,9 +959,9 @@ export function SearchSettings({
                     </fieldset>
                   </div>
                   <fieldset className="criteria-workplace" {...issues.props("workplace_types")} tabIndex={-1}>
-                    <legend>Формат работы по локациям</legend>
+                    <legend>{t("Формат работы по локациям")}</legend>
                     {issues.message("workplace_types")}
-                    <p className="muted">Укажите места для нужных форматов. Выбор места включает формат. Например, удалённо из ЕС, а в офисе в Тбилиси.</p>
+                    <p className="muted">{t("Укажите места для нужных форматов. Выбор места включает формат. Например, удалённо из ЕС, а в офисе в Тбилиси.")}</p>
                     <div className="workplace-options">
                       {workplace.map(([mode, label, hint, field, placeLabel, kinds]) => {
                         const places = form[field] ?? [];
@@ -991,7 +998,7 @@ export function SearchSettings({
                     </div>
                   </fieldset>
                   <p className="muted" id={`${historyId}-language`}>
-                    Рабочий язык <small className="field-hint">(отметьте рабочие языки, которыми владеете. Без выбора язык не ограничивает поиск)</small>
+                    {t("Рабочий язык")} <small className="field-hint">{t("(отметьте рабочие языки, которыми владеете. Без выбора язык не ограничивает поиск)")}</small>
                   </p>
                   <div className="working-language-choices" role="group" aria-labelledby={`${historyId}-language`}>
                     {workingLanguages.map(([language, label]) => (
@@ -1008,7 +1015,7 @@ export function SearchSettings({
                             })
                           }
                         />
-                        {label}
+                        {t(label)}
                       </label>
                     ))}
                   </div>
@@ -1049,9 +1056,9 @@ export function SearchSettings({
                       message={criteriaNotice?.area === "save" ? criteriaNotice.message : ""}
                       onDismiss={clearCriteriaNotice}
                     />
-                    {dirty && <span className="criteria-dirty" role="status">Есть несохранённые изменения</span>}
+                    {dirty && <span className="criteria-dirty" role="status">{t("Есть несохранённые изменения")}</span>}
                     <div className="criteria-save-actions">
-                      <button className="button primary" type="submit">Сохранить</button>
+                      <button className="button primary" type="submit">{t("Сохранить")}</button>
                     </div>
                   </div>
                 </fieldset>

@@ -1,3 +1,4 @@
+import { useLocale } from "./locale";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage, forgetOperation, operationKey, request } from "./api";
 import { collect, httpsIssue, textIssue, useIssues } from "./formValidation";
@@ -17,6 +18,7 @@ export function ManualJob({
   onSave: (id: string, existing: boolean) => void;
   onClose: () => void;
 }) {
+  const { t } = useLocale();
   const dialog = useRef<HTMLDialogElement>(null);
   const operations = useRef(new Map<string, string>());
   const previewedUrl = useRef(job?.url ?? "");
@@ -64,10 +66,10 @@ export function ManualJob({
         if (!text) previewedUrl.current = url || requestedUrl;
         setShowFields(true);
         setPasting(false);
-        setNotice(description ? "Проверьте данные объявления перед сохранением." : "Добавьте недостающее описание.");
+        setNotice(description ? t("Проверьте данные объявления перед сохранением.") : t("Добавьте недостающее описание."));
         revealTitle();
       } else {
-        setNotice(`${result.posting?.evidence ?? "Объявление недоступно."} Вставьте текст вакансии.`);
+        setNotice(t("{0} Вставьте текст вакансии.", t(result.posting?.evidence ?? "Объявление недоступно.")));
         setPasting(true);
         revealPaste();
       }
@@ -114,48 +116,48 @@ export function ManualJob({
     <dialog ref={dialog} className="workspace-dialog manual-job-dialog" aria-labelledby="manual-job-title"
       onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
       <form noValidate onSubmit={(event) => { event.preventDefault(); void (showFields ? save() : preview()); }}>
-        <h2 id="manual-job-title">{job ? "Изменить вакансию" : "Добавить вакансию"}</h2>
+        <h2 id="manual-job-title">{job ? t("Изменить вакансию") : t("Добавить вакансию")}</h2>
         <div className="inline-form-fields">
-          <label>Ссылка на вакансию<input type="url" aria-label="Ссылка на вакансию" {...issues.props("url")} value={data.url}
+          <label>{t("Ссылка на вакансию")}<input type="url" aria-label={t("Ссылка на вакансию")} {...issues.props("url")} value={data.url}
             onChange={(event) => change("url", event.target.value)} />{issues.message("url")}</label>
           <button type="button" className="button secondary" disabled={!!busy}
-            onClick={() => void preview()}>{busy === "preview" ? "Получаем объявление…" : "Получить предпросмотр"}</button>
+            onClick={() => void preview()}>{busy === "preview" ? t("Получаем объявление…") : t("Получить предпросмотр")}</button>
         </div>
         <p role="status">{notice}</p>
         {!showFields && !pasting && <button type="button" className="text-button" onClick={() => {
           setPasting(true);
           revealPaste();
         }}>
-          Вставить текст вакансии
+          {t("Вставить текст вакансии")}
         </button>}
         {pasting && <div>
-          <label>Текст вакансии<textarea ref={pastedInput} maxLength={60000} rows={7} value={pasted}
+          <label>{t("Текст вакансии")}<textarea ref={pastedInput} maxLength={60000} rows={7} value={pasted}
             onChange={(event) => setPasted(event.target.value)} /></label>
           <button type="button" className="button secondary" disabled={!!busy || !pasted.trim()}
-            onClick={() => void preview(pasted)}>Извлечь данные из текста</button>
+            onClick={() => void preview(pasted)}>{t("Извлечь данные из текста")}</button>
           <button type="button" className="text-button" onClick={() => {
             setShowFields(true);
             setPasting(false);
             setData({ ...data, description: pasted || data.description });
             revealTitle();
-          }}>Заполнить вручную</button>
+          }}>{t("Заполнить вручную")}</button>
         </div>}
         {showFields && <>
-        <label>Название вакансии<input ref={titleInput} required aria-label="Название вакансии" {...issues.props("title")} value={data.title}
+        <label>{t("Название вакансии")}<input ref={titleInput} required aria-label={t("Название вакансии")} {...issues.props("title")} value={data.title}
           onChange={(event) => change("title", event.target.value)} />{issues.message("title")}</label>
         <div className="manual-job-fields">
-          <label>Компания<input required aria-label="Компания" {...issues.props("company")} value={data.company}
+          <label>{t("Компания")}<input required aria-label={t("Компания")} {...issues.props("company")} value={data.company}
             onChange={(event) => change("company", event.target.value)} />{issues.message("company")}</label>
-          <label>Локация<input aria-label="Локация" {...issues.props("location")} value={data.location}
+          <label>{t("Локация")}<input aria-label={t("Локация")} {...issues.props("location")} value={data.location}
             onChange={(event) => change("location", event.target.value)} />{issues.message("location")}</label>
         </div>
-        <label>Описание вакансии<textarea required minLength={40} rows={7}
-          aria-label="Описание вакансии" {...issues.props("description")} value={data.description} onChange={(event) => change("description", event.target.value)} />{issues.message("description")}</label>
+        <label>{t("Описание вакансии")}<textarea required minLength={40} rows={7}
+          aria-label={t("Описание вакансии")} {...issues.props("description")} value={data.description} onChange={(event) => change("description", event.target.value)} />{issues.message("description")}</label>
         </>}
-        {error && <Notice reveal={error}>{error}</Notice>}
+        {error && <Notice reveal={error}>{t(error)}</Notice>}
         <div className="source-actions">
-          <button type="button" className="button secondary" disabled={!!busy} onClick={onClose}>Отмена</button>
-          {showFields && <button type="submit" className="button primary" disabled={!!busy}>Сохранить вакансию</button>}
+          <button type="button" className="button secondary" disabled={!!busy} onClick={onClose}>{t("Отмена")}</button>
+          {showFields && <button type="submit" className="button primary" disabled={!!busy}>{t("Сохранить вакансию")}</button>}
         </div>
       </form>
     </dialog>
