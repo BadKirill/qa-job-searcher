@@ -147,6 +147,7 @@ async def test_search_is_personal_queued_and_delivered_later_even_when_alerts_ar
     publish(pg_store)
     await instance.pending()
     assert "Backend Engineer" in api.send.call_args.args[1]
+    assert "Совпадение с CV: —" in api.send.call_args.args[1]
     await instance.pending()
     assert api.send.await_count == 2
     await instance.alerts()
@@ -214,6 +215,28 @@ async def test_two_accounts_never_receive_each_others_jobs_and_disable_revokes_d
     await instance.alerts()
     assert api.send.await_count == 2
     assert own != job.fingerprint
+
+
+async def test_delivery_uses_only_the_confirmed_cv_assessment(pg_store):
+    instance, api = bot(pg_store)
+    job = vacancy("Requirements:\nPython")
+    pg_store.upsert_jobs([job])
+    pg_store.publish_search([job], [])
+    template = pg_store.add_template(
+        {
+            "facts": [
+                {"id": "role", "kind": "role", "text": "Backend Engineer"},
+                {"id": "skill", "text": "Skills: Python"},
+            ]
+        }
+    )
+    pg_store.activate_template(template["id"], None)
+
+    assert await instance.deliver(111, pg_store) == 1
+    message = api.send.call_args.args[1]
+    assert "Совпадение с CV: 10/10" in message
+    assert "/100" not in message
+    assert "Skills: Python" not in message
 
 
 async def test_delivery_skips_applied_archive_and_existing_deliveries_and_limits_a_batch(pg_store):

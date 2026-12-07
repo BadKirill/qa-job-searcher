@@ -150,7 +150,7 @@ def seed_jobs(store):
             "Requirements:\nEnglish B2. Manual testing and automation experience.\n"
             "We are looking for a quality engineer to improve our software products.",
             salary="€4,000–6,000 / month" if index % 2 else "",
-            match_reasons=["QA role", "Remote Europe"],
+            match_reasons=["QA role", "Remote Europe", "слабое совпадение по критериям"],
         )
         for index in range(1, 22)
     ]
@@ -374,6 +374,28 @@ def fixture_source_client(include_qa=False, **kwargs):
                         "slug": path_segment,
                         "apply_url": f"https://job-boards.greenhouse.io/stage-feedback/jobs/{path_segment}",
                     }
+                },
+            )
+        if host == "boards-api.greenhouse.io" and "/stage-cv-scale/" in request.url.path:
+            postings = (
+                (7101, "2026-11-26", "<h2>Requirements</h2><p>Python</p>"),
+                (7102, "2026-11-27", "<h2>Requirements</h2><p>Rust</p>"),
+                (7103, "2026-11-28", "<p>Visit our website for the full posting.</p>"),
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "jobs": [
+                        {
+                            "id": posting_id,
+                            "title": "Backend Engineer",
+                            "location": {"name": "Remote · Worldwide"},
+                            "content": description,
+                            "first_published": f"{day}T12:00:00Z",
+                            "absolute_url": f"https://example.com/stage-cv-scale/{posting_id}",
+                        }
+                        for posting_id, day, description in postings
+                    ]
                 },
             )
         if host == "boards-api.greenhouse.io" and "/stage-feedback/" in request.url.path:

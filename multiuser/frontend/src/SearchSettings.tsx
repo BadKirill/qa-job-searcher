@@ -42,7 +42,7 @@ export type SearchSpec = {
   exclude_entry_level: boolean;
   qa_title_fallback: boolean;
   allow_unknown_remote_location: boolean;
-  min_score: number;
+  min_cv_score: number;
   matching_mode: "universal";
 };
 export type Source = {
@@ -76,9 +76,9 @@ const fields = [
   ["role_keywords", "Названия ролей и синонимы", "через запятую. Достаточно совпадения с одной ролью, её синонимом или обязанностями"],
   ["source_queries", "Запросы для сайтов вакансий", "до восьми фраз. Отправляем их по отдельности и добавляем варианты названий ролей"],
   ["excluded_title_keywords", "Исключения в названиях", "вакансии с этими словами в названии пропускаются, например lead, intern"],
-  ["preferred_seniority", "Предпочтительные уровни", "совпадения повышают оценку, например middle, senior"],
-  ["focus_qa_keywords", "Приоритетные направления", "совпадения повышают оценку, например design systems, ux research"],
-  ["domain_keywords", "Отрасли", "совпадения повышают оценку, например fintech, education"],
+  ["preferred_seniority", "Предпочтительные уровни", "предпочтения для поиска, например middle, senior"],
+  ["focus_qa_keywords", "Приоритетные направления", "приоритеты для поиска, например design systems, ux research"],
+  ["domain_keywords", "Отрасли", "предпочтения для поиска, например fintech, education"],
   ["skill_keywords", "Навыки и инструменты", "через запятую. Совпадение с любым навыком может добавить вакансию, даже если её роль отличается"],
   ["allowed_locations", "Предпочтения по локации вакансии", "если пусто, география не ограничена этим списком"],
   ["blocked_locations", "Исключения по локации вакансии", "оставьте пустым, если исключений нет"],
@@ -117,7 +117,7 @@ export const emptySearch: SearchSpec = {
   exclude_entry_level: false,
   qa_title_fallback: false,
   allow_unknown_remote_location: false,
-  min_score: 35,
+  min_cv_score: 4,
   matching_mode: "universal",
 };
 type SearchTemplates = { items: Record<string, SearchSpec>; labels?: Record<string, string> };
@@ -312,8 +312,8 @@ function ProfileHistory({ onLoad, onAction }: {
                 </div>
               ))}
               <div>
-                <dt>{t("Отметка слабого совпадения")}</dt>
-                <dd>{profile.min_score ?? "—"} {t("из 100")}</dd>
+                <dt>{t("Порог слабого совпадения с CV")}</dt>
+                <dd>{typeof profile.min_cv_score === "number" ? t("{0} из 10", profile.min_cv_score) : "—"}</dd>
               </div>
             </dl>
           </details>
@@ -452,7 +452,7 @@ export function SearchSettings({
   const issues = useIssues();
   const nameIssues = useIssues();
   const fieldErrors = issues.fields;
-  const [score, setScore] = useState(String(emptySearch.min_score));
+  const [threshold, setThreshold] = useState(String(emptySearch.min_cv_score));
   const placeQueries = useRef<Record<string, string>>({});
   const [placeRevision, setPlaceRevision] = useState(0);
   useEffect(() => {
@@ -468,7 +468,7 @@ export function SearchSettings({
     presetFields.some((field) => terms[field]?.toLowerCase() !== activePreset[field].join(", ").toLowerCase())
     || form.qa_title_fallback !== activePreset.qa_title_fallback
   );
-  const draft = JSON.stringify([form, terms, score, appliedPreset]);
+  const draft = JSON.stringify([form, terms, threshold, appliedPreset]);
   const dirty = !!baseline && baseline !== draft;
   useEffect(() => {
     if (!dirty) return;
@@ -484,11 +484,11 @@ export function SearchSettings({
     issues.show({});
     placeQueries.current = {};
     setPlaceRevision((value) => value + 1);
-    const profileScore = String(profile.min_score);
-    setScore(profileScore);
+    const profileThreshold = String(profile.min_cv_score);
+    setThreshold(profileThreshold);
     setAppliedPreset(presetId);
     setPresetChoice(null);
-    setBaseline(JSON.stringify([profile, updatedTerms, profileScore, presetId]));
+    setBaseline(JSON.stringify([profile, updatedTerms, profileThreshold, presetId]));
   }, []);
   function clearCriteriaNotice() {
     setCriteriaNotice(null);
@@ -575,12 +575,12 @@ export function SearchSettings({
       "availability.start": availability && !availability.start ? "Укажите время в формате ЧЧ:ММ." : "",
       "availability.end": availability && !availability.end ? "Укажите время в формате ЧЧ:ММ."
         : availability?.start && availability.start === availability.end ? "Начало и конец доступности должны различаться." : "",
-      min_score: numberIssue(score, 0, 100),
+      min_cv_score: numberIssue(threshold, 1, 10),
     });
     setError("");
     clearCriteriaNotice();
     if (issues.show(rejected, criteriaForm.current)) return null;
-    return { ...form, min_score: Number(score), ...Object.fromEntries(entries) };
+    return { ...form, min_cv_score: Number(threshold), ...Object.fromEntries(entries) };
   }
   async function saveProfile(create = false) {
     if (!state) return;
@@ -1040,16 +1040,16 @@ export function SearchSettings({
                       />
                     ))}
                   <CriteriaInput
-                    label="Отметка слабого совпадения"
-                    hint="вакансии с меньшей оценкой остаются в выдаче с пометкой"
-                    name="min_score"
-                    issue={fieldErrors.min_score}
+                    label="Порог слабого совпадения с CV"
+                    hint="от 1 до 10. Вакансии ниже порога остаются в выдаче с пометкой"
+                    name="min_cv_score"
+                    issue={fieldErrors.min_cv_score}
                     type="number"
-                    min="0"
-                    max="100"
+                    min="1"
+                    max="10"
                     required
-                    value={score}
-                    onChange={(event) => { setScore(event.target.value); issues.clear("min_score"); }}
+                    value={threshold}
+                    onChange={(event) => { setThreshold(event.target.value); issues.clear("min_cv_score"); }}
                   />
                   <div className="criteria-save-bar">
                     <CriteriaNotice

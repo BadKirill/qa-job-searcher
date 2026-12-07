@@ -2499,7 +2499,7 @@ test("validation stays next to fields and a corrected search profile can be save
     await accept(member, invitation.token);
     await openWorkspacePage(member, "Настройки поиска");
     const roles = member.getByLabel("Названия ролей и синонимы");
-    const score = member.getByLabel("Отметка слабого совпадения");
+    const score = member.getByLabel("Порог слабого совпадения с CV");
     await roles.fill(",");
     await score.fill("");
     const save = member.getByRole("button", { name: "Сохранить", exact: true });
@@ -2507,10 +2507,10 @@ test("validation stays next to fields and a corrected search profile can be save
     await expect(roles).toHaveAccessibleDescription(/Укажите хотя бы одну роль/);
     await expect(roles).toBeFocused();
     await expect(member.getByText("Укажите хотя бы одну роль.", { exact: true })).toBeInViewport();
-    await expect(score).toHaveAccessibleDescription(/Введите целое число от 0 до 100/);
+    await expect(score).toHaveAccessibleDescription(/Введите целое число от 1 до 10/);
     await expect(score).toHaveValue("");
     await roles.fill("QA engineer");
-    await score.fill("0");
+    await score.fill("1");
     const advanced = member.getByText("Дополнительные настройки", { exact: true });
     await advanced.click();
     const queries = member.getByLabel("Запросы для сайтов вакансий");
@@ -2543,7 +2543,8 @@ test("validation stays next to fields and a corrected search profile can be save
     await dialog.getByRole("button", { name: "Создать", exact: true }).click();
     await expect(member.getByText("Сохранено · Проверка валидации", { exact: true })).toBeVisible();
     const stored = (await (await member.request.get(`${origin}/api/search-profile`)).json()).profile;
-    expect(stored.min_score).toBe(0);
+    expect(stored.min_cv_score).toBe(1);
+    expect(stored).not.toHaveProperty("min_score");
 
     await member.getByRole("button", { name: "Вакансии", exact: true }).click();
     await member.getByRole("button", { name: "Добавить вакансию" }).click();
@@ -2889,6 +2890,59 @@ test("a score of ten exposes an unmet mandatory requirement and a title alone gi
     await expect(sparseLanguages.getByText(cvLanguages, { exact: true })).toBeVisible();
     await expect(sparseLanguages.getByText("В описании не указано", { exact: true })).toBeVisible();
     await expect(sparseLanguages.getByRole("img", { name: "Недостаточно данных", exact: true })).toHaveText("—");
+  } finally {
+    await context.close();
+  }
+});
+
+test("the same CV score orders new results and marks a weak match without hiding it", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "cv-score-search");
+  const context = await browser.newContext();
+  try {
+    const member = await context.newPage();
+    await accept(member, invitation.token);
+    const profile = await member.request.put(origin + "/api/search-profile", {
+      headers: await headers(member),
+      data: { expected_version: 0, profile: { role_keywords: ["backend engineer"], min_cv_score: 8 } },
+    });
+    expect(profile.ok()).toBeTruthy();
+    const source = await member.request.post(origin + "/api/sources", {
+      headers: await headers(member),
+      data: { kind: "greenhouse", config: { token: "stage-cv-scale" } },
+    });
+    expect(source.status()).toBe(201);
+    await openWorkspacePage(member, "Вакансии");
+    await launchSearch(member);
+    const list = member.locator(".job-list");
+    await expect(list).toHaveAttribute("aria-busy", "false");
+    const before = await (await member.request.get(origin + "/api/jobs")).json();
+    const ids = (items: { url: string }[]) => items.map((item) => item.url.split("/").at(-1));
+    expect(ids(before.items)).toEqual(["7103", "7102", "7101"]);
+    expect(before.items.map((item: { match_assessment: { score: number | null } }) =>
+      item.match_assessment.score)).toEqual([null, null, null]);
+    await expect(list.getByText("Ниже вашего порога")).toHaveCount(0);
+
+    await activatePersonalCV(member, "Synthetic Backend Candidate", ["Backend Engineer", "Skills: Python"]);
+    await openWorkspacePage(member, "Вакансии");
+    await launchSearch(member);
+    await expect(list).toHaveAttribute("aria-busy", "false");
+    const ranked = await (await member.request.get(origin + "/api/jobs")).json();
+    expect(ids(ranked.items)).toEqual(["7101", "7102", "7103"]);
+    expect(ranked.items.map((item: { cv_match_below_threshold: boolean }) =>
+      item.cv_match_below_threshold)).toEqual([false, true, false]);
+    for (const item of ranked.items) expect(item).not.toHaveProperty("score");
+    await expect(list.getByText("Ниже вашего порога")).toHaveCount(1);
+    const cards = list.getByRole("article", { name: "Backend Engineer", exact: true });
+    await expect(cards).toHaveCount(3);
+    await expect(cards.first().getByRole("img", { name: "10 из 10" })).toBeVisible();
+    await expect(cards.nth(1).getByText("Ниже вашего порога")).toBeVisible();
+    await expect(cards.last().getByText("Оценена только роль")).toBeVisible();
+
+    const previous = await (await member.request.get(origin + "/api/jobs", {
+      params: { snapshot_id: before.snapshot_id },
+    })).json();
+    expect(ids(previous.items)).toEqual(["7103", "7102", "7101"]);
   } finally {
     await context.close();
   }

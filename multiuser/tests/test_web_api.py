@@ -50,7 +50,7 @@ def job(store, index=0):
     return data.fingerprint
 
 
-def test_job_response_preserves_score_reasons_and_search_freshness(client):
+def test_job_response_replaces_old_score_and_preserves_reasons_and_search_freshness(client):
     store = authenticate(client)
     listing = Job(
         "fixture",
@@ -60,13 +60,14 @@ def test_job_response_preserves_score_reasons_and_search_freshness(client):
         "Remote Europe",
         "https://example.com/score-1",
         score=87,
-        match_reasons=["QA role", "Remote Europe"],
+        match_reasons=["QA role", "Remote Europe", "слабое совпадение по критериям"],
     )
     store.upsert_jobs([listing])
     first = client.get("/api/jobs").json()
     assert first["last_search_at"] is None
     assert first["snapshot_at"]
-    assert first["items"][0]["score"] == 87
+    assert "score" not in first["items"][0]
+    assert first["items"][0]["match_assessment"]["score"] is None
     assert first["items"][0]["match_reasons"] == ["QA role", "Remote Europe"]
     assert first["items"][0]["last_seen_at"]
     store.publish_search([listing], [])

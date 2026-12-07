@@ -109,9 +109,10 @@ function MatchBlock({ block, headingId, targetRole }: {
   );
 }
 
-export function JobMatch({ assessment, hasTemplate, children }: {
+export function JobMatch({ assessment, hasTemplate, belowThreshold, children }: {
   assessment?: JobMatchAssessment;
   hasTemplate: boolean;
+  belowThreshold?: boolean;
   children?: ReactNode;
 }) {
   const { t } = useLocale();
@@ -140,6 +141,7 @@ export function JobMatch({ assessment, hasTemplate, children }: {
         <div className="job-fit-status">
           <strong>{t("Совпадение с CV")}</strong>
           <span className="job-fit-outcome" data-requirement={requirementIssue}>{t(status)}</span>
+          {score !== null && belowThreshold && <span className="job-fit-coverage">{t("Ниже вашего порога")}</span>}
           {scored.length > 0 && <span className="job-fit-coverage">{t("Оценено {0} из {1} блоков", scored.length, blocks.length)}</span>}
         </div>
         <button

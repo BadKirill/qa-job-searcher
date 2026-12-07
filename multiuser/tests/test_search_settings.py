@@ -56,6 +56,16 @@ def test_public_sources_are_connected_once_without_copying_personal_sources(api_
     assert member.get(path).json() == existing
 
 
+@pytest.mark.parametrize(
+    "legacy,expected", [(0, 1), (5, 1), (14, 1), (15, 2), (34, 3), (35, 4), (95, 10), (100, 10)]
+)
+def test_legacy_search_threshold_converts_on_read_and_write(legacy, expected):
+    profile = spec(min_score=legacy)
+    assert profile.min_cv_score == expected
+    assert "min_score" not in profile.model_dump()
+    assert spec(min_cv_score=7, min_score=legacy).min_cv_score == 7
+
+
 def vacancy(**changes):
     values = dict(
         source="Synthetic",
@@ -502,6 +512,7 @@ def test_preferences_api_isolated_and_validated(api_world):
         assert template.focus_qa_keywords and template.skill_keywords
         assert not template.candidate_locations and not template.excluded_title_keywords
         assert not template.working_languages and not template.exclude_entry_level
+        assert profile["min_cv_score"] == 4 and "min_score" not in profile
     assert "playwright" in catalog["items"]["qa_automation"]["skill_keywords"]
     assert "figma" in catalog["items"]["designer"]["skill_keywords"]
     assert not other.get("/api/search-profile/history").json()["items"]
@@ -556,6 +567,53 @@ def test_preferences_api_isolated_and_validated(api_world):
     assert len(other.get("/api/sources").json()["items"]) == 1
     assert other.request("DELETE", path, json={"expected_version": 2}).status_code == 204
     assert other.get(path + "/history").json()["items"][-1]["deleted"]
+
+
+def test_saved_legacy_threshold_is_projected_without_rewriting_the_revision(api_world):
+    _, member, app, _, owner_id = api_world
+    legacy = {"role_keywords": ["backend engineer"], "require_remote": True, "min_score": 75}
+    engine = app.state.database.engine
+    with engine.begin() as connection:
+        connection.execute(
+            s.search_profiles.insert().values(
+                id="legacy-search-threshold",
+                user_id=owner_id,
+                version=1,
+                active=True,
+                payload=legacy,
+            )
+        )
+
+    path = "/api/search-profile"
+    current = member.get(path).json()
+    assert current["version"] == 1 and current["profile"]["min_cv_score"] == 8
+    assert "min_score" not in current["profile"]
+    for projection in ("history", "versions"):
+        [revision] = member.get(f"{path}/{projection}").json()["items"]
+        assert revision["profile"] == {
+            "role_keywords": ["backend engineer"],
+            "require_remote": True,
+            "min_cv_score": 8,
+        }
+        assert revision["editable_profile"]["min_cv_score"] == 8
+
+    updated = member.put(
+        path,
+        json={
+            "expected_version": 1,
+            "profile": {**current["profile"], "min_cv_score": 6},
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.json()["profile"]["min_cv_score"] == 6
+    with engine.connect() as connection:
+        [old, new] = connection.execute(
+            s.search_profiles.select()
+            .where(s.search_profiles.c.user_id == owner_id)
+            .order_by(s.search_profiles.c.version)
+        ).mappings()
+    assert old["payload"] == legacy
+    assert new["payload"]["min_cv_score"] == 6 and "min_score" not in new["payload"]
 
 
 def test_working_language_profile_api_defaults_validates_and_versions(api_world):

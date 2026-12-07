@@ -26,6 +26,7 @@ from qa_job_bot.document_files import MAX_UPLOAD_BYTES, DocumentFileError, parse
 from qa_job_bot.document_policy import content_hash
 from qa_job_bot.form_validation import error_fields, field_error, validation_issue
 from qa_job_bot.maintenance import active as maintenance_active
+from qa_job_bot.matching import LEGACY_WEAK_MATCH_REASON
 from qa_job_bot.operations import ready
 from qa_job_bot.personal_files import allowed_file, checked_path, owner_root, private_directory
 from qa_job_bot.pg_database import Database
@@ -40,6 +41,13 @@ from qa_job_bot.web_store import StoreError, WebStore, digest, encode
 COOKIE = "qa_session"
 MAX_BODY = MAX_UPLOAD_BYTES + 1024 * 1024
 Text = Annotated[str, Field(min_length=1, max_length=120, strict=True)]
+
+
+def public_legacy_card(card: dict) -> None:
+    card.pop("score", None)
+    card["match_reasons"] = [
+        reason for reason in card["match_reasons"] if reason != LEGACY_WEAK_MATCH_REASON
+    ]
 
 
 class MaintenanceMode(Exception):
@@ -482,6 +490,7 @@ def create_app(
         if result["items"]:
             candidate = prepare_cv_match(store.active_cv_facts())
             for item in result["items"]:
+                public_legacy_card(item)
                 item["match_assessment"] = assess_cv_match(
                     item["title"], item.get("description", ""), candidate
                 )
@@ -489,7 +498,10 @@ def create_app(
 
     @app.patch("/api/jobs/{job_id}/state")
     def state(job_id: str, data: State, store: ScopedStore):
-        return store.change_state(job_id, data.model_dump(exclude_none=True))
+        card = store.change_state(job_id, data.model_dump(exclude_none=True))
+        if isinstance(store, WebStore):
+            public_legacy_card(card)
+        return card
 
     @app.post("/api/search-runs", status_code=202)
     def search(store: ScopedStore, data: Annotated[dict | None, Body()] = None):

@@ -100,7 +100,7 @@ def format_job(job: Job) -> str:
         f"<b>{escape(job.title)}</b>\n"
         f"{escape(job.company)}\n"
         f"📍 {escape(' · '.join(metadata))}{salary}\n"
-        f"🎯 {job.score}/100 — {escape(reasons)}\n"
+        f"🎯 {escape(reasons)}\n"
         f"Источник: {escape(job.source)}{review_notice}\n"
         f'<a href="{escape(job.url, quote=True)}">Открыть вакансию</a>'
     )
@@ -254,7 +254,6 @@ class TelegramBot:
         roles = ", ".join(self.profile.role_keywords[:8])
         text = (
             "<b>Активный профиль</b>\n"
-            f"Минимальный score: {self.profile.min_score}\n"
             "Формат: Remote; Hybrid — только Serbia\n"
             "География: Europe и CIS (включая Worldwide)\n"
             f"Основные роли: {escape(roles)}…\n\n"

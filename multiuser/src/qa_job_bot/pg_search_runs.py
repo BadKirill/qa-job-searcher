@@ -2,21 +2,26 @@ import copy
 from collections import Counter
 from dataclasses import replace
 from datetime import timedelta
+from functools import cache
+from math import inf
 from uuid import uuid4
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from qa_job_bot import pg_schema as s
+from qa_job_bot.cv_match import assess_cv_match, prepare_cv_match
+from qa_job_bot.matching import LEGACY_WEAK_MATCH_REASON
 from qa_job_bot.models import utcnow
 from qa_job_bot.pg_access import OwnedRepository, upsert
 from qa_job_bot.pg_jobs import PublicJobRepository, public_payload
 from qa_job_bot.posting_details import last_confirmed_posting, posting_observation_key
-from qa_job_bot.search_models import AGGREGATORS, SearchSpec
+from qa_job_bot.search_models import AGGREGATORS, SearchSpec, public_search_profile
 from qa_job_bot.search_pipeline import load_job, personal_match, source_key
 from qa_job_bot.source_catalog import source_queries
 from qa_job_bot.source_http import MAX_RUN_SOURCES
 from qa_job_bot.source_links import ATS_KINDS
+from qa_job_bot.utils import parse_datetime
 from qa_job_bot.web_store import StoreError, digest
 from qa_job_bot.work_time import display_work_time
 
@@ -32,7 +37,6 @@ def search_card(job, source, result, profile, day, freshness="fresh"):
         "location_status": result.location_status,
         "location_code": result.location_code,
         "work_time": display_work_time(job.description, profile.availability, day),
-        "score": result.score,
         "reasons": result.reasons,
     }
 
@@ -98,6 +102,8 @@ class PersonalSearchRuns(OwnedRepository):
             .first()
         )
         data = copy.deepcopy(row["payload"])
+        if criteria := data.get("inputs", {}).get("profile"):
+            data["inputs"]["profile"] = public_search_profile(criteria)
         source_inputs = {
             source["id"]: source for source in data.get("inputs", {}).get("sources", [])
         }
@@ -206,10 +212,36 @@ class PersonalSearchRuns(OwnedRepository):
         inputs = task["payload"]["search_inputs"]
         profile = SearchSpec.model_validate(inputs["profile"]).runtime()
         now = utcnow()
-        results = [
-            [personal_match(job, batch.source, profile, day=now.date()) for job in batch.jobs]
-            for batch in batches
-        ]
+        day = now.date()
+        candidate = prepare_cv_match(self.active_cv_facts())
+        candidate_available = bool(candidate.evidence)
+
+        @cache
+        def cv_score(title, description):
+            return (
+                assess_cv_match(
+                    title, description, candidate, day=day, target_roles=profile.role_keywords
+                )["score"]
+                or 0
+            )
+
+        def card_score(card):
+            job = card["job"]
+            return cv_score(job["title"], job.get("description", "")) if candidate_available else 0
+
+        def card_rank(card):
+            published_at = parse_datetime(card["job"].get("published_at"))
+            return -card_score(card), (-published_at.timestamp() if published_at else inf)
+
+        results = []
+        for batch in batches:
+            batch_results = []
+            for job in batch.jobs:
+                result = personal_match(job, batch.source, profile, day=day)
+                if result.accepted and candidate_available:
+                    cv_score(job.title, job.description)
+                batch_results.append(result)
+            results.append(batch_results)
         with self.write() as connection:
             live = (
                 connection.execute(
@@ -310,9 +342,8 @@ class PersonalSearchRuns(OwnedRepository):
                         rejected.setdefault(job.fingerprint, result.rejection)
                     if result.accepted:
                         card = search_card(job, info, result, profile, now.date())
-                        if (
-                            job.fingerprint not in matches
-                            or result.score > matches[job.fingerprint]["score"]
+                        if job.fingerprint not in matches or card_rank(card) < card_rank(
+                            matches[job.fingerprint]
                         ):
                             matches[job.fingerprint] = card
             sources.sort(key=lambda source: source_order[source["id"]])
@@ -340,7 +371,6 @@ class PersonalSearchRuns(OwnedRepository):
                 if result.accepted:
                     matches[job_id] = {
                         **old,
-                        "score": result.score,
                         "reasons": result.reasons,
                         "location_status": result.location_status,
                         "location_code": result.location_code,
@@ -355,25 +385,12 @@ class PersonalSearchRuns(OwnedRepository):
                 ):
                     source = source_map[provenance["id"]]
                     result = personal_match(job, source, profile, day=now.date())
-                    if result.accepted and (
-                        job_id not in matches or result.score > matches[job_id]["score"]
-                    ):
+                    if result.accepted:
                         freshness = "retained" if infos[source["id"]]["error"] else "unconfirmed"
-                        matches[job_id] = search_card(
-                            job, provenance, result, profile, now.date(), freshness
-                        )
-            ids = sorted(
-                matches,
-                key=lambda key: (
-                    -matches[key]["score"],
-                    -(
-                        load_job(matches[key]["job"]).published_at.timestamp()
-                        if load_job(matches[key]["job"]).published_at
-                        else 0
-                    ),
-                    key,
-                ),
-            )
+                        card = search_card(job, provenance, result, profile, day, freshness)
+                        if job_id not in matches or card_rank(card) < card_rank(matches[job_id]):
+                            matches[job_id] = card
+            ids = sorted(matches, key=lambda key: (*card_rank(matches[key]), key))
             rejected_counts = Counter(
                 reason for job_id, reason in rejected.items() if job_id not in matches
             )
@@ -388,6 +405,11 @@ class PersonalSearchRuns(OwnedRepository):
             )
             for position, job_id in enumerate(ids):
                 card = matches[job_id]
+                card.pop("score", None)
+                score = card_score(card)
+                card["reasons"] = [
+                    reason for reason in card["reasons"] if reason != LEGACY_WEAK_MATCH_REASON
+                ]
                 existing = connection.execute(
                     select(s.matches.c.job_id).where(
                         self.owned(s.matches), s.matches.c.job_id == job_id
@@ -400,7 +422,7 @@ class PersonalSearchRuns(OwnedRepository):
                         {
                             "user_id": self.user_id,
                             "job_id": job_id,
-                            "score": card["score"],
+                            "score": score,
                             "reasons": card["reasons"],
                             "location_status": card["location_status"],
                             "payload": card,
@@ -413,7 +435,7 @@ class PersonalSearchRuns(OwnedRepository):
                         run_id=task["id"],
                         job_id=job_id,
                         position=position,
-                        score=card["score"],
+                        score=score,
                         reasons=card["reasons"],
                         payload=card,
                     )

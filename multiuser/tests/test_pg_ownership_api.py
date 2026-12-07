@@ -1,4 +1,5 @@
 import hashlib
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -106,7 +107,7 @@ def test_cv_assessment_uses_current_confirmed_facts_for_each_owner(pg_store, tmp
         response = a.get("/api/jobs", params={"snapshot_id": original["snapshot_id"]})
         assert response.headers["Cache-Control"] == "no-store"
         card = response.json()["items"][0]
-        assert card["id"] == listing.fingerprint and card["score"] == 87
+        assert card["id"] == listing.fingerprint and "score" not in card
         assert card["match_assessment"]["score"] == 10
         blocks = {block["key"]: block for block in card["match_assessment"]["blocks"]}
         assert blocks["experience"]["score"] == 10
@@ -168,7 +169,7 @@ def test_cv_assessment_uses_active_role_and_frozen_role_for_history(pg_store, tm
         current = client.get("/api/jobs", params={"snapshot_id": before["snapshot_id"]}).json()
         [card] = current["items"]
         assert card["title"] == listing.title and card["id"] == original["id"]
-        assert card["score"] == original["score"]
+        assert "score" not in card and "score" not in original
         assert card["match_reasons"] == original["match_reasons"]
         assert card["match_assessment"]["target_role"] == "SDET"
         assert card["match_assessment"]["score"] == 8
@@ -193,6 +194,7 @@ def test_job_cards_assess_a_non_qa_alias_and_an_unlisted_profession(pg_store, tm
             "\n- Terraform\n- English B2"
         ),
         score=91,
+        published_at=datetime(2026, 11, 2, tzinfo=UTC),
     )
     coordinator = Job(
         "fixture",
@@ -205,6 +207,7 @@ def test_job_cards_assess_a_non_qa_alias_and_an_unlisted_profession(pg_store, tm
             "Requirements:\n- Vendor liaison\n- StudioFlow\nNice to have:\nSkills: SignalDesk"
         ),
         score=27,
+        published_at=datetime(2026, 11, 1, tzinfo=UTC),
     )
     pg_store.save_search_profile(
         SearchSpec(role_keywords=["sre", "creative production coordinator"]), 0
@@ -230,10 +233,8 @@ def test_job_cards_assess_a_non_qa_alias_and_an_unlisted_profession(pg_store, tm
     ) as client:
         sign_in(client)
         cards = client.get("/api/jobs").json()["items"]
-        assert [(card["id"], card["score"]) for card in cards] == [
-            (reliability.fingerprint, 91),
-            (coordinator.fingerprint, 27),
-        ]
+        assert [card["id"] for card in cards] == [reliability.fingerprint, coordinator.fingerprint]
+        assert all("score" not in card for card in cards)
         operations_fit, studio_fit = [card["match_assessment"] for card in cards]
         assert operations_fit["target_role"] == "Site Reliability Engineer"
         assert operations_fit["score"] == 10

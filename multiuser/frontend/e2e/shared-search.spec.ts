@@ -95,7 +95,7 @@ test("shared QA sources are available to both accounts and adding criteria widen
       headers: await headers(member),
       data: {
         expected_version: 0,
-        profile: { role_keywords: ["manual qa"], remote_place_ids: ["city:rs-belgrade"], min_score: 100 },
+        profile: { role_keywords: ["manual qa"], remote_place_ids: ["city:rs-belgrade"], min_cv_score: 10 },
       },
     });
     expect(profile.status()).toBe(200);

@@ -23,6 +23,7 @@ REQUIRED = {
     "availability.zone": "Укажите часовой пояс.",
 }
 NUMBERS = {
+    "min_cv_score": (1, 10),
     "min_score": (0, 100),
     "interval_seconds": (15, 1440),
     "search_slots": (1, 16),

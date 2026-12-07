@@ -164,6 +164,9 @@ def test_search_fields_and_cross_field_errors(api_world):
         ({"source_queries": [str(i) for i in range(9)]}, "source_queries", "Максимум 8 значений."),
         ({"workplace_types": []}, "workplace_types", "Выберите хотя бы один формат работы."),
         ({"working_languages": ["XX"]}, "working_languages", "Выберите русский или английский."),
+        ({"min_cv_score": 0}, "min_cv_score", "Введите целое число от 1 до 10."),
+        ({"min_cv_score": 11}, "min_cv_score", "Введите целое число от 1 до 10."),
+        ({"min_cv_score": 3.5}, "min_cv_score", "Введите целое число от 1 до 10."),
         ({"min_score": None}, "min_score", "Введите целое число от 0 до 100."),
         ({"min_score": 101}, "min_score", "Введите целое число от 0 до 100."),
         ({"min_score": 34.5}, "min_score", "Введите целое число от 0 до 100."),
@@ -223,7 +226,9 @@ def test_search_fields_and_cross_field_errors(api_world):
         "Введите имя варианта.",
     )
     assert member.get(url).json() == existing
-    assert member.put(url, json={**payload, "profile": {**original, "min_score": 0}}).is_success
+    saved = member.put(url, json={**payload, "profile": {**original, "min_score": 0}})
+    assert saved.is_success
+    assert saved.json()["profile"]["min_cv_score"] == 1
 
 
 def test_sources_and_csv_validation(api_world):

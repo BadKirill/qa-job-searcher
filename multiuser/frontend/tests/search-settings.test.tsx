@@ -240,8 +240,8 @@ test("fresh personal workspace protects a changed draft and saves a universal pr
   ])
     await user.click(screen.getByLabelText(name));
   await user.click(screen.getByLabelText("Удалённо"));
-  fireEvent.change(screen.getByLabelText("Отметка слабого совпадения"), {
-    target: { value: "60" },
+  fireEvent.change(screen.getByLabelText("Порог слабого совпадения с CV"), {
+    target: { value: "6" },
   });
   await user.click(
     screen.getByRole("button", { name: /^Сохранить$/ }),
@@ -252,7 +252,7 @@ test("fresh personal workspace protects a changed draft and saves a universal pr
     role_keywords: ["Backend Engineer", "software engineer"],
     source_queries: ["python"],
     workplace_types: ["hybrid", "on-site"],
-    min_score: 60,
+    min_cv_score: 6,
     exclude_entry_level: true,
   });
   expect(
@@ -300,6 +300,7 @@ test("examples fill a draft and history loads a saved revision without writing",
   await user.click(await screen.findByRole("button", { name: "Повторить загрузку версий" }));
   const previous = await screen.findByText("Версия 1 · используется в поиске");
   await user.click(previous);
+  expect(within(previous.closest("details")!).getByText("4 из 10")).toBeVisible();
   await user.click(within(previous.closest("details")!).getByRole("button", { name: "Редактировать эту версию" }));
   expect(roles).toHaveValue("brand designer");
   await waitFor(() => expect(roles).toHaveFocus());
@@ -727,7 +728,7 @@ test("a second example offers to keep the dirty editor and replaces it only afte
   const api = preferencesServer({ search_profile: {
     configured: true, version: 4, editor_version: 8, variant_id: "4", name: "Мои критерии",
     profile: { ...emptySearch, role_keywords: ["backend engineer"], working_languages: ["en"],
-      workplace_types: ["hybrid"], candidate_locations: ["belgrade"], min_score: 53,
+      workplace_types: ["hybrid"], candidate_locations: ["belgrade"], min_cv_score: 5,
       excluded_title_keywords: ["lead"], preferred_seniority: ["senior"], domain_keywords: ["fintech"],
       exclude_entry_level: true, allow_unknown_remote_location: true },
   } });
@@ -757,7 +758,7 @@ test("a second example offers to keep the dirty editor and replaces it only afte
     variant_id: "4", expected_version: 4, expected_editor_version: 8, create: false,
     profile: {
       source_queries: ["product designer"], working_languages: ["en"], workplace_types: ["hybrid"],
-      candidate_locations: ["belgrade"], min_score: 53, excluded_title_keywords: ["lead"],
+      candidate_locations: ["belgrade"], min_cv_score: 5, excluded_title_keywords: ["lead"],
       preferred_seniority: ["senior"], domain_keywords: ["fintech"], exclude_entry_level: true,
       },
   });
@@ -775,12 +776,12 @@ test("search checks criteria, score and incomplete place picks without saving th
     fill(name, "а".repeat(121));
   }
   fill("Запросы для сайтов вакансий", "один,два,три,четыре,пять,шесть,семь,восемь,девять");
-  fill("Отметка слабого совпадения", "");
+  fill("Порог слабого совпадения с CV", "11");
   fireEvent.click(save);
   expect(screen.getAllByText(/Каждое значение: от 1 до 120/)).toHaveLength(6);
   expect(screen.getByLabelText("Запросы для сайтов вакансий")).toHaveAccessibleDescription(/Максимум 8 значений/);
-  expect(screen.getByLabelText("Отметка слабого совпадения")).toHaveAccessibleDescription(/Введите целое число от 0 до 100/);
-  expect(screen.getByLabelText("Отметка слабого совпадения")).toHaveValue(null);
+  expect(screen.getByLabelText("Порог слабого совпадения с CV")).toHaveAccessibleDescription(/Введите целое число от 1 до 10/);
+  expect(screen.getByLabelText("Порог слабого совпадения с CV")).toHaveValue(11);
 
   fireEvent.click(screen.getByText("Часы доступности", { exact: true }));
   fireEvent.click(screen.getByLabelText("Учитывать часы доступности"));

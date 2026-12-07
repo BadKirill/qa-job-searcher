@@ -7,7 +7,7 @@ from qa_job_bot.config import SearchProfile, Settings
 from qa_job_bot.models import FetchReport, Job
 from qa_job_bot.repository import JobRepository
 from qa_job_bot.service import JobSearchService
-from qa_job_bot.telegram import TelegramAPI, TelegramBot
+from qa_job_bot.telegram import TelegramAPI, TelegramBot, format_job
 
 
 async def test_telegram_transport_error_does_not_expose_token() -> None:
@@ -81,3 +81,20 @@ async def test_alerts_on_reuses_recent_search_without_repeating_jobs(tmp_path: A
     assert len(fake_api.messages) == 1
     assert "дальше пришлю только новые" in fake_api.messages[0]
     assert repository.undelivered(123, [job], 10) == []
+
+
+def test_legacy_message_contains_search_reasons_without_the_old_score():
+    job = Job(
+        "Fixture",
+        "1",
+        "QA Engineer",
+        "Example",
+        "Europe",
+        "https://example.test/job",
+        score=80,
+        match_reasons=["роль: QA"],
+    )
+
+    message = format_job(job)
+    assert "роль: QA" in message
+    assert "/100" not in message

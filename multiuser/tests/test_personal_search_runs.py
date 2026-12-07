@@ -3,7 +3,7 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import httpx
@@ -14,7 +14,7 @@ from sqlalchemy import func, select, update
 from test_accounts import api_world as api_world
 
 from qa_job_bot import pg_schema as s
-from qa_job_bot.matching import match_job
+from qa_job_bot.matching import LEGACY_WEAK_MATCH_REASON, match_job
 from qa_job_bot.models import Job, utcnow
 from qa_job_bot.pg_jobs import PublicJobRepository
 from qa_job_bot.search_models import SearchSpec, SourceSpec
@@ -86,7 +86,8 @@ def test_raw_catalog_and_personal_matching_are_separate_and_do_not_mutate_input(
         )
         assert len(connection.execute(select(s.source_fetch_jobs)).all()) == 2
     rows = pg_store.list_jobs("active", 1)
-    assert rows["total"] == 1 and rows["items"][0]["score"] == 60
+    assert rows["total"] == 1 and "score" not in rows["items"][0]
+    assert "роль: backend engineer" in rows["items"][0]["match_reasons"]
     with pytest.raises(StoreError) as error:
         pg_store.get_job(rejected.fingerprint)
     assert error.value.status == 404
@@ -109,7 +110,9 @@ def test_two_users_have_independent_scores_cards_errors_revisions_and_states(pg_
     )
     b = other.list_jobs("active", 1)
     assert a["items"][0]["id"] == b["items"][0]["id"]
-    assert a["items"][0]["score"] == 63 and b["items"][0]["score"] == 60
+    assert "навыки: python" in a["items"][0]["match_reasons"]
+    assert "навыки: python" not in b["items"][0]["match_reasons"]
+    assert "score" not in a["items"][0] and "score" not in b["items"][0]
     assert pg_store.get_setting("revision") == revision
     again = pg_store.list_jobs("active", 1, a["snapshot_id"])
     assert again == a
@@ -126,6 +129,177 @@ def test_two_users_have_independent_scores_cards_errors_revisions_and_states(pg_
         with pytest.raises(StoreError) as error:
             action()
         assert error.value.status == 404
+
+
+def test_search_ranks_by_cv_and_keeps_threshold_and_snapshot_semantics(pg_store):
+    configure(pg_store, min_cv_score=9)
+    facts = [
+        {"id": "role", "kind": "role", "text": "Senior Backend Engineer"},
+        {"id": "language", "kind": "body", "text": "English B2"},
+        {"id": "private", "kind": "body", "text": "Private candidate detail"},
+    ]
+    template = pg_store.add_template({"facts": facts})
+    pg_store.activate_template(template["id"], None)
+    first_high = job(
+        1,
+        description="Requirements:\nEnglish B2 required",
+        published_at=datetime(2026, 11, 1, tzinfo=UTC),
+    )
+    second_high = replace(
+        first_high,
+        source_id="2",
+        company="Acme 2",
+        url="https://example.test/jobs/2",
+        published_at=datetime(2026, 11, 2, tzinfo=UTC),
+    )
+    low = job(
+        3,
+        description="Requirements:\nEnglish C2 required",
+        published_at=datetime(2026, 11, 3, tzinfo=UTC),
+    )
+    unscored = job(
+        4,
+        description="About the company and the role.",
+        published_at=datetime(2026, 11, 4, tzinfo=UTC),
+    )
+    jobs = [first_high, low, unscored, second_high]
+    run_id = complete(pg_store, jobs)
+    publication = pg_store.list_jobs("active", 1, include_cv_match=True)
+    expected_order = [row.fingerprint for row in (second_high, first_high, low, unscored)]
+    assert [row["id"] for row in publication["items"]] == expected_order
+    assert [row["match_assessment"]["score"] for row in publication["items"]] == [10, 10, 8, None]
+    assert [row["cv_match_below_threshold"] for row in publication["items"]] == [
+        False,
+        False,
+        True,
+        False,
+    ]
+
+    with pg_store.read() as connection:
+        rows = (
+            connection.execute(select(s.search_run_jobs).where(pg_store.owned(s.search_run_jobs)))
+            .mappings()
+            .all()
+        )
+        expected_scores = dict(zip(expected_order, [10, 10, 8, 0], strict=True))
+        assert {row["job_id"]: row["score"] for row in rows} == expected_scores
+        assert (
+            dict(
+                connection.execute(
+                    select(s.matches.c.job_id, s.matches.c.score).where(pg_store.owned(s.matches))
+                ).all()
+            )
+            == expected_scores
+        )
+        assert all(
+            not {"score", "match_assessment", "cv_match_below_threshold"} & row["payload"].keys()
+            and "Private candidate detail" not in str(row["payload"])
+            for row in rows
+        )
+
+    pg_store.save_search_profile(SearchSpec(role_keywords=["backend engineer"], min_cv_score=8), 1)
+    current = pg_store.list_jobs(
+        "active", 1, snapshot_id=publication["snapshot_id"], include_cv_match=True
+    )
+    historic = pg_store.list_jobs("active", 1, run_id=run_id, include_cv_match=True)
+    assert not current["items"][2]["cv_match_below_threshold"]
+    assert historic["items"][2]["cv_match_below_threshold"]
+    assert historic["search_run"]["inputs"]["profile"]["min_cv_score"] == 9
+
+    stronger = pg_store.add_template(
+        {"facts": [facts[0], {"id": "language", "kind": "body", "text": "English C2"}]}
+    )
+    pg_store.activate_template(stronger["id"], template["id"])
+    saved = pg_store.list_jobs(
+        "active", 1, snapshot_id=historic["snapshot_id"], include_cv_match=True
+    )
+    assert [row["id"] for row in saved["items"]] == expected_order
+    assert saved["items"][2]["match_assessment"]["score"] == 10
+    assert not saved["items"][2]["cv_match_below_threshold"]
+    complete(pg_store, jobs)
+    latest = pg_store.list_jobs("active", 1, include_cv_match=True)
+    assert [row["id"] for row in latest["items"]] == [
+        low.fingerprint,
+        second_high.fingerprint,
+        first_high.fingerprint,
+        unscored.fingerprint,
+    ]
+
+
+def test_search_without_confirmed_cv_ranks_by_date_and_does_not_flag_weak_fit(pg_store):
+    configure(pg_store, min_cv_score=10, skill_keywords=["python"])
+    pg_store.add_template({"facts": [{"id": "role", "kind": "body", "text": "Backend Engineer"}]})
+    older = job(1, published_at=datetime(2026, 11, 1, tzinfo=UTC), salary="$100k")
+    newer = job(
+        2,
+        description="Requirements:\nEnglish B2 required",
+        published_at=datetime(2026, 11, 2, tzinfo=UTC),
+    )
+    undated = job(3)
+    complete(pg_store, [older, undated, newer])
+    items = pg_store.list_jobs("active", 1, include_cv_match=True)["items"]
+    assert [row["id"] for row in items] == [
+        newer.fingerprint,
+        older.fingerprint,
+        undated.fingerprint,
+    ]
+    assert all(row["match_assessment"]["score"] is None for row in items)
+    assert all(not row["cv_match_below_threshold"] for row in items)
+
+
+def test_fallback_listing_orders_legacy_dates_safely(pg_store):
+    newer = job(
+        1, score=5, published_at=datetime(2026, 11, 1, 9, tzinfo=timezone(-timedelta(hours=2)))
+    )
+    older = job(2, score=70, published_at=datetime(2026, 11, 1, 10, tzinfo=UTC))
+    malformed = job(3, score=100)
+    pg_store.upsert_jobs([older, malformed, newer])
+    with pg_store.write() as connection:
+        connection.execute(
+            update(s.jobs)
+            .where(s.jobs.c.id == malformed.fingerprint)
+            .values(published_at="unknown")
+        )
+    items = pg_store.list_jobs("active", 1)["items"]
+    assert [item["id"] for item in items] == [
+        newer.fingerprint,
+        older.fingerprint,
+        malformed.fingerprint,
+    ]
+    assert all("score" not in item for item in items)
+
+
+def test_legacy_snapshot_replays_with_canonical_threshold_and_no_old_weak_reason(pg_store):
+    configure(pg_store)
+    run_id = complete(pg_store, [job(1), job(2)])
+    before = pg_store.list_jobs("active", 1, run_id=run_id)
+    snapshot_id = before["snapshot_id"]
+    with pg_store.write() as connection:
+        snapshot = connection.execute(
+            select(s.snapshots.c.payload).where(s.snapshots.c.id == snapshot_id)
+        ).scalar_one()
+        criteria = snapshot["search_run"]["inputs"]["profile"]
+        criteria.pop("min_cv_score")
+        criteria["min_score"] = 85
+        card = snapshot["cards"][before["items"][0]["id"]]
+        card["score"] = 61
+        card["reasons"].append(LEGACY_WEAK_MATCH_REASON)
+        connection.execute(
+            update(s.snapshots).where(s.snapshots.c.id == snapshot_id).values(payload=snapshot)
+        )
+    replay = pg_store.list_jobs("active", 1, snapshot_id=snapshot_id, include_cv_match=True)
+    criteria = replay["search_run"]["inputs"]["profile"]
+    assert criteria["min_cv_score"] == 9 and "min_score" not in criteria
+    assert [row["id"] for row in replay["items"]] == [row["id"] for row in before["items"]]
+    assert all(
+        "score" not in row and LEGACY_WEAK_MATCH_REASON not in row["match_reasons"]
+        for row in replay["items"]
+    )
+    with pg_store.read() as connection:
+        stored = connection.execute(
+            select(s.snapshots.c.payload).where(s.snapshots.c.id == snapshot_id)
+        ).scalar_one()
+    assert stored == snapshot
 
 
 def test_working_language_filters_fresh_and_retained_jobs_with_saved_profile(pg_store):
@@ -168,7 +342,7 @@ def test_working_language_filters_fresh_and_retained_jobs_with_saved_profile(pg_
         russian_company.description,
         unknown.description,
     }
-    assert all(row["score"] == 60 for row in items)
+    assert all("score" not in row for row in items)
     assert pg_store.list_jobs("active", 1, run_id=first)["total"] == 4
 
 
@@ -495,7 +669,14 @@ def test_upgrade_five_freezes_existing_cards_and_snapshots(pg_store):
     other.upsert_jobs([job(description="Changed after migration.")])
     restored = pg_store.list_jobs("active", 1, snap["snapshot_id"])
     assert restored["items"][0]["description"] == raw.description
-    assert restored["items"][0]["score"] == 72
+    assert "score" not in restored["items"][0]
+    with pg_store.read() as connection:
+        assert (
+            connection.execute(
+                select(s.matches.c.score).where(pg_store.owned(s.matches))
+            ).scalar_one()
+            == 72
+        )
 
 
 def test_invalid_completion_batches_and_wrong_task_inputs_are_rejected(pg_store):
@@ -634,7 +815,9 @@ def test_duplicate_public_jobs_and_local_tags_produce_one_personal_result(pg_sto
     task = started(pg_store)
     assert pg_store.complete_search(task, "worker", [batch(task, [job(), job()])])
     result = pg_store.list_jobs("active", 1)
-    assert result["total"] == 1 and result["items"][0]["score"] == 63
+    assert result["total"] == 1
+    assert "навыки: local priority" in result["items"][0]["match_reasons"]
+    assert "score" not in result["items"][0]
     with pg_store.read() as connection:
         assert len(connection.execute(select(s.source_fetch_jobs)).all()) == 1
         assert connection.execute(select(s.jobs.c.payload)).scalar()["tags"] == []
