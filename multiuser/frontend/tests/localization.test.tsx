@@ -21,8 +21,8 @@ it("keeps untranslated data intact and formats dynamic validation in the selecte
   expect(translate("en", "Минимум 12 символов.")).toBe("Use at least 12 characters.");
   expect(translate("en", "Максимум 256 символов.")).toBe("Use up to 256 characters.");
   expect(translate("en", "Максимум 8 значений.")).toBe("Enter up to 8 values.");
-  expect(translate("en", "Введите целое число от 0 до 100.")).toBe("Enter a whole number between 0 and 100.");
-  expect(translate("ru", "Введите целое число от 0 до 100.")).toBe("Введите целое число от 0 до 100.");
+  expect(translate("en", "Введите целое число от 1 до 10.")).toBe("Enter a whole number between 1 and 10.");
+  expect(translate("ru", "Введите целое число от 1 до 10.")).toBe("Введите целое число от 1 до 10.");
   expect(translate("en", "роль: qa engineer")).toBe("Role: qa engineer");
   expect(translate("en", "Именованная компания")).toBe("Именованная компания");
   expect(translate("en", "toString")).toBe("toString");

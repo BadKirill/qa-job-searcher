@@ -46,7 +46,14 @@ test("private access, pagination, applied and archive survive browser reload", a
   const firstPage = await page.request.get("/api/jobs");
   expect(firstPage.ok()).toBe(true);
   const { items } = await firstPage.json();
-  expect(items.slice(0, 3).map(({ score }: { score: number }) => score)).toEqual([99, 98, 97]);
+  expect(items.slice(0, 3).map(({ title }: { title: string }) => title)).toEqual([
+    "Blocked QA Engineer", "Unavailable QA Engineer", "Senior QA Engineer 03",
+  ]);
+  for (const item of items) {
+    expect(item).not.toHaveProperty("score");
+    expect(item.match_assessment.score).toBeNull();
+    expect(item.match_reasons).toEqual(["QA role", "Remote Europe"]);
+  }
   const rankedCard = page.getByRole("article", { name: "Senior QA Engineer 03" });
   await expect(rankedCard.getByText("97/100", { exact: true })).toHaveCount(0);
   await expect(rankedCard.getByText("QA role")).toBeVisible();

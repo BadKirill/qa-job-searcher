@@ -132,10 +132,11 @@ test("mandatory requirements without evidence are displayed separately from conf
 });
 
 test("an assessed role alone is visible without a total score or formula", async () => {
-  render(<JobMatch hasTemplate assessment={{ score: null, blocks: [
+  render(<JobMatch hasTemplate belowThreshold assessment={{ score: null, blocks: [
     { key: "role", score: 10, cv: ["QA Engineer"], vacancy: ["QA Engineer"], explanation: "Совпадает по роли" },
   ] }} />);
   expect(screen.getByText("Оценена только роль")).toBeVisible();
+  expect(screen.queryByText("Ниже вашего порога")).not.toBeInTheDocument();
   expect(screen.getByRole("img", { name: "Недостаточно данных" })).toHaveTextContent("—");
   await userEvent.click(screen.getByRole("button", { name: "Показать оценку по блокам" }));
   expect(screen.getByText(/Оценка роли показана отдельно/)).toBeVisible();
@@ -151,16 +152,18 @@ test("localizes the CV match explanation and preserves the original evidence", a
       explanation: "Оценивается выбранная роль «QA Engineer». Подтверждена та же должность.",
     },
     {
-      key: "skills", score: 6, cv: ["Тестировал API"], vacancy: ["Опыт тестирования API и Selenium"],
+      key: "skills", score: 6, required_status: "below", cv: ["Тестировал API"], vacancy: ["Опыт тестирования API и Selenium"],
       explanation: "Полностью подтверждено 1 из 2 групп навыков (обязательных). С учётом частичных совпадений зачтено 1.25 групп.",
     },
   ] };
   render(
     <LocaleContext.Provider value={{ locale: "en", t: translate.bind(null, "en") }}>
-      <JobMatch hasTemplate assessment={assessment} />
+      <JobMatch hasTemplate belowThreshold assessment={assessment} />
     </LocaleContext.Provider>,
   );
 
+  expect(screen.getByText("Some required qualifications are unmet")).toBeVisible();
+  expect(screen.getByText("Below your threshold")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Show score breakdown" }));
   const role = screen.getByRole("region", { name: "Role" });
   expect(within(role).getByText("Target role: QA Engineer")).toBeVisible();

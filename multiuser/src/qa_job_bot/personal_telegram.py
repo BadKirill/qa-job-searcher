@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from qa_job_bot import pg_schema as s
 from qa_job_bot.accounts import normalize_login
+from qa_job_bot.cv_match import assess_cv_match, prepare_cv_match
 from qa_job_bot.maintenance import active as maintenance_active
 from qa_job_bot.openai_config import private_text
 from qa_job_bot.operations import ready, supervised
@@ -207,6 +208,11 @@ class PersonalTelegram:
 
     async def deliver(self, chat_id, store, only_new=True):
         identifiers = store.get_setting("current_jobs", [])
+        if not identifiers:
+            return 0
+        candidate = prepare_cv_match(store.active_cv_facts())
+        profile = store.preferences()["search_profile"]["profile"] or {}
+        target_roles = profile.get("role_keywords", ())
         with store.read() as connection:
             delivered = set(
                 connection.execute(
@@ -232,6 +238,11 @@ class PersonalTelegram:
             job = store.get_job(job_id)
             if job["applied_at"] or job["archived_at"]:
                 continue
+            assessment = assess_cv_match(
+                job["title"], job.get("description", ""), candidate, target_roles=target_roles
+            )
+            score = assessment["score"]
+            fit = "—" if score is None else f"{score}/10"
             url = job["url"]
             link = (
                 f'<a href="{escape(url, quote=True)}">Открыть вакансию</a>'
@@ -241,7 +252,7 @@ class PersonalTelegram:
             await self.send(
                 chat_id,
                 f"<b>{escape(job['title'])}</b>\n{escape(job['company'])}\n"
-                f"{escape(job['location'])}\nРейтинг: {job['score']}/100\n{link}",
+                f"{escape(job['location'])}\nСовпадение с CV: {fit}\n{link}",
                 store.user_id,
             )
             self.acknowledge(store, chat_id, [job_id])

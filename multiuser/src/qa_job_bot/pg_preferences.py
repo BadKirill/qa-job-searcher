@@ -11,6 +11,7 @@ from qa_job_bot.search_models import (
     FIXED_SOURCES,
     SearchSpec,
     SourceSpec,
+    public_search_profile,
     source_identity,
     universal_profile,
 )
@@ -100,7 +101,7 @@ class PersonalPreferences(OwnedRepository):
             "deleted": named.get("deleted", False),
             "preset_id": metadata.get("presets", {}).get(str(version)),
             "created_at": row["created_at"].isoformat(),
-            "profile": row["payload"],
+            "profile": public_search_profile(row["payload"]),
             "editable_profile": universal_profile(row["payload"]),
         }
 

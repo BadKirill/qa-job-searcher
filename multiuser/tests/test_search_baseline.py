@@ -62,7 +62,10 @@ async def test_baseline_search_survives_storage_and_api_round_trip(tmp_path, pro
         for saved in payload["items"]:
             original = next(job for job in report.jobs if job.source_id == saved["source_id"])
             assert saved["id"] == original.fingerprint
-            assert saved["score"] == original.score
+            assert reopened.get_job(original.fingerprint)["score"] == original.score
+            assert "score" not in saved
+            assert saved["match_assessment"]["score"] is None
+            assert not saved.get("cv_match_below_threshold")
             assert saved["match_reasons"] == original.match_reasons
         selected = payload["items"][0]["id"]
         assert (

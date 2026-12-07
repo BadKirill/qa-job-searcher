@@ -154,8 +154,11 @@ def test_shared_job_content_has_independent_scores_states_and_revisions(pg_store
     assert error.value.status == 404
     job_b = replace(job_a, score=25, match_reasons=["another preference"])
     assert b.upsert_jobs([job_b]) == set()
-    assert a.get_job(job_a.fingerprint)["score"] == 80
-    assert b.get_job(job_a.fingerprint)["score"] == 25
+    assert "score" not in a.get_job(job_a.fingerprint)
+    assert "score" not in b.get_job(job_a.fingerprint)
+    with a.database.transaction() as connection:
+        scores = dict(connection.execute(select(s.matches.c.user_id, s.matches.c.score)).all())
+    assert scores == {a.user_id: 80, b.user_id: 25}
     a.change_state(job_a.fingerprint, {"applied": True, "archived": True})
     assert b.get_job(job_a.fingerprint)["applied_at"] is None
     assert b.get_setting("revision", 0) == 0

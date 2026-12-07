@@ -82,6 +82,25 @@ class Availability(StrictInput):
         return self
 
 
+DEFAULT_MIN_CV_SCORE = 4
+
+
+def cv_threshold_from_legacy_score(value: int) -> int:
+    return max(1, min(10, (value + 5) // 10))
+
+
+def public_search_profile(data):
+    profile = dict(data)
+    legacy_score = profile.pop("min_score", None)
+    if "min_cv_score" not in profile:
+        profile["min_cv_score"] = (
+            DEFAULT_MIN_CV_SCORE
+            if legacy_score is None
+            else cv_threshold_from_legacy_score(legacy_score)
+        )
+    return profile
+
+
 class SearchSpec(StrictInput):
     remote_place_ids: Terms | None = None
     hybrid_place_ids: Terms | None = None
@@ -108,7 +127,8 @@ class SearchSpec(StrictInput):
     exclude_entry_level: bool = False
     qa_title_fallback: bool = False
     allow_unknown_remote_location: bool = False
-    min_score: Annotated[int, Field(ge=0, le=100)] = 35
+    min_cv_score: Annotated[int, Field(ge=1, le=10)] = DEFAULT_MIN_CV_SCORE
+    min_score: Annotated[int, Field(ge=0, le=100, exclude=True)] = 35
     matching_mode: Literal["universal"] = "universal"
 
     @field_validator(
@@ -175,8 +195,14 @@ class SearchSpec(StrictInput):
     def languages(cls, values):
         return sorted(set(values))
 
+    @model_validator(mode="after")
+    def convert_legacy_threshold(self):
+        if "min_score" in self.model_fields_set and "min_cv_score" not in self.model_fields_set:
+            self.min_cv_score = cv_threshold_from_legacy_score(self.min_score)
+        return self
+
     def runtime(self):
-        data = self.model_dump()
+        data = self.model_dump(exclude={"min_cv_score"})
         return SearchProfile(
             **{
                 key: tuple(value) if isinstance(value, list) else value
@@ -297,6 +323,8 @@ def universal_profile(data):
         candidate_locations=["serbia", "belgrade", "сербия", "белград"],
     )
     result.pop("require_remote")
+    if "min_cv_score" in data:
+        result["min_cv_score"] = data["min_cv_score"]
     return SearchSpec.model_validate(
         {key: list(value) if isinstance(value, tuple) else value for key, value in result.items()}
     ).model_dump()

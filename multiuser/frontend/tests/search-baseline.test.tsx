@@ -11,7 +11,6 @@ it.each(baseline.cases.filter((item) => item.baseline.accepted))(
         job={makeJob(item.id, {
           ...item.job,
           url: `https://example.com/baseline/${item.id}`,
-          score: 75,
           match_reasons: [`роль: ${item.profile}`],
           salary: null,
           details: {
@@ -32,7 +31,6 @@ it.each(baseline.cases.filter((item) => item.baseline.accepted))(
     );
     expect(screen.getByRole("article", { name: item.job.title })).toBeVisible();
     expect(screen.getByText(item.job.location)).toBeVisible();
-    expect(screen.queryByText("75/100")).not.toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Недостаточно данных" })).toBeVisible();
     expect(screen.getByText(`роль: ${item.profile}`)).toBeVisible();
     expect(screen.queryByText("English B2")).not.toBeInTheDocument();

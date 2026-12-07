@@ -120,9 +120,9 @@ export type Job = {
   url: string;
   description: string;
   salary: string | null;
-  score: number;
   match_reasons: string[];
   match_assessment?: JobMatchAssessment;
+  cv_match_below_threshold?: boolean;
   published_at: string | null;
   updated_at?: string | null;
   last_seen_at?: string | null;

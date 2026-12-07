@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from uuid import uuid4
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import DateTime, case, delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from qa_job_bot import pg_schema as s
@@ -14,6 +14,7 @@ from qa_job_bot.cv_match import assess_cv_match, prepare_cv_match
 from qa_job_bot.geography import mentioned_places
 from qa_job_bot.job_details import extract_details
 from qa_job_bot.job_language import language_display
+from qa_job_bot.matching import LEGACY_WEAK_MATCH_REASON
 from qa_job_bot.models import canonical_text, utcnow
 from qa_job_bot.pg_access import OwnedRepository, upsert
 from qa_job_bot.posting_details import (
@@ -23,6 +24,7 @@ from qa_job_bot.posting_details import (
 )
 from qa_job_bot.posting_summary import posting_summary
 from qa_job_bot.repository import JobRepository
+from qa_job_bot.search_models import public_search_profile
 from qa_job_bot.source_links import ATS_KINDS, known_posting_link
 from qa_job_bot.sources.telegram_channel import is_telegram_vacancy
 from qa_job_bot.web_store import StoreError, digest
@@ -290,10 +292,13 @@ class PersonalJobs(OwnedRepository):
             checked_on = datetime.fromisoformat(run["created_at"]) if run else row["last_seen_at"]
             work_time = display_work_time(description, availability, checked_on.date())
         return {
-            **job,
+            **{field: content for field, content in job.items() if field != "score"},
             "id": row["id"],
-            "score": card.get("score", row["score"]),
-            "match_reasons": card.get("reasons", row["reasons"]),
+            "match_reasons": [
+                reason
+                for reason in card.get("reasons", row["reasons"])
+                if reason != LEGACY_WEAK_MATCH_REASON
+            ],
             "location_status": card.get("location_status", row["location_status"]),
             "location_code": card.get("location_code"),
             "work_time": work_time,
@@ -382,6 +387,9 @@ class PersonalJobs(OwnedRepository):
                     raise StoreError("Снимок относится к другому поиску.", 409)
                 ids, snapshot_at = snapshot["job_ids"], snapshot["snapshot_at"]
                 frozen = snapshot["payload"]
+                snapshot_inputs = (frozen.get("search_run") or {}).get("inputs", {})
+                if criteria := snapshot_inputs.get("profile"):
+                    snapshot_inputs["profile"] = public_search_profile(criteria)
             else:
                 selected_run = run_id or self.setting(connection, "current_search_run")
                 run_metadata = None
@@ -401,11 +409,7 @@ class PersonalJobs(OwnedRepository):
                         .all()
                     )
                     cards = {
-                        row["job_id"]: {
-                            **row["payload"],
-                            "score": row["score"],
-                            "reasons": row["reasons"],
-                        }
+                        row["job_id"]: {**row["payload"], "reasons": row["reasons"]}
                         for row in entries
                     }
                     if run_id:
@@ -413,11 +417,20 @@ class PersonalJobs(OwnedRepository):
                             card["historical"] = True
                     ids = list(cards)
                 else:
+                    published_at = case(
+                        (
+                            func.pg_input_is_valid(
+                                s.jobs.c.published_at, "timestamp with time zone"
+                            ),
+                            s.jobs.c.published_at.cast(DateTime(timezone=True)),
+                        )
+                    )
                     ids = list(
                         connection.execute(
                             select(s.matches.c.job_id)
+                            .join(s.jobs, s.jobs.c.id == s.matches.c.job_id)
                             .where(self.owned(s.matches))
-                            .order_by(s.matches.c.score.desc(), s.matches.c.job_id)
+                            .order_by(published_at.desc().nulls_last(), s.matches.c.job_id)
                         )
                         .scalars()
                         .all()
@@ -449,9 +462,9 @@ class PersonalJobs(OwnedRepository):
                         cards[key] = {
                             **row["personal_payload"],
                             "job": row["payload"],
-                            "score": row["score"],
                             "reasons": row["reasons"],
                         }
+                    cards[key].pop("score", None)
                 frozen = {
                     "cards": cards,
                     "run_id": selected_run,
@@ -550,17 +563,19 @@ class PersonalJobs(OwnedRepository):
                 for key in selected[(page - 1) * 10 : page * 10]
             ]
         if include_cv_match and items:
-            historical_roles = (
-                (inputs.get("profile") or {}).get("role_keywords")
-                if run_id or frozen.get("historical")
-                else None
-            )
-            target_roles = historical_roles or (profile["profile"] or {}).get("role_keywords", ())
+            current_profile = profile["profile"] or {}
+            historical = run_id or frozen.get("historical")
+            ranking_profile = (inputs.get("profile") if historical else None) or current_profile
+            target_roles = ranking_profile.get("role_keywords", ())
+            threshold = public_search_profile(ranking_profile)["min_cv_score"]
             candidate = prepare_cv_match(self.active_cv_facts())
             for item in items:
-                item["match_assessment"] = assess_cv_match(
+                assessment = assess_cv_match(
                     item["title"], item.get("description", ""), candidate, target_roles=target_roles
                 )
+                item["match_assessment"] = assessment
+                score = assessment["score"]
+                item["cv_match_below_threshold"] = score is not None and score < threshold
         return {
             "items": items,
             "search_run": frozen.get("search_run"),

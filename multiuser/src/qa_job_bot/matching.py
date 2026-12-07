@@ -17,6 +17,8 @@ from qa_job_bot.qa_skills import (
     skill_segments,
 )
 
+LEGACY_WEAK_MATCH_REASON = "слабое совпадение по критериям"
+
 REMOTE_WORDS = (
     "remote",
     "distributed",
@@ -962,7 +964,7 @@ def match_job(job: Job, profile: SearchProfile, *, day=None) -> MatchResult:
 
     score = min(score, 100)
     if universal and score < profile.min_score:
-        reasons.append("слабое совпадение по критериям")
+        reasons.append(LEGACY_WEAK_MATCH_REASON)
     accepted = universal or score >= profile.min_score
     return MatchResult(
         accepted, score, reasons, location_status, location_code, None if accepted else "score"

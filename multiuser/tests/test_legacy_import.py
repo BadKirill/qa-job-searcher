@@ -71,7 +71,7 @@ def test_restore_preserves_history_files_proofs_and_private_configuration(
             if original != legacy["jobs"][0]
             else {"applied_at": None, "archived_at": None}
         )
-        assert current["id"] == original.fingerprint and current["score"] == original.score
+        assert current["id"] == original.fingerprint and "score" not in current
         assert current["applied_at"] == old["applied_at"]
         assert current["archived_at"] == old["archived_at"]
     current_template = store.template(legacy["template"]["id"])
@@ -103,6 +103,11 @@ def test_restore_preserves_history_files_proofs_and_private_configuration(
         assert sha256((target / entry["path"]).read_bytes()) == entry["sha256"]
     assert not (target / "setup-token").exists() and not (target / ".env").exists()
     with pg_database.engine.connect() as connection:
+        assert dict(
+            connection.execute(
+                select(s.matches.c.job_id, s.matches.c.score).where(s.matches.c.user_id == user_id)
+            ).all()
+        ) == {original.fingerprint: original.score for original in legacy["jobs"]}
         assert connection.execute(select(s.user_sources.c.user_id)).scalars().all() == [user_id] * 7
         assert connection.execute(select(s.search_profiles.c.payload)).scalar_one()[
             "role_keywords"
@@ -513,7 +518,17 @@ def test_identical_public_jobs_are_reused_and_check_detects_conflicts(
     assert report["reused_public_jobs"] == 1 and count(pg_database, s.jobs) == 1
     report = restore(legacy, pg_database, user_id, tmp_path / "target")
     assert report["reused_public_jobs"] == 1 and count(pg_database, s.jobs) == 4
-    assert other.get_job(legacy["jobs"][0].fingerprint)["score"] == 90
+    imported_id = legacy["jobs"][0].fingerprint
+    assert "score" not in other.get_job(imported_id)
+    with other.read() as connection:
+        assert (
+            connection.execute(
+                select(s.matches.c.score).where(
+                    other.owned(s.matches), s.matches.c.job_id == imported_id
+                )
+            ).scalar_one()
+            == 90
+        )
 
 
 @pytest.mark.parametrize(

@@ -49,7 +49,6 @@ export function makeJob(id = "job-1", overrides: Partial<Job> = {}): Job {
     url: "https://example.com/jobs/qa",
     description: "Build reliable products.",
     salary: "€ 4,000 – 5,000 / month",
-    score: 12,
     match_reasons: ["роль: qa engineer", "подходит по географии"],
     published_at: "2026-10-02",
     applied_at: null,

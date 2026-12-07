@@ -524,7 +524,7 @@ export function JobCard({
           </button>
         )}
       </footer>
-      <JobMatch assessment={job.match_assessment} hasTemplate={hasTemplate}>
+      <JobMatch assessment={job.match_assessment} hasTemplate={hasTemplate} belowThreshold={job.cv_match_below_threshold}>
         {!!cvFacts?.length && (job.details.requirements.length > 0 || !!job.details.preferred_requirements?.length)
           && <CvComparison job={job} facts={cvFacts} />}
       </JobMatch>

@@ -110,10 +110,12 @@ def test_preset_survives_edit_and_deleting_last_version_keeps_run(api_world):
             "expected_version": first["version"],
             "expected_editor_version": first["editor_version"],
             "variant_id": first["variant_id"],
-            "profile": {**spec, "min_score": 60},
+            "profile": {**spec, "min_cv_score": 6},
         },
     ).json()
-    assert member.get(path).json()["preset_id"] == "designer"
+    current_profile = member.get(path).json()
+    assert current_profile["preset_id"] == "designer"
+    assert current_profile["profile"]["min_cv_score"] == 6
     [current] = member.get(path + "/versions").json()["items"]
     assert current["active"] and current["version"] == edited["version"]
     deleted = member.post(
