@@ -1886,24 +1886,40 @@ test("layout stays aligned across workspace pages and viewport sizes", async ({ 
     async function contained(target: Page) {
       await expectReadableColors(target);
       await expectLayoutIntegrity(target);
-      const sizes = await target.evaluate(() => ({
-        width: document.documentElement.clientWidth,
-        content: document.documentElement.scrollWidth,
-      }));
-      expect(sizes.content).toBeLessThanOrEqual(sizes.width + 1);
-      for (const panel of await target.locator(".search-settings fieldset").all()) {
-        if (!(await panel.isVisible())) continue;
-        const panelBox = await panel.boundingBox();
-        const titleBox = await panel.locator(":scope > legend").boundingBox();
-        expect(titleBox!.y - panelBox!.y).toBeGreaterThanOrEqual(16);
-        expect(titleBox!.x - panelBox!.x).toBeGreaterThanOrEqual(16);
-        expect(titleBox!.x + titleBox!.width).toBeLessThanOrEqual(panelBox!.x + panelBox!.width - 16);
+      const { width, content, fieldsets, controls } = await target.evaluate(() => {
+        function visibleBounds(element: Element) {
+          const { x, y, width, height } = element.getBoundingClientRect();
+          if (!width || !height || getComputedStyle(element).visibility !== "visible") return null;
+          return { x, y, width };
+        }
+
+        const fieldsets = Array.from(document.querySelectorAll(".search-settings fieldset"))
+          .flatMap((panel) => {
+            const panelBox = visibleBounds(panel);
+            if (!panelBox) return [];
+            const legend = panel.querySelector(":scope > legend");
+            return [{ panelBox, titleBox: legend && visibleBounds(legend) }];
+          });
+        const controls = Array.from(document.querySelectorAll(
+          "input:not([type=hidden]):not([type=file]), select, textarea",
+        )).map(visibleBounds).filter((bounds) => bounds !== null);
+        return {
+          width: document.documentElement.clientWidth,
+          content: document.documentElement.scrollWidth,
+          fieldsets,
+          controls,
+        };
+      });
+      expect(content).toBeLessThanOrEqual(width + 1);
+      for (const { panelBox, titleBox } of fieldsets) {
+        expect(titleBox).not.toBeNull();
+        expect(titleBox!.y - panelBox.y).toBeGreaterThanOrEqual(16);
+        expect(titleBox!.x - panelBox.x).toBeGreaterThanOrEqual(16);
+        expect(titleBox!.x + titleBox!.width).toBeLessThanOrEqual(panelBox.x + panelBox.width - 16);
       }
-      for (const element of await target.locator("input:not([type=hidden]):not([type=file]), select, textarea").all()) {
-        if (!(await element.isVisible())) continue;
-        const bounds = await element.boundingBox();
-        expect(bounds!.x).toBeGreaterThanOrEqual(0);
-        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(sizes.width + 1);
+      for (const bounds of controls) {
+        expect(bounds.x).toBeGreaterThanOrEqual(0);
+        expect(bounds.x + bounds.width).toBeLessThanOrEqual(width + 1);
       }
     }
     for (const width of widths) {
