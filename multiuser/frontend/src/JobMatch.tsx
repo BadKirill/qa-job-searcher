@@ -70,11 +70,16 @@ function Evidence({ label, entries, empty }: { label: string; entries: string[];
   );
 }
 
-function MatchBlock({ block, headingId }: { block: JobMatchBlock; headingId: string }) {
+function MatchBlock({ block, headingId, targetRole }: {
+  block: JobMatchBlock;
+  headingId: string;
+  targetRole?: string | null;
+}) {
   return (
     <section className="job-fit-block" aria-labelledby={headingId}>
       <div className="job-fit-block-heading">
         <h3 id={headingId}>{blockLabels[block.key]}</h3>
+        {targetRole && <p className="job-fit-target">Целевая роль: {targetRole}</p>}
         {block.required_status && <p className="job-fit-requirement" data-requirement={block.required_status}>
           {blockRequirementLabels[block.required_status]}
         </p>}
@@ -146,7 +151,12 @@ export function JobMatch({ assessment, hasTemplate, children }: {
                 : roleOnly ? "Оценка роли показана отдельно. Для общего балла нужны данные по требованиям вакансии."
                   : "Общий балл появится, когда будет достаточно данных для сравнения."}</p>}
           </div>
-          {blocks.map((block) => <MatchBlock key={block.key} block={block} headingId={`${panelId}-${block.key}`} />)}
+          {blocks.map((block) => <MatchBlock
+            key={block.key}
+            block={block}
+            headingId={`${panelId}-${block.key}`}
+            targetRole={block.key === "role" ? assessment?.target_role : null}
+          />)}
           {unchecked.length > 0 && <section className="job-fit-unchecked" aria-labelledby={`${panelId}-unchecked`}>
             <h3 id={`${panelId}-unchecked`}>Требования для ручной проверки</h3>
             <ul>{unchecked.map((requirement) => <li key={requirement}>{requirement}</li>)}</ul>

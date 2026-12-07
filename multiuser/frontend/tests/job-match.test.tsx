@@ -70,6 +70,23 @@ test("shows what is needed when a vacancy has no numerical assessment", async ()
   expect(screen.getByText(/Общий балл появится/)).toBeVisible();
 });
 
+test("shows the target role with the original vacancy title and CV evidence", async () => {
+  const assessment: JobMatchAssessment = { score: 8, target_role: "SDET", blocks: [
+    { key: "role", score: 8, cv: ["QA Automation Engineer"], vacancy: ["SDET / Backend Engineer"], explanation: "Близкая роль" },
+    { key: "skills", score: 8, cv: ["Playwright"], vacancy: ["Playwright"], explanation: "Подтверждён навык" },
+  ] };
+  const { rerender } = render(<JobMatch hasTemplate assessment={assessment} />);
+  await userEvent.click(screen.getByRole("button", { name: "Показать оценку по блокам" }));
+  const role = screen.getByRole("region", { name: "Роль" });
+  expect(within(role).getByText("Целевая роль: SDET")).toBeVisible();
+  expect(within(role).getByText("В вашем CV").nextElementSibling).toHaveTextContent("QA Automation Engineer");
+  expect(within(role).getByText("В вакансии").nextElementSibling).toHaveTextContent("SDET / Backend Engineer");
+  expect(within(screen.getByRole("region", { name: "Навыки" })).queryByText(/Целевая роль/)).not.toBeInTheDocument();
+
+  rerender(<JobMatch hasTemplate assessment={{ ...assessment, target_role: null }} />);
+  expect(within(role).queryByText(/Целевая роль/)).not.toBeInTheDocument();
+});
+
 test("an unmet mandatory requirement takes precedence over a rounded 10", async () => {
   const assessment: JobMatchAssessment = { score: 10, blocks: [
     { key: "role", score: 10, cv: ["QA Engineer"], vacancy: ["QA Engineer"], explanation: "Совпадает по роли" },

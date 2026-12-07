@@ -4,7 +4,9 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from pg_fixtures import personal_store
 
-from qa_job_bot.models import Job
+from qa_job_bot.models import Job, utcnow
+from qa_job_bot.search_models import SearchSpec, SourceSpec
+from qa_job_bot.search_pipeline import SourceBatch
 from qa_job_bot.web import create_app
 from qa_job_bot.web_security import WebSettings
 from qa_job_bot.web_store import WebStore
@@ -26,7 +28,7 @@ def test_legacy_sqlite_job_cards_show_current_cv_assessment(tmp_path):
     store = WebStore(tmp_path / "jobs.sqlite3")
     settings = WebSettings(tmp_path, ("http://testserver",))
     listing = Job("fixture", "qa", "QA Engineer", "Example", "Europe", "https://example.com/qa")
-    languages = "Languages: English (Professional) - Spanish (Native) - French (Elementary)"
+    languages = "Languages: English (Professional) - Spanish (Native) - German (Elementary)"
     with TestClient(create_app(settings, store), headers={"origin": "http://testserver"}) as client:
         sign_in(client)
         store.upsert_jobs([listing])
@@ -121,6 +123,137 @@ def test_cv_assessment_uses_current_confirmed_facts_for_each_owner(pg_store, tmp
         assert other_blocks["languages"]["required_status"] == "below"
         assert "English A1" in other_response.text and "English C1" not in other_response.text
         assert "match_assessment" not in pg_store.get_job(listing.fingerprint)
+
+
+def test_cv_assessment_uses_active_role_and_frozen_role_for_history(pg_store, tmp_path):
+    listing = Job(
+        "Remotive",
+        "lead-or-sdet",
+        "QA Lead / SDET",
+        "Synthetic Hiring",
+        "Worldwide",
+        "https://example.com/lead-or-sdet",
+        description="Requirements:\n- English B2",
+        remote=True,
+        workplace_type="remote",
+    )
+    pg_store.save_search_profile(SearchSpec(role_keywords=["qa lead"]), 0)
+    pg_store.add_source(SourceSpec(kind="remotive"))
+    run_id = pg_store.enqueue_search()["id"]
+    task = pg_store.claim("worker")
+    source = task["payload"]["search_inputs"]["sources"][0]
+    batch = SourceBatch(source, [listing], utcnow().isoformat())
+    assert pg_store.complete_search(task, "worker", [batch])
+    cv = pg_store.add_template(
+        {
+            "facts": [
+                {"id": "role", "kind": "role", "text": "Lead QA Engineer"},
+                {"id": "language", "kind": "body", "text": "English C1"},
+            ]
+        }
+    )
+    pg_store.activate_template(cv["id"], None)
+
+    settings = WebSettings(tmp_path / "role-assessment", ("http://testserver",))
+    with TestClient(
+        create_app(settings, pg_store), headers={"origin": "http://testserver"}
+    ) as client:
+        sign_in(client)
+        before = client.get("/api/jobs").json()
+        [original] = before["items"]
+        assert original["match_assessment"]["target_role"] == "QA Lead"
+        assert original["match_assessment"]["score"] == 10
+
+        pg_store.save_search_profile(SearchSpec(role_keywords=["sdet"]), 1)
+        current = client.get("/api/jobs", params={"snapshot_id": before["snapshot_id"]}).json()
+        [card] = current["items"]
+        assert card["title"] == listing.title and card["id"] == original["id"]
+        assert card["score"] == original["score"]
+        assert card["match_reasons"] == original["match_reasons"]
+        assert card["match_assessment"]["target_role"] == "SDET"
+        assert card["match_assessment"]["score"] == 8
+
+        history = client.get("/api/jobs", params={"run_id": run_id}).json()
+        assert history["items"][0]["match_assessment"] == original["match_assessment"]
+        resumed = client.get("/api/jobs", params={"snapshot_id": history["snapshot_id"]}).json()
+        assert resumed["items"][0]["match_assessment"] == original["match_assessment"]
+        assert "target_roles" not in current and "target_roles" not in card["match_assessment"]
+
+
+def test_job_cards_assess_a_non_qa_alias_and_an_unlisted_profession(pg_store, tmp_path):
+    reliability = Job(
+        "fixture",
+        "reliability-fit",
+        "Site Reliability Engineer / Platform Engineer",
+        "Synthetic Operations",
+        "Worldwide",
+        "https://example.com/reliability-fit",
+        description=(
+            "Requirements:\n- At least 3 years of experience as Site Reliability Engineer"
+            "\n- Terraform\n- English B2"
+        ),
+        score=91,
+    )
+    coordinator = Job(
+        "fixture",
+        "coordinator-fit",
+        "Creative Production Coordinator",
+        "Synthetic Studio",
+        "Worldwide",
+        "https://example.com/coordinator-fit",
+        description=(
+            "Requirements:\n- Vendor liaison\n- StudioFlow\nNice to have:\nSkills: SignalDesk"
+        ),
+        score=27,
+    )
+    pg_store.save_search_profile(
+        SearchSpec(role_keywords=["sre", "creative production coordinator"]), 0
+    )
+    pg_store.upsert_jobs([reliability, coordinator])
+    template = pg_store.add_template(
+        {
+            "facts": [
+                {"id": "career", "kind": "heading", "text": "Experience"},
+                {"id": "period", "kind": "entry", "text": "Example | Jan 2019 – Jan 2023"},
+                {"id": "reliability", "kind": "role", "text": "SRE"},
+                {"id": "coordinator", "kind": "role", "text": "Creative Production Coordinator"},
+                {"id": "skills", "kind": "body", "text": "Skills: Terraform, StudioFlow"},
+                {"id": "liaison", "kind": "body", "text": "Skills: Vendor liaison"},
+                {"id": "languages", "kind": "body", "text": "English C1"},
+            ]
+        }
+    )
+    pg_store.activate_template(template["id"], None)
+    settings = WebSettings(tmp_path / "multi-profession-assessment", ("http://testserver",))
+    with TestClient(
+        create_app(settings, pg_store), headers={"origin": "http://testserver"}
+    ) as client:
+        sign_in(client)
+        cards = client.get("/api/jobs").json()["items"]
+        assert [(card["id"], card["score"]) for card in cards] == [
+            (reliability.fingerprint, 91),
+            (coordinator.fingerprint, 27),
+        ]
+        operations_fit, studio_fit = [card["match_assessment"] for card in cards]
+        assert operations_fit["target_role"] == "Site Reliability Engineer"
+        assert operations_fit["score"] == 10
+        assert {block["key"]: block["score"] for block in operations_fit["blocks"]} == {
+            "role": 10,
+            "experience": 10,
+            "skills": 10,
+            "languages": 10,
+        }
+        studio_blocks = {block["key"]: block for block in studio_fit["blocks"]}
+        assert studio_fit["score"] == 10
+        assert studio_blocks["role"]["score"] == studio_blocks["skills"]["score"] == 10
+        assert studio_blocks["skills"]["required_status"] == "met"
+        assert studio_blocks["skills"]["vacancy"] == [
+            "Vendor liaison",
+            "StudioFlow",
+            "Желательно · Skills: SignalDesk",
+        ]
+        assert studio_blocks["experience"]["score"] is None
+        assert studio_blocks["languages"]["score"] is None
 
 
 def test_actual_api_isolates_all_storage_objects_between_owners(pg_store, tmp_path):

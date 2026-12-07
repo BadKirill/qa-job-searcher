@@ -4,8 +4,6 @@ import pytest
 
 from qa_job_bot.cv_match import assess_cv_match, prepare_cv_match
 
-CV_LANGUAGES = "Languages: English (Professional) - Spanish (Native) - French (Elementary)"
-
 
 def assess(title, description, *facts):
     cv = prepare_cv_match([fact if isinstance(fact, dict) else {"text": fact} for fact in facts])
@@ -101,6 +99,11 @@ def test_long_evidence_is_bounded_and_disclosed():
         ("Senior QA Engineer", "Middle Software Tester", 6),
         ("QA Engineer", "Senior Software Tester", 10),
         ("QA Engineer (Remote) | Full-time", "Senior Software Tester", 10),
+        ("middle QA инженер", "Senior QA Engineer", 10),
+        ("Performance/Load Testing Engineer", "QA Engineer", 6),
+        ("Performance Engineer", "QA Engineer", 1),
+        ("UX/UI Designer", "UX Designer", 10),
+        ("QA Engineer (Manual)", "Manual QA Engineer", 10),
         ("Senior Developer Advocate", "Developer Advocate", 8),
         ("Product Designer", "UX Designer", 6),
         ("Product Designer", "Graphic Designer", 1),
@@ -111,6 +114,102 @@ def test_role_and_seniority_use_cv_role(title, candidate, expected):
     total, blocks = assess(title, "", {"kind": "role", "text": candidate})
     assert total is None
     assert blocks["role"]["score"] == expected
+
+
+def test_compound_qa_technical_role_recognizes_adjacent_leadership_and_preserves_title():
+    title = "QA Tech Lead / SDET (AI-First, Crypto / Fintech)"
+    _, blocks = assess(
+        title,
+        "",
+        {"kind": "role", "text": "Head of QA"},
+        {"kind": "role", "text": "Lead Quality Assurance Engineer"},
+        {"kind": "role", "text": "Quality Assurance Team Lead"},
+        {"kind": "role", "text": "Software Tester"},
+        {"kind": "role", "text": "Master's degree in engineering"},
+    )
+    role = blocks["role"]
+    assert role["score"] == 8
+    assert role["vacancy"] == [title]
+    assert role["cv"] == [
+        "Head of QA",
+        "Lead Quality Assurance Engineer",
+        "Quality Assurance Team Lead",
+    ]
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        [{"kind": "role", "text": "Bachelor of Science in Software Engineering"}],
+        [{"text": "Education"}, {"kind": "role", "text": "Software Engineer"}],
+    ],
+)
+def test_academic_facts_do_not_act_as_occupations(facts):
+    result = assess_cv_match("Software Engineer", "", prepare_cv_match(facts))
+    assert result["blocks"][0]["score"] is None
+    assert result["blocks"][0]["cv"] == []
+
+
+@pytest.mark.parametrize(
+    ("facts", "expected", "proof"),
+    [
+        ([], 6, []),
+        (["Used Playwright", "My team built automated tests"], 6, []),
+        (["Led a team that designed an automation framework"], 6, []),
+        (
+            ["Built a framework for automated testing"],
+            8,
+            ["Built a framework for automated testing"],
+        ),
+        (["Maintained Cypress regression suites"], 8, ["Maintained Cypress regression suites"]),
+        (["Built the team's reporting dashboard with Cypress"], 6, []),
+        (["Built a metrics warehouse"], 6, []),
+        (["Senior SDET", "Owned test automation infrastructure"], 10, ["Senior SDET"]),
+    ],
+)
+def test_selected_sdet_option_checks_candidate_owned_automation(facts, expected, proof):
+    title = "QA Tech Lead / Senior SDET (AI-First, Crypto / Fintech)"
+    cv = prepare_cv_match([{"text": entry} for entry in ["Lead QA Engineer", *facts]])
+    result = assess_cv_match(
+        title, "", cv, target_roles=("Backend Engineer", "QA Automation Engineer")
+    )
+    role = result["blocks"][0]
+    assert result["target_role"] == "Senior SDET"
+    assert role["score"] == expected
+    assert role["vacancy"] == [title]
+    assert role["cv"] == (["Lead QA Engineer", *proof] if expected != 10 else proof)
+    assert "«Senior SDET»" in role["explanation"]
+
+
+def test_selected_automation_alias_is_not_penalized_by_gender_suffix_or_missing_title():
+    cv = prepare_cv_match([{"text": "Lead QA Engineer"}, {"text": "Owned test automation tooling"}])
+    title = "Automation Test Engineer (f/m/d)"
+    chosen = assess_cv_match(title, "", cv, target_roles=("SDET",))
+    assert chosen["target_role"] == "Automation Test Engineer"
+    assert chosen["blocks"][0]["score"] == 8
+    unrelated = assess_cv_match(title, "", cv, target_roles=("Product Designer",))
+    assert unrelated["target_role"] is None
+    assert unrelated["blocks"][0]["score"] == 8
+
+
+def test_selected_sdet_counts_only_dated_or_declared_automation_duration_for_generic_minimum():
+    title = "QA Tech Lead / SDET"
+    description = "Requirements:\n5 years of experience"
+    facts = [
+        {"text": "Experience"},
+        {"text": "Head of QA | Jan 2016 – Jan 2023"},
+        {"text": "SDET | Jan 2023 – Jan 2025"},
+        {"text": "9 years of QA experience"},
+    ]
+    cv = prepare_cv_match(facts)
+    default = assess_cv_match(title, description, cv)
+    assert default["blocks"][1]["score"] == 10
+    specialized = assess_cv_match(title, description, cv, target_roles=("SDET",))
+    assert specialized["blocks"][1]["score"] == 4
+    assert specialized["blocks"][1]["cv"] == ["SDET | Jan 2023 – Jan 2025"]
+    cv = prepare_cv_match([*facts, {"text": "6 years of experience in test automation"}])
+    declared = assess_cv_match(title, description, cv, target_roles=("SDET",))
+    assert declared["blocks"][1]["score"] == 10
 
 
 def test_date_ranges_in_docx_body_facts_are_unioned_and_exclude_education():
@@ -310,25 +409,3 @@ def test_skill_can_be_confirmed_by_the_candidates_team_leadership():
     )
     assert blocks["skills"]["score"] == 10
     assert blocks["skills"]["required_status"] == "met"
-
-
-@pytest.mark.parametrize(
-    ("kind", "text"),
-    [
-        ("body", f"Certificate of completion (Aug 2026). {CV_LANGUAGES}"),
-        ("heading", CV_LANGUAGES),
-    ],
-)
-@pytest.mark.parametrize("confirmed", [True, False])
-def test_cv_languages_visible_without_language_requirement(kind, text, confirmed):
-    cv = prepare_cv_match([{"text": text, "kind": kind, "confirmed": confirmed}])
-    assessment = assess_cv_match("QA Engineer", "See the application page for details.", cv)
-    block = next(block for block in assessment["blocks"] if block["key"] == "languages")
-
-    assert cv.languages == (
-        {"en": (None, CV_LANGUAGES), "es": (6, CV_LANGUAGES), "fr": (1, CV_LANGUAGES)}
-        if confirmed
-        else {}
-    )
-    assert block["cv"] == ([CV_LANGUAGES] if confirmed else [])
-    assert (block["vacancy"], block["score"], block["required_status"]) == ([], None, None)

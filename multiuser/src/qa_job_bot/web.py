@@ -470,9 +470,8 @@ def create_app(
         page_size: Annotated[int, Query(ge=10, le=10)] = 10,
     ):
         if isinstance(store, PostgresStore):
-            result = store.list_jobs(tab, page, snapshot_id, run_id)
-        else:
-            result = store.list_jobs(tab, page, snapshot_id)
+            return store.list_jobs(tab, page, snapshot_id, run_id, include_cv_match=True)
+        result = store.list_jobs(tab, page, snapshot_id)
         if result["items"]:
             candidate = prepare_cv_match(store.active_cv_facts())
             for item in result["items"]:
