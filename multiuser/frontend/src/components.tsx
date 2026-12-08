@@ -139,6 +139,9 @@ export function TaskStatus({
   const cancelDelete = useRevealOn<HTMLButtonElement>(confirmingDelete, true);
   const taskHeading = useRevealOn<HTMLDivElement>(reveal && (isPending(task.status) ? "pending" : task.status));
   const isDocument = ["cv", "cover_letter"].includes(task.kind);
+  const orderedArtifacts = [...task.artifacts].sort(
+    (first, second) => Number(second.format === "pdf") - Number(first.format === "pdf"),
+  );
   const createdAt = formatCreatedAt(task.created_at, locale);
   async function togglePreview() {
     if (previewOpen) {
@@ -168,7 +171,7 @@ export function TaskStatus({
           {task.kind === "cv"
             ? "CV"
             : task.kind === "cover_letter"
-              ? "Cover letter"
+              ? t("Сопроводительное письмо")
               : t("Обновление поиска")}
         </span>
         <div className="task-meta">
@@ -206,7 +209,7 @@ export function TaskStatus({
       )}
       {task.status === "ready" && (
         <div className="download-row">
-          {task.artifacts.map((artifact) => (
+          {orderedArtifacts.map((artifact) => (
             <span className="artifact-links" key={artifact.id}>
               {artifact.format === "pdf" && (
                 <a

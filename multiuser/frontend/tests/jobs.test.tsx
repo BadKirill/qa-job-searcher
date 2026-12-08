@@ -339,7 +339,7 @@ it("keeps imported incomplete vacancies readable and prevents document generatio
     "Историческая вакансия без описания",
   );
   const cv = screen.getByRole("button", { name: "Сделать CV" });
-  const letter = screen.getByRole("button", { name: "Сделать кавер леттер" });
+  const letter = screen.getByRole("button", { name: "Сделать письмо" });
   expect(cv).toBeDisabled();
   expect(letter).toBeDisabled();
   await userEvent.click(cv);
@@ -361,6 +361,6 @@ it("keeps imported incomplete vacancies readable and prevents document generatio
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Сделать CV" })).toBeEnabled();
   expect(
-    screen.getByRole("button", { name: "Сделать кавер леттер" }),
+    screen.getByRole("button", { name: "Сделать письмо" }),
   ).toBeEnabled();
 });

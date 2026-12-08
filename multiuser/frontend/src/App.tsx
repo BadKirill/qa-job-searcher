@@ -215,7 +215,10 @@ export function Workspace({
       </aside>
       <div className="main-shell">
         <header className="topbar">
-          <div className="topbar-account">
+          <div className="topbar-account" onFocus={(event) => {
+            const menu = accountMenu.current;
+            if (menu?.open && !menu.contains(event.target)) menu.open = false;
+          }}>
             {user && <details className="account-menu" ref={accountMenu}
               onKeyDown={(event) => {
                 if (event.key === "Escape" && event.currentTarget.open) {

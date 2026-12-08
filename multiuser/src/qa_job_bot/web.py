@@ -733,7 +733,9 @@ def create_app(
         if (data.kind == "cv" and data.language != "en") or (
             data.kind == "cover_letter" and data.language != "auto"
         ):
-            raise StoreError("CV создаётся на английском, cover letter — на языке вакансии.", 422)
+            raise StoreError(
+                "CV создаётся на английском, сопроводительное письмо — на языке вакансии.", 422
+            )
         if isinstance(store, PostgresStore):
             return store.enqueue_document(
                 job_id,

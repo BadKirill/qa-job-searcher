@@ -171,7 +171,7 @@ it("generates CV in English and letters in vacancy language then shows checked d
     ).toBeDisabled(),
   );
   await userEvent.click(
-    within(card).getByRole("button", { name: "Сделать кавер леттер" }),
+    within(card).getByRole("button", { name: "Сделать письмо" }),
   );
   expect(
     backend.calls.filter((call) => call.path.endsWith("/documents"))[1].body,

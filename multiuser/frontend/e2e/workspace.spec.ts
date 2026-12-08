@@ -230,7 +230,7 @@ test("template setup, persistent web conversation, confirmed facts and downloada
   expect(docx.suggestedFilename()).toMatch(/\.docx$/);
   expect(await docx.failure()).toBeNull();
   await card
-    .getByRole("button", { name: "Сделать кавер леттер", exact: true })
+    .getByRole("button", { name: "Сделать письмо", exact: true })
     .click();
   await expect(card.getByRole("link", { name: "Скачать PDF" })).toHaveCount(2);
   await page.reload();
