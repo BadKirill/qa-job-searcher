@@ -2764,7 +2764,7 @@ test("a pasted vacancy shows score evidence after the CV is confirmed and suppor
     await expect(hideScore).toBeFocused();
     await expect(scorePanel).toBeVisible();
     await expect(scorePanel.getByText("Для оценки загрузите и подтвердите CV в профиле.")).toBeVisible();
-    await expect(scorePanel.getByText("Figma", { exact: true })).toBeVisible();
+    await expect(scorePanel.getByRole("cell", { name: /^Figma\s+Сведений недостаточно$/ })).toBeVisible();
     const withoutCv = await member.request.get("/api/jobs?tab=manual");
     expect(withoutCv.ok()).toBe(true);
     expect((await withoutCv.json()).items[0].match_assessment).toMatchObject({ score: null });
@@ -2989,6 +2989,212 @@ test("the role score follows the saved SDET goal and credits hands-on automation
     await expect(role.getByText("Lead QA Engineer", { exact: true })).toBeVisible();
     await expect(role.getByText(/developed a test automation framework/)).toBeVisible();
     await expect(role.getByText(title, { exact: true })).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
+test("QA skills use experience, core skills and tool equivalents in the vacancy card", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "qa-contextual-evidence");
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const member = await context.newPage();
+    await accept(member, invitation.token);
+    const processWork = "Built the QA function from the ground up, including test strategy and processes.";
+    const coreSkills = "Quality & Leadership: Test planning - Risk-based testing - Regression testing";
+    const trackerWork = "Configured Linear and Asana workflows, integrated reporting and built dashboards.";
+    const testManagement = "Managed test plans and regression suites in TestLodge.";
+    const automationWork = "Designed test automation architecture with Playwright and integrated it into CI/CD.";
+    await activatePersonalCV(member, "QA Context Example", [
+      "Experience", "Example | Jan 2022 – Jan 2025", "Head of QA",
+      processWork, trackerWork, testManagement, automationWork,
+      "Example | Jan 2019 – Dec 2021", "Lead QA Engineer", "Performed manual and exploratory testing.",
+      "Core Skills", coreSkills,
+    ]);
+    const title = "QA Lead";
+    const process = "Уверенное знание QA-процессов, методологий, техник тест-дизайна и регрессионного тестирования.";
+    const trackers = "Умение работать с баг-трекерами и таск-менеджерами на уровне продвинутого пользователя (настройка, интеграции, репортинг): Jira, QASE или аналоги.";
+    const automation = "Опыт внедрения/развития QA automation.";
+    const testTools = "QASE or equivalent test management tool";
+    const unity = "Опыт работы с Unity.";
+    const response = await member.request.post(`${origin}/api/manual-jobs`, {
+      headers: await headers(member),
+      data: {
+        title,
+        company: "Synthetic QA Studio",
+        description: [
+          "Требования:", `- ${process}`, `- ${trackers}`, "Будет плюсом:",
+          `- ${automation}`, `- ${testTools}`, `- ${unity}`,
+        ].join("\n"),
+        request_id: "qa-contextual-evidence",
+      },
+    });
+    expect(response.status()).toBe(201);
+    await member.getByRole("button", { name: "Вакансии", exact: true }).click();
+    await member.getByRole("button", { name: "Добавленные вручную", exact: true }).click();
+
+    const card = member.getByRole("article", { name: title, exact: true });
+    await card.getByRole("button", { name: "Показать оценку по блокам" }).press("Enter");
+    const skills = card.getByRole("region", { name: "Навыки", exact: true });
+    await expect(skills.getByText("Обязательные требования подтверждены", { exact: true })).toBeVisible();
+    await expect(skills.getByRole("img", { name: "10 из 10. Очень хорошее совпадение" })).toBeVisible();
+    const table = skills.getByRole("table", { name: "Сопоставление навыков" });
+    for (const [requirement, facts] of [
+      [process, [processWork, coreSkills]],
+      [trackers, [trackerWork]],
+      [automation, [automationWork]],
+      [testTools, [testManagement]],
+    ] as const) {
+      const row = table.getByRole("row").filter({ hasText: requirement });
+      await expect(row.getByText("Подтверждено", { exact: true })).toBeVisible();
+      for (const fact of facts) await expect(row.getByText(fact, { exact: true })).toBeVisible();
+    }
+    const unityRow = table.getByRole("row").filter({ hasText: unity });
+    await expect(unityRow.getByRole("cell", { name: /Желательно · Сведений недостаточно$/ })).toBeVisible();
+    await expectLayoutIntegrity(member);
+  } finally {
+    await context.close();
+  }
+});
+
+test("vacancy cards separate transferable QA experience, required platforms and optional skills", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "qa-vacancy-specific-fit");
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const member = await context.newPage();
+    await accept(member, invitation.token);
+    const dates = "Example Relay | Jan 2019 – Dec 2024";
+    const mobileWork = "Performed Web and Mobile testing in browsers and on real devices.";
+    const automationWork = "Built test automation with Python and Playwright for browser release checks.";
+    const reportingWork = "Created reproducible bug reports with logs and screenshots.";
+    await activatePersonalCV(member, "QA Transferable Skills Example", [
+      "Experience", dates, "Senior QA Engineer", mobileWork, automationWork, reportingWork,
+    ]);
+
+    const corunitTitle = "QA Engineer";
+    const wbChatTitle = "Senior QA Automation (Golang) в WB Chat";
+    const requestHeaders = await headers(member);
+    for (const listing of [
+      {
+        title: corunitTitle,
+        company: "Corunit",
+        description: [
+          "What you’d actually do", "Verify forms and report defects before releases.",
+          "What we need from you", "Attention to detail", "Browser and device testing across real conditions",
+          "Write reproducible bug reports", "Helpful, not required",
+          "Automated testing Accessibility auditing SEO technical checks",
+        ].join("\n"),
+        request_id: "corunit-fit-details",
+      },
+      {
+        title: wbChatTitle,
+        company: "RWB",
+        description: [
+          "В шапке вакансии указан стаж от 5 лет, а в требованиях — от 3 лет именно в QA Automation.",
+          "Требуются:", "", "— Golang: написание автотестов с testify и go-resty", "",
+          "— UI-автоматизация на Selenium и/или Playwright", "", "— Опыт работы с Web и Mobile iOS/Android",
+        ].join("\n"),
+        request_id: "wb-chat-fit-details",
+      },
+    ]) {
+      const response = await member.request.post(`${origin}/api/manual-jobs`, { headers: requestHeaders, data: listing });
+      expect(response.status()).toBe(201);
+    }
+    await member.getByRole("button", { name: "Вакансии", exact: true }).click();
+    await member.getByRole("button", { name: "Добавленные вручную", exact: true }).click();
+    const corunit = member.getByRole("article", { name: corunitTitle, exact: true });
+    await corunit.getByRole("button", { name: "Показать оценку по блокам" }).press("Enter");
+    await expect(corunit.getByRole("region", { name: "Роль", exact: true })
+      .getByRole("img", { name: /^10 из 10\./ })).toBeVisible();
+    const corunitExperience = corunit.getByRole("region", { name: "Опыт работы", exact: true });
+    await expect(corunitExperience.getByText(dates)).toBeVisible();
+    await expect(corunitExperience.getByRole("img", { name: "Недостаточно данных", exact: true })).toHaveText("—");
+    const corunitSkills = corunit.getByRole("table", { name: "Сопоставление навыков" });
+    await expect(corunitSkills.getByRole("row").filter({ hasText: "Browser and device testing" })
+      .getByText(mobileWork, { exact: true })).toBeVisible();
+    const optionalAutomation = corunitSkills.getByRole("row").filter({ hasText: "Automated testing" });
+    await expect(optionalAutomation.getByText(automationWork, { exact: true })).toBeVisible();
+    await expect(corunitSkills.getByRole("row").filter({ hasText: "SEO technical checks" })
+      .getByRole("cell", { name: /Желательно · (?:Частично подтверждено|Сведений недостаточно)$/ })).toBeVisible();
+    await expect(corunit.getByRole("region", { name: "Требования для ручной проверки" })
+      .getByText("Attention to detail", { exact: true })).toBeVisible();
+
+    const wbChat = member.getByRole("article", { name: wbChatTitle, exact: true });
+    await wbChat.getByRole("button", { name: "Показать оценку по блокам" }).click();
+    await expect(wbChat.getByRole("region", { name: "Роль", exact: true })
+      .getByRole("img", { name: /^8 из 10\./ })).toBeVisible();
+    const wbExperience = wbChat.getByRole("region", { name: "Опыт работы", exact: true });
+    await expect(wbExperience.getByText(/5 лет/)).toBeVisible();
+    await expect(wbExperience.getByText(/3 лет.*QA Automation/)).toBeVisible();
+    await expect(wbExperience.getByText("Обязательное требование не подтверждено")).toBeVisible();
+    const wbSkills = wbChat.getByRole("table", { name: "Сопоставление навыков" });
+    const mobile = wbSkills.getByRole("row").filter({ hasText: "Web и Mobile iOS/Android" });
+    await expect(mobile.getByText("Частично подтверждено", { exact: true })).toBeVisible();
+    await expect(mobile.getByText(mobileWork, { exact: true })).toBeVisible();
+    const go = wbSkills.getByRole("row").filter({ hasText: "Golang:" });
+    await expect(go.getByText("Сведений недостаточно", { exact: true })).toBeVisible();
+    const ui = wbSkills.getByRole("row").filter({ hasText: "Selenium" });
+    await expect(ui.getByText("Подтверждено", { exact: true })).toBeVisible();
+    await expect(ui.getByText(automationWork, { exact: true })).toBeVisible();
+    await expectLayoutIntegrity(member);
+  } finally {
+    await context.close();
+  }
+});
+
+test("vacancy assessment infers skills from work while keeping Java and JavaScript distinct", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "qa-inferred-competencies");
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const member = await context.newPage();
+    await accept(member, invitation.token);
+    const title = "Senior QA Engineer";
+    const postmanWork = "Used Postman to send requests and check status codes and response bodies.";
+    const manualWork = "Performed manual, functional and regression testing on checkout flows.";
+    const exploratoryWork = "Performed exploratory and integration testing on account flows.";
+    const javascriptWork = "Developed a fixture generator in JavaScript.";
+    const fundamentals = "Знание теории тестирования и техник тест-дизайна.";
+    await activatePersonalCV(member, "QA Competencies Example", [
+      "Experience", "Fixture Labs | Jan 2022 – Dec 2025", title, manualWork, javascriptWork,
+      "Sample Relay | Jan 2019 – Dec 2021", "QA Engineer", postmanWork, exploratoryWork,
+      "Core Skills", "Skills: Postman - JavaScript",
+    ]);
+    const response = await member.request.post(`${origin}/api/manual-jobs`, {
+      headers: await headers(member),
+      data: {
+        title,
+        company: "Fixture Workshop",
+        description: ["Требования:", "- API", "- HTTP", `- ${fundamentals}`, "- Java", "- JavaScript"].join("\n"),
+        request_id: "qa-inferred-competencies",
+      },
+    });
+    expect(response.status()).toBe(201);
+    await member.getByRole("button", { name: "Вакансии", exact: true }).click();
+    await member.getByRole("button", { name: "Добавленные вручную", exact: true }).click();
+    const card = member.getByRole("article", { name: title, exact: true });
+    await expect(card.getByText("Есть обязательные требования без подтверждения")).toBeVisible();
+    await card.getByRole("button", { name: "Показать оценку по блокам" }).press("Enter");
+    const table = card.getByRole("table", { name: "Сопоставление навыков" });
+    for (const [requirement, facts] of [
+      [/^API\s/, [postmanWork]],
+      [/^HTTP\s/, [postmanWork]],
+      [/^Знание теории тестирования/, [manualWork, exploratoryWork]],
+    ] as const) {
+      const row = table.getByRole("row").filter({ has: member.getByRole("cell", { name: requirement }) });
+      await expect(row.getByText("Подтверждено", { exact: true })).toBeVisible();
+      await expect(row.locator(".job-fit-skill-explanation")).toHaveText(/\S/);
+      for (const fact of facts) await expect(row.getByText(fact, { exact: true })).toBeVisible();
+    }
+    const java = table.getByRole("row").filter({ has: member.getByRole("cell", { name: /^Java\s/ }) });
+    await expect(java.getByText("Сведений недостаточно", { exact: true })).toBeVisible();
+    await expect(java.getByText("Подтверждённых сведений нет", { exact: true })).toBeVisible();
+    const javascript = table.getByRole("row").filter({ has: member.getByRole("cell", { name: /^JavaScript\s/ }) });
+    await expect(javascript.getByText("Подтверждено", { exact: true })).toBeVisible();
+    await expect(javascript.getByText(javascriptWork, { exact: true })).toBeVisible();
+    await expectLayoutIntegrity(member);
   } finally {
     await context.close();
   }

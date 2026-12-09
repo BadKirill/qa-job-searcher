@@ -141,6 +141,59 @@
   list-style: none;
 }
 
+.job-fit-skills .job-fit-block-heading {
+  grid-column: 1;
+}
+
+.job-fit-skills .job-fit-score {
+  grid-area: 1 / 2;
+}
+
+.job-fit-skill-requirements {
+  grid-column: 1 / -1;
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.job-fit-skill-requirements th {
+  color: var(--muted);
+  font-weight: 600;
+  text-align: start;
+}
+
+.job-fit-skill-requirements th,
+.job-fit-skill-requirements td {
+  vertical-align: top;
+}
+
+.job-fit-skill-requirements th:first-child,
+.job-fit-skill-requirements td:first-child {
+  padding-inline-end: 12px;
+}
+
+.job-fit-skill-requirements td {
+  padding-block: 8px;
+}
+
+.job-fit-skill-requirements tr + tr {
+  border-block-start: 1px solid var(--border);
+}
+
+.job-fit-skill-explanation,
+.job-fit-skill-status {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.job-fit-skill-status [data-status="met"] {
+  color: var(--success);
+}
+
+.job-fit-skill-status [data-status="partial"] {
+  color: var(--warning);
+}
+
 .job-fit-explanation {
   grid-column: 1 / -1;
   margin: 0;

@@ -175,3 +175,43 @@ test("localizes the CV match explanation and preserves the original evidence", a
   expect(within(skills).getByText("Опыт тестирования API и Selenium")).toBeVisible();
   expect(within(skills).getByText("Fully confirmed 1 of 2 required skill groups. Partial matches bring the total to 1.25 groups.")).toBeVisible();
 });
+
+test("pairs every skill requirement with its CV evidence and shows partial and optional results", async () => {
+  const assessment: JobMatchAssessment = { score: 8, blocks: [{
+    key: "skills",
+    score: 8,
+    cv: ["Legacy skill quote"],
+    vacancy: ["Legacy skill requirement"],
+    explanation: "Два требования сопоставлены с опытом.",
+    skill_requirements: [
+      {
+        requirement: "QA-процессы и регрессионное тестирование",
+        status: "met",
+        cv: ["Built the QA process.", "Performed manual and regression testing."],
+        explanation: "Опыт создания QA-процессов и практического тестирования.",
+      },
+      {
+        requirement: "Jira или аналоги на продвинутом уровне",
+        status: "partial",
+        cv: ["Used Linear to track defects."],
+      },
+      { requirement: "Опыт работы с Unity", status: "unconfirmed", cv: [], optional: true },
+    ],
+  }] };
+  render(<JobMatch hasTemplate assessment={assessment} />);
+  await userEvent.click(screen.getByRole("button", { name: "Показать оценку по блокам" }));
+  const table = screen.getByRole("table", { name: "Сопоставление навыков" });
+  expect(within(table).getByRole("columnheader", { name: "В вашем CV" })).toBeVisible();
+  const process = within(table).getByRole("row", { name: /QA-процессы и регрессионное тестирование/ });
+  expect(within(process).getByRole("cell", { name: /Built the QA process/ })).toHaveTextContent("Performed manual and regression testing.");
+  expect(within(process).getByText("Опыт создания QA-процессов и практического тестирования.")).toBeVisible();
+  expect(within(process).getByText("Подтверждено", { exact: true })).toBeVisible();
+  const tools = within(table).getByRole("row", { name: /Jira или аналоги/ });
+  expect(within(tools).getByText("Used Linear to track defects.")).toBeVisible();
+  expect(within(tools).getByText("Частично подтверждено")).toBeVisible();
+  const unity = within(table).getByRole("row", { name: /Unity/ });
+  expect(within(unity).getByText("Желательно ·")).toBeVisible();
+  expect(within(unity).getByText("Сведений недостаточно")).toBeVisible();
+  expect(within(unity).getByText("Подтверждённых сведений нет")).toBeVisible();
+  expect(screen.queryByText(/Legacy skill/)).not.toBeInTheDocument();
+});
