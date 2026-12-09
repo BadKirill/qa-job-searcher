@@ -52,6 +52,62 @@ def test_roles_distinguish_translated_equivalent_adjacent_and_unrelated_titles(
     assert role["vacancy"] == [title]
 
 
+@pytest.mark.parametrize(
+    ("title", "candidate", "normalized_title"),
+    [
+        ("Corunit ищет QA Engineer", "QA Engineer", "QA Engineer"),
+        (
+            "Команда ищет тестировщика программного обеспечения",
+            "QA Engineer",
+            "тестировщика программного обеспечения",
+        ),
+        ("Senior QA Automation (Golang) в WB Chat", "Senior SDET", "Senior QA Automation"),
+        ("Senior QA Automation (Go) at Example", "Senior SDET", "Senior QA Automation"),
+        (
+            "Студія шукає продуктового дизайнера (Figma)",
+            "Product Designer",
+            "продуктового дизайнера",
+        ),
+        (
+            "Team is looking for a Frontend Developer (React/TypeScript)",
+            "Frontend Engineer",
+            "Frontend Developer",
+        ),
+        ("Project Manager @ Example", "Project Manager", "Project Manager"),
+        (
+            "Vacancy: Community Archive Coordinator",
+            "Community Archive Coordinator",
+            "Community Archive Coordinator",
+        ),
+    ],
+)
+def test_vacancy_title_uses_occupation_inside_hiring_and_stack_context(
+    title,
+    candidate,
+    normalized_title,
+):
+    cv = prepare_cv_match([{"kind": "role", "text": candidate}])
+    result = assess_cv_match(title, "", cv, target_roles=(candidate,))
+    role, _, skills, _ = result["blocks"]
+    assert role["score"] == 10
+    assert role["vacancy"] == [title]
+    assert result["target_role"] == normalized_title
+    assert skills["score"] is None
+
+
+def test_hiring_intro_does_not_supply_a_candidate_role():
+    cv = prepare_cv_match([{"text": "Example is hiring a QA Engineer"}])
+    result = assess_cv_match("Corunit ищет QA Engineer", "", cv)
+    assert result["blocks"][0]["score"] is None
+    assert result["blocks"][0]["cv"] == []
+
+
+def test_custom_titles_keep_words_with_an_ambiguous_employer_meaning():
+    cv = prepare_cv_match([{"kind": "role", "text": "Developer Advocate at Large"}])
+    result = assess_cv_match("Example is hiring a Developer Advocate at Large", "", cv)
+    assert result["blocks"][0]["score"] == 10
+
+
 def test_profile_alias_selects_a_specific_role_in_a_compound_title():
     cv = prepare_cv_match([{"kind": "role", "text": "Site Reliability Engineer"}])
     result = assess_cv_match(

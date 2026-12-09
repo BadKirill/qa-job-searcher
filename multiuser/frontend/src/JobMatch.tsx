@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { useRevealTarget } from "./revealElement";
 import { useLocale, type Translate } from "./locale";
-import type { JobMatchAssessment, JobMatchBlock } from "./types";
+import type { JobMatchAssessment, JobMatchBlock, JobSkillRequirement } from "./types";
 import "./job-match.css";
 
 const bandByScore = [
@@ -37,6 +37,12 @@ const summaryRequirementLabels = {
   unconfirmed: "Есть обязательные требования без подтверждения",
 };
 
+const skillStatusLabels: Record<JobSkillRequirement["status"], string> = {
+  met: "Подтверждено",
+  partial: "Частично подтверждено",
+  unconfirmed: "Сведений недостаточно",
+};
+
 function ScoreBadge({ score, total = false, average = false }: {
   score: number | null;
   total?: boolean;
@@ -59,16 +65,44 @@ function ScoreBadge({ score, total = false, average = false }: {
   );
 }
 
+function EvidenceEntries({ entries, empty }: { entries: string[]; empty: string }) {
+  return entries.length > 0
+    ? <ul>{entries.map((entry, index) => <li key={index}>{entry}</li>)}</ul>
+    : <span className="muted">{empty}</span>;
+}
+
 function Evidence({ label, entries, empty }: { label: string; entries: string[]; empty: string }) {
   return (
     <div className="job-fit-evidence">
       <dt>{label}</dt>
-      <dd>
-        {entries.length > 0
-          ? <ul>{entries.map((entry, index) => <li key={index}>{entry}</li>)}</ul>
-          : <span className="muted">{empty}</span>}
-      </dd>
+      <dd><EvidenceEntries entries={entries} empty={empty} /></dd>
     </div>
+  );
+}
+
+function SkillRequirements({ requirements }: { requirements: JobSkillRequirement[] }) {
+  const { t } = useLocale();
+  return (
+    <table className="job-fit-skill-requirements" aria-label={t("Сопоставление навыков")}>
+      <thead><tr><th scope="col">{t("В вашем CV")}</th><th scope="col">{t("В вакансии")}</th></tr></thead>
+      <tbody>
+        {requirements.map(({ requirement, status, cv, optional, explanation }, index) => (
+          <tr key={index}>
+            <td className="job-fit-evidence">
+              <EvidenceEntries entries={cv} empty={t("Подтверждённых сведений нет")} />
+              {explanation && <MatchExplanation className="job-fit-skill-explanation" explanation={explanation} />}
+            </td>
+            <td className="job-fit-evidence">
+              {requirement}
+              <p className="job-fit-skill-status">
+                {optional && <span className="muted">{t("Желательно")} · </span>}
+                <strong data-status={status}>{t(skillStatusLabels[status])}</strong>
+              </p>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -76,11 +110,18 @@ function translatedExplanation(explanation: string, t: Translate) {
   return explanation.split(/(?<=\.)\s+/).map((sentence) => {
     const role = /^Оценивается выбранная роль «(.+)»\.$/.exec(sentence);
     if (role) return t("Оценивается выбранная роль «{0}».", role[1]);
-    const skills = /^Полностью подтверждено (\d+) из (\d+) групп навыков \((обязательных|желательных|из задач)\)\.$/.exec(sentence);
+    const inferredRole = /^Из заголовка выделена роль «(.+)»\.$/.exec(sentence);
+    if (inferredRole) return t("Из заголовка выделена роль «{0}».", inferredRole[1]);
+    const skills = /^Полностью подтверждено (\d+) из (\d+) групп навыков \((обязательных|желательных|из задач|из описания)\)\.$/.exec(sentence);
     if (skills) return t("Полностью подтверждено {0} из {1} групп навыков (" + skills[3] + ").", skills[1], skills[2]);
     const partial = /^С учётом частичных совпадений зачтено (\d+[.,]\d+) групп\.$/.exec(sentence);
     return partial ? t("С учётом частичных совпадений зачтено {0} групп.", partial[1]) : t(sentence);
   }).join(" ");
+}
+
+export function MatchExplanation({ explanation, className }: { explanation: string; className?: string }) {
+  const { locale, t } = useLocale();
+  return <p className={className}>{locale === "ru" ? explanation : translatedExplanation(explanation, t)}</p>;
 }
 
 function MatchBlock({ block, headingId, targetRole }: {
@@ -88,9 +129,10 @@ function MatchBlock({ block, headingId, targetRole }: {
   headingId: string;
   targetRole?: string | null;
 }) {
-  const { locale, t } = useLocale();
+  const { t } = useLocale();
+  const requirements = block.skill_requirements;
   return (
-    <section className="job-fit-block" aria-labelledby={headingId}>
+    <section className={requirements?.length ? "job-fit-block job-fit-skills" : "job-fit-block"} aria-labelledby={headingId}>
       <div className="job-fit-block-heading">
         <h3 id={headingId}>{t(blockLabels[block.key])}</h3>
         {targetRole && <p className="job-fit-target">{t("Целевая роль: {0}", targetRole)}</p>}
@@ -98,13 +140,14 @@ function MatchBlock({ block, headingId, targetRole }: {
           {t(blockRequirementLabels[block.required_status])}
         </p>}
       </div>
-      <dl className="job-fit-values">
-        <Evidence label={t("В вашем CV")} entries={block.cv} empty={t("Подтверждённых сведений нет")} />
-        <Evidence label={t("В вакансии")} entries={block.vacancy} empty={t("В описании не указано")} />
-      </dl>
+      {requirements?.length
+        ? <SkillRequirements requirements={requirements} />
+        : <dl className="job-fit-values">
+          <Evidence label={t("В вашем CV")} entries={block.cv} empty={t("Подтверждённых сведений нет")} />
+          <Evidence label={t("В вакансии")} entries={block.vacancy} empty={t("В описании не указано")} />
+        </dl>}
       <ScoreBadge score={block.score} />
-      <p className="job-fit-explanation">{locale === "ru" ? block.explanation
-        : translatedExplanation(block.explanation, t)}</p>
+      <MatchExplanation className="job-fit-explanation" explanation={block.explanation} />
     </section>
   );
 }

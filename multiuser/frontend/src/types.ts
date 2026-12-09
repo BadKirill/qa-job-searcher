@@ -78,6 +78,13 @@ export type PostingStatus = {
   checked_at: string;
   url: string;
 };
+export type JobSkillRequirement = {
+  requirement: string;
+  status: "met" | "partial" | "unconfirmed";
+  cv: string[];
+  optional?: boolean;
+  explanation?: string;
+};
 export type JobMatchBlock = {
   key: "role" | "experience" | "skills" | "languages";
   score: number | null;
@@ -85,6 +92,7 @@ export type JobMatchBlock = {
   cv: string[];
   vacancy: string[];
   explanation: string;
+  skill_requirements?: JobSkillRequirement[];
 };
 export type JobMatchAssessment = {
   score: number | null;

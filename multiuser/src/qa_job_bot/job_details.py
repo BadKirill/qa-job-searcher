@@ -3,7 +3,9 @@ from __future__ import annotations
 import re
 
 
-def extract_details(description: str, title: str = "") -> dict[str, list[str]]:
+def extract_details(
+    description: str, title: str = "", *, max_section_items: int | None = 12
+) -> dict[str, list[str]]:
     details: dict[str, list[str]] = {
         "languages": [],
         "programming_languages": [],
@@ -59,7 +61,7 @@ def extract_details(description: str, title: str = "") -> dict[str, list[str]]:
             re.I,
         ):
             current = ""
-        elif current and len(details[current]) < 12:
+        elif current and (max_section_items is None or len(details[current]) < max_section_items):
             details[current].append(line[:1200])
         if re.search(
             r"\b(?:English|German|French|Spanish|Serbian|Russian|Ukrainian)\b|"
