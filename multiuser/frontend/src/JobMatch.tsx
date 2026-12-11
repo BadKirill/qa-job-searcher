@@ -82,17 +82,26 @@ function Evidence({ label, entries, empty }: { label: string; entries: string[];
 
 function SkillRequirements({ requirements }: { requirements: JobSkillRequirement[] }) {
   const { t } = useLocale();
+  const cvLabel = t("В вашем CV");
+  const vacancyLabel = t("В вакансии");
   return (
-    <table className="job-fit-skill-requirements" aria-label={t("Сопоставление навыков")}>
-      <thead><tr><th scope="col">{t("В вашем CV")}</th><th scope="col">{t("В вакансии")}</th></tr></thead>
-      <tbody>
+    <table className="job-fit-skill-requirements" role="table" aria-label={t("Сопоставление навыков")}>
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader" scope="col">{cvLabel}</th>
+          <th role="columnheader" scope="col">{vacancyLabel}</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
         {requirements.map(({ requirement, status, cv, optional, explanation }, index) => (
-          <tr key={index}>
-            <td className="job-fit-evidence">
+          <tr key={index} role="row">
+            <td className="job-fit-evidence" role="cell">
+              <span className="job-fit-skill-label" aria-hidden="true">{cvLabel}</span>
               <EvidenceEntries entries={cv} empty={t("Подтверждённых сведений нет")} />
               {explanation && <MatchExplanation className="job-fit-skill-explanation" explanation={explanation} />}
             </td>
-            <td className="job-fit-evidence">
+            <td className="job-fit-evidence" role="cell">
+              <span className="job-fit-skill-label" aria-hidden="true">{vacancyLabel}</span>
               {requirement}
               <p className="job-fit-skill-status">
                 {optional && <span className="muted">{t("Желательно")} · </span>}
@@ -140,13 +149,13 @@ function MatchBlock({ block, headingId, targetRole }: {
           {t(blockRequirementLabels[block.required_status])}
         </p>}
       </div>
+      <ScoreBadge score={block.score} />
       {requirements?.length
         ? <SkillRequirements requirements={requirements} />
         : <dl className="job-fit-values">
           <Evidence label={t("В вашем CV")} entries={block.cv} empty={t("Подтверждённых сведений нет")} />
           <Evidence label={t("В вакансии")} entries={block.vacancy} empty={t("В описании не указано")} />
         </dl>}
-      <ScoreBadge score={block.score} />
       <MatchExplanation className="job-fit-explanation" explanation={block.explanation} />
     </section>
   );

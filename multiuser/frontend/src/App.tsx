@@ -193,25 +193,25 @@ export function Workspace({
             <Icon name="profile" />
             {t("Эталон CV")}
           </button>}
-        </nav>
-        <div className="sidebar-bottom">
           <button
-            className={view === "archive" ? "nav-item selected" : "nav-item"}
+            className={view === "archive" ? "nav-item nav-item-archive selected" : "nav-item nav-item-archive"}
             onClick={() => setView("archive")}
             aria-current={view === "archive" ? "page" : undefined}
           >
             <Icon name="archive" />
             {t("Архив")}
           </button>
-          {!personal && <button
+        </nav>
+        {!personal && <div className="sidebar-bottom">
+          <button
             className="text-button"
             onClick={() => void logout()}
             disabled={loggingOut}
           >
             <Icon name="logout" size={16} />
             {t("Выйти")}
-          </button>}
-        </div>
+          </button>
+        </div>}
       </aside>
       <div className="main-shell">
         <header className="topbar">
