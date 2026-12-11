@@ -2204,12 +2204,15 @@ test("manual vacancy preview saves privately and both documents use the checked 
     await member.getByRole("button", { name: "Вернуться к добавленным вакансиям" }).click();
     card = member.getByRole("article", { name: "Platform Specialist", exact: true });
     await card.getByRole("button", { name: "Сделать CV", exact: true }).click();
-    await card.getByRole("button", { name: "Сделать кавер леттер", exact: true }).click();
+    await card.getByRole("button", { name: "Сделать письмо", exact: true }).click();
     await expect(card.getByRole("link", { name: "Скачать PDF" })).toHaveCount(2);
-    for (const kind of ["CV", "Cover letter"]) {
+    for (const kind of ["CV", "Сопроводительное письмо"]) {
       const document = card.locator(".task-status").filter({
         has: member.getByText(kind, { exact: true }),
       });
+      await expect(document.getByRole("link")).toHaveText([
+        "Просмотреть PDF", "Скачать PDF", "Скачать DOCX",
+      ]);
       const received = member.waitForEvent("download");
       await document.getByRole("link", { name: "Скачать PDF" }).click();
       expect(await (await received).failure()).toBeNull();
@@ -3289,14 +3292,24 @@ test("the interface language and translated job highlights follow the account", 
   try {
     const member = await context.newPage();
     await accept(member, invitation.token);
-    const switcher = member.getByRole("group", { name: "Язык интерфейса" });
-    await expect(switcher.getByRole("button", { name: "RU" })).toHaveAttribute("aria-pressed", "true");
-    await switcher.getByRole("button", { name: "EN" }).click();
-    const english = member.getByRole("group", { name: "Interface language" });
-    await expect(english.getByRole("button", { name: "EN" })).toHaveAttribute("aria-pressed", "true");
+    const switcher = member.getByRole("button", { name: "Язык интерфейса (RU)" });
+    await expect(switcher).toHaveText("RU");
+    await switcher.press("ArrowDown");
+    const choices = member.getByRole("menu", { name: "Язык интерфейса" });
+    await expect(choices.getByRole("menuitemradio", { name: "Русский", checked: true })).toBeFocused();
+    const englishChoice = choices.getByRole("menuitemradio", { name: "English" });
+    await member.keyboard.press("ArrowDown");
+    await expect(englishChoice).toBeFocused();
+    await member.keyboard.press("Escape");
+    await expect(choices).toBeHidden();
+    await expect(switcher).toBeFocused();
+    await switcher.click();
+    await englishChoice.click();
+    const english = member.getByRole("button", { name: "Interface language (EN)" });
+    await expect(english).toHaveText("EN");
     await expect(member.locator("html")).toHaveAttribute("lang", "en");
     await expect(member).toHaveTitle("getCareer · Job search");
-    await expect(page.getByRole("group", { name: "Язык интерфейса" }).getByRole("button", { name: "RU" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Язык интерфейса (RU)" })).toHaveText("RU");
     await member.getByRole("button", { name: "Add a job" }).click();
     const editor = member.getByRole("dialog", { name: "Add a job" });
     await editor.getByRole("button", { name: "Paste job description", exact: true }).click();
@@ -3315,13 +3328,24 @@ test("the interface language and translated job highlights follow the account", 
     await card.getByText("Full description", { exact: false }).click();
     await expect(card.getByText(original, { exact: true })).toBeVisible();
     await member.reload();
-    await expect(english.getByRole("button", { name: "EN" })).toHaveAttribute("aria-pressed", "true");
-    await member.setViewportSize({ width: 320, height: 844 });
-    await expect(english).toBeInViewport();
+    await expect(english).toHaveText("EN");
+    const rightInset = () => english.evaluate((element) =>
+      Math.round(element.closest("header")!.getBoundingClientRect().right - element.getBoundingClientRect().right),
+    );
+    for (const width of [1920, 1440, 320]) {
+      await member.setViewportSize({ width, height: 844 });
+      await expect.poll(rightInset).toBe(16);
+      await expect(english).toBeInViewport({ ratio: 1 });
+    }
     const brand = await member.getByRole("link", { name: "getCareer", exact: true }).boundingBox();
     const language = await english.boundingBox();
     expect(language!.x).toBeGreaterThan(brand!.x + brand!.width);
+    await english.click();
+    const menu = member.getByRole("menu", { name: "Interface language" });
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await expect(menu.getByRole("menuitemradio", { name: "English", checked: true })).toBeFocused();
     await member.getByLabel(/^Account menu ·/).click();
+    await expect(menu).toBeHidden();
     const accountMenu = member.getByRole("navigation", { name: "Account menu" });
     await expect(accountMenu).toBeInViewport({ ratio: 1 });
     await member.keyboard.press("Escape");
@@ -3335,10 +3359,11 @@ test("the interface language and translated job highlights follow the account", 
     const restored = await secondDevice.newPage();
     await restored.goto(origin);
     await expect(restored.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
-    await restored.getByRole("group", { name: "Interface language" }).getByRole("button", { name: "RU" }).click();
+    await restored.getByRole("button", { name: "Interface language (EN)" }).click();
+    await restored.getByRole("menuitemradio", { name: "Русский" }).click();
     await expect(restored.locator("html")).toHaveAttribute("lang", "ru");
     await member.reload();
-    await expect(member.getByRole("group", { name: "Язык интерфейса" }).getByRole("button", { name: "RU" })).toHaveAttribute("aria-pressed", "true");
+    await expect(member.getByRole("button", { name: "Язык интерфейса (RU)" })).toHaveText("RU");
     await card.getByText("Подробнее о вакансии", { exact: true }).click();
     await expect(card.getByRole("list", { name: "Кратко о вакансии" })).toContainText("Создаём инструменты для тестирования сложных продуктов.");
     await card.getByText("Полное описание", { exact: false }).click();
@@ -3354,7 +3379,14 @@ test("English sign-in keeps server validation attached to the password field", a
   try {
     const guest = await context.newPage();
     await guest.goto(origin);
-    await guest.getByRole("group", { name: "Язык интерфейса" }).getByRole("button", { name: "EN" }).click();
+    await guest.setViewportSize({ width: 320, height: 844 });
+    const language = guest.getByRole("button", { name: "Язык интерфейса (RU)" });
+    await expect.poll(() => language.evaluate((element) =>
+      Math.round(document.documentElement.clientWidth - element.getBoundingClientRect().right),
+    )).toBe(16);
+    await language.click();
+    await expect(guest.getByRole("menu", { name: "Язык интерфейса" })).toBeInViewport({ ratio: 1 });
+    await guest.getByRole("menuitemradio", { name: "English" }).click();
     await guest.reload();
     await guest.getByLabel("Username", { exact: true }).fill("admin");
     await guest.getByLabel("Password", { exact: true }).fill("incorrect-e2e-password");

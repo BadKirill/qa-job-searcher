@@ -256,7 +256,7 @@ class PersonalTasks(OwnedRepository):
         if task["status"] == "deleted":
             raise StoreError("Задание не найдено.", 404)
         if task["kind"] not in {"cv", "cover_letter"}:
-            raise StoreError("Удалять можно только CV и cover letter.", 422)
+            raise StoreError("Удалять можно только CV и сопроводительные письма.", 422)
         if task["status"] in ACTIVE_STATUSES:
             raise StoreError("Сначала отмените создание документа.", 409)
         return task

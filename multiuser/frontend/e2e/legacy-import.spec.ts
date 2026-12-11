@@ -30,7 +30,7 @@ test("imported owner signs in with the old password and keeps history, checked f
   const incomplete = page.getByRole("article", { name: "Legacy Incomplete QA", exact: true });
   await expect(incomplete.getByRole("alert")).toContainText("Историческая вакансия без описания");
   await expect(incomplete.getByRole("button", { name: "Сделать CV", exact: true })).toBeDisabled();
-  await expect(incomplete.getByRole("button", { name: "Сделать кавер леттер", exact: true })).toBeDisabled();
+  await expect(incomplete.getByRole("button", { name: "Сделать письмо", exact: true })).toBeDisabled();
   const applied = await (await page.request.get("/api/jobs?tab=applied")).json();
   const historical = applied.items.find((job: { needs_refresh?: boolean }) => job.needs_refresh);
   const session = await (await page.request.get("/api/session")).json();

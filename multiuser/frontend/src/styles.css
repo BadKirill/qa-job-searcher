@@ -2255,7 +2255,8 @@ small {
 }
 .topbar {
   min-height: 72px;
-  padding-inline: max(var(--page-gutter), calc((100% - 1190px) / 2 + var(--page-gutter)));
+  padding-inline-start: max(var(--page-gutter), calc((100% - 1190px) / 2 + var(--page-gutter)));
+  padding-inline-end: 16px;
 }
 .sidebar {
   height: 100dvh;
@@ -2945,7 +2946,7 @@ input[type="checkbox"]:checked:focus-visible {
     min-height: 40px;
     height: auto;
     max-width: calc(100% - 88px);
-    padding-inline: var(--page-gutter);
+    padding-inline-start: var(--page-gutter);
   }
   .topbar-account {
     gap: 8px;
@@ -4079,31 +4080,101 @@ h1, h2, h3 {
 }
 
 .interface-language {
-  display: inline-flex;
-  flex-shrink: 0;
-  gap: 2px;
+  position: relative;
+  flex: none;
 }
 
-.interface-language button {
-  min-width: 36px;
-  min-height: 32px;
-  padding: 2px 6px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
+.language-trigger,
+.language-menu button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 8px;
   color: inherit;
   font: inherit;
-  font-size: 0.75rem;
   cursor: pointer;
 }
 
-.interface-language button[aria-pressed="true"] {
-  border-color: currentColor;
-  font-weight: 700;
+.language-trigger {
+  min-height: 36px;
+  padding: 5px 8px;
+  border: 1px solid currentColor;
+  background: transparent;
+  font-size: 0.75rem;
+  font-weight: 600;
 }
 
-.interface-language button:disabled {
+.language-trigger:not([aria-disabled="true"]):is(:hover, [aria-expanded="true"]) {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.language-trigger[aria-disabled="true"] {
   cursor: wait;
+}
+
+.language-chevron {
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.language-trigger[aria-expanded="true"] .language-chevron {
+  transform: translateY(2px) rotate(225deg);
+}
+
+.language-menu {
+  position: absolute;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-end: 0;
+  z-index: 21;
+  display: grid;
+  gap: 2px;
+  min-width: 116px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-card);
+}
+
+.language-menu button {
+  min-height: 44px;
+  padding: 6px 9px;
+  border: 0;
+  background: transparent;
+  font-size: 0.875rem;
+  text-align: start;
+}
+
+.language-menu button:is(:hover, [aria-checked="true"]) {
+  background: var(--surface-selected);
+}
+
+.language-flag {
+  flex: 0 0 15px;
+  height: 10px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px #17204033;
+}
+
+.language-flag-ru {
+  background: linear-gradient(#fff 33.33%, #1847a0 33.33% 66.67%, #d72632 66.67%);
+}
+
+.language-flag-en {
+  background:
+    linear-gradient(90deg, transparent 42%, #c8102e 42% 58%, transparent 58%),
+    linear-gradient(transparent 37%, #c8102e 37% 63%, transparent 63%),
+    linear-gradient(90deg, transparent 36%, #fff 36% 64%, transparent 64%),
+    linear-gradient(transparent 28%, #fff 28% 72%, transparent 72%),
+    linear-gradient(33.7deg, transparent 46%, #c8102e 46% 54%, transparent 54%),
+    linear-gradient(-33.7deg, transparent 46%, #c8102e 46% 54%, transparent 54%),
+    linear-gradient(33.7deg, transparent 42%, #fff 42% 58%, transparent 58%),
+    linear-gradient(-33.7deg, transparent 42%, #fff 42% 58%, transparent 58%),
+    #012169;
 }
 
 .guest-language {
@@ -4121,6 +4192,11 @@ h1, h2, h3 {
 
   .topbar-account {
     position: relative;
+  }
+
+  .topbar .language-trigger:focus-visible,
+  body:has(.login-screen) .language-trigger:focus-visible {
+    outline-color: var(--on-accent);
   }
 
   .topbar-account .account-menu {

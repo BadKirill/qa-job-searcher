@@ -6,6 +6,7 @@ import {
   Notice,
   TaskStatus,
 } from "../src/components";
+import { LocaleContext, translate } from "../src/locale";
 import { makeTask, server } from "./fixtures";
 
 it("announces errors and lets a user dismiss informational notifications", async () => {
@@ -79,6 +80,8 @@ it("exposes downloads only for ready artifacts and discussions for actionable ta
       onDiscuss={discuss}
     />,
   );
+  expect(screen.getByText("Сопроводительное письмо", { exact: true })).toBeInTheDocument();
+  expect(screen.getAllByRole("link")).toHaveLength(2);
   expect(screen.getByRole("link", { name: "Скачать PDF" })).toHaveAttribute(
     "href",
     "/api/artifacts/a%2F1/download",
@@ -95,6 +98,44 @@ it("exposes downloads only for ready artifacts and discussions for actionable ta
   expect(screen.getByText("Обновление поиска")).toBeInTheDocument();
   expect(screen.queryByTitle("Дата и время создания")).not.toBeInTheDocument();
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
+});
+
+it.each([
+  { kind: "cv", locale: "ru", title: "CV", labels: ["Просмотреть PDF", "Скачать PDF", "Скачать DOCX"] },
+  { kind: "cover_letter", locale: "en", title: "Cover letter", labels: ["Preview PDF", "Download PDF", "Download DOCX"] },
+] as const)("orders ready $kind links and uses the $locale title", ({ kind, locale, title, labels }) => {
+  const artifacts = [
+    { id: "d/1", format: "docx", filename: "document.docx" },
+    { id: "p/1", format: "pdf", filename: "document.pdf" },
+  ];
+  render(
+    <LocaleContext.Provider value={{ locale, t: translate.bind(null, locale) }}>
+      <TaskStatus task={makeTask({ kind, status: "ready", artifacts })} />
+    </LocaleContext.Provider>,
+  );
+
+  expect(screen.getByText(title, { exact: true })).toBeInTheDocument();
+  const links = screen.getAllByRole("link");
+  expect(links).toEqual(labels.map((name) => screen.getByRole("link", { name })));
+  const [preview, pdf, docx] = links;
+  expect(preview).toHaveAttribute("href", "/api/artifacts/p%2F1/preview");
+  expect(preview).toHaveAttribute("target", "_blank");
+  expect(preview).toHaveAttribute("rel", "noopener noreferrer");
+  expect(pdf).toHaveAttribute("download", "document.pdf");
+  expect(docx).toHaveAttribute("href", "/api/artifacts/d%2F1/download");
+  expect(docx).toHaveAttribute("download", "document.docx");
+  expect(artifacts.map(({ format }) => format)).toEqual(["docx", "pdf"]);
+});
+
+it("shows only the DOCX action when the finished document has no PDF", () => {
+  render(<TaskStatus task={makeTask({
+    status: "ready",
+    artifacts: [{ id: "docx", format: "docx", filename: "document.docx" }],
+  })} />);
+
+  expect(screen.getAllByRole("link")).toEqual([
+    screen.getByRole("link", { name: "Скачать DOCX" }),
+  ]);
 });
 
 it("shows approved text beside its confirmed facts and handles preview failure", async () => {

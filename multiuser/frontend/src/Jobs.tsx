@@ -551,7 +551,7 @@ export function JobCard({
         >
           {busy === "cover_letter"
             ? t("Создаём задание…")
-            : t("Сделать кавер леттер")}
+            : t("Сделать письмо")}
         </button>
         {!url && (
           <span className="muted small">{t("Ссылка недоступна")}</span>
