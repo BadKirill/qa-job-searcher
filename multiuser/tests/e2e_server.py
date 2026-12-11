@@ -10,6 +10,7 @@ import time
 from contextlib import asynccontextmanager, suppress
 from functools import partial
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -27,6 +28,7 @@ from qa_job_bot.document_policy import content_hash, template_visual_reference
 from qa_job_bot.legacy_cli import bootstrap_owner
 from qa_job_bot.models import FetchReport, Job
 from qa_job_bot.pg_store import PostgresStore
+from qa_job_bot.posting_details import PublicPostingSearch
 from qa_job_bot.runtime_worker import RuntimeWorker
 from qa_job_bot.search_pipeline import PersonalSearchPipeline
 from qa_job_bot.service import JobSearchService
@@ -35,6 +37,36 @@ from qa_job_bot.source_http import PinnedTransport, SourceClient
 from qa_job_bot.web import create_app
 from qa_job_bot.web_security import WebSettings
 from qa_job_bot.worker import Worker
+
+HIMALAYAS_CV_TITLE = "Automation Test Engineer for Quality Platforms"
+HIMALAYAS_CV_COMPANY = "Summit Labs"
+HIMALAYAS_CV_ID = "fixture-himalayas-cv"
+HIMALAYAS_CV_PATH = "/companies/summitlabs/jobs/quality-platforms"
+HIMALAYAS_CV_URL = f"https://himalayas.app{HIMALAYAS_CV_PATH}"
+HIMALAYAS_CV_ASHBY_ID = "70d27be8-bab2-4fab-815d-fc8b686f18ad"
+HIMALAYAS_CV_ORIGINAL = f"https://jobs.ashbyhq.com/summitlabs/{HIMALAYAS_CV_ASHBY_ID}"
+HIMALAYAS_CV_DESCRIPTION = (
+    "Design and maintain test automation for customer workflows and internal release tools. "
+    "Work with software engineers to verify browser behavior and test APIs with "
+    "Python and Playwright."
+)
+
+
+def fixture_posting_search_response(request):
+    data = json.loads(json.loads(request.content)["input"])
+    citations = []
+    if request.url.path == "/v1/responses" and data.get("source_id") == HIMALAYAS_CV_ID:
+        citations = [{"type": "url_citation", "url": HIMALAYAS_CV_ORIGINAL}]
+    return httpx.Response(
+        200,
+        json={
+            "status": "completed",
+            "usage": {"input_tokens": 12, "output_tokens": 8},
+            "output": [
+                {"type": "message", "content": [{"type": "output_text", "annotations": citations}]}
+            ],
+        },
+    )
 
 
 class FixturePostingTranslator:
@@ -253,6 +285,41 @@ def fixture_source_client(include_qa=False, **kwargs):
             return directory
         host = request.headers["host"]
         path_segment = request.url.path.rsplit("/", 1)[-1]
+        if host == "himalayas.app" and request.url.path == HIMALAYAS_CV_PATH:
+            return httpx.Response(403)
+        if host == "himalayas.app" and request.url.params.get("q") == HIMALAYAS_CV_TITLE.lower():
+            return httpx.Response(
+                200,
+                json={
+                    "jobs": [
+                        {
+                            "guid": HIMALAYAS_CV_ID,
+                            "title": HIMALAYAS_CV_TITLE,
+                            "companyName": HIMALAYAS_CV_COMPANY,
+                            "applicationLink": HIMALAYAS_CV_URL,
+                            "locationRestrictions": ["Serbia"],
+                            "description": HIMALAYAS_CV_DESCRIPTION,
+                        }
+                    ]
+                },
+            )
+        if host == "api.ashbyhq.com" and request.url.path == "/posting-api/job-board/summitlabs":
+            return httpx.Response(
+                200,
+                json={
+                    "jobs": [
+                        {
+                            "id": HIMALAYAS_CV_ASHBY_ID,
+                            "title": HIMALAYAS_CV_TITLE,
+                            "location": "Belgrade, Serbia",
+                            "workplaceType": "Remote",
+                            "descriptionPlain": HIMALAYAS_CV_DESCRIPTION + " Own release coverage.",
+                            "jobUrl": HIMALAYAS_CV_ORIGINAL,
+                            "isListed": True,
+                        }
+                    ]
+                },
+            )
         if host == "himalayas.app" and request.url.params.get("q") == "regression testing":
             return httpx.Response(
                 200,
@@ -778,6 +845,14 @@ def main():
                 )
         else:
             app.state.security.setup_file.write_text("e2e-setup-token-for-tests")
+        if "--accounts" in sys.argv:
+            for name, value in (
+                ("openai-agent.json", json.dumps({"agent_id": "agent_fixture"})),
+                ("openai-api-key", "sk-" + "x" * 32),
+            ):
+                descriptor = os.open(settings.data_dir / name, os.O_WRONLY | os.O_CREAT, 0o600)
+                with os.fdopen(descriptor, "w") as output:
+                    output.write(value)
         worker = Worker(store, settings, FixtureGateway(), FixtureSearch(store, seed))
         stop = asyncio.Event()
 
@@ -846,7 +921,14 @@ def main():
                         control_file.unlink(missing_ok=True)
 
         app.router.lifespan_context = lifespan
-        uvicorn.run(app, host="127.0.0.1", port=port, access_log=False)
+        posting_search = partial(
+            PublicPostingSearch, transport=httpx.MockTransport(fixture_posting_search_response)
+        )
+        with patch(
+            "qa_job_bot.worker.PublicPostingSearch",
+            posting_search,
+        ):
+            uvicorn.run(app, host="127.0.0.1", port=port, access_log=False)
 
 
 if __name__ == "__main__":

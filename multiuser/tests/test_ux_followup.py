@@ -1,12 +1,17 @@
 from dataclasses import replace
+from functools import partial
 
 import httpx
+import pytest
 from directory_fixtures import job_markup
 from test_accounts import api_world as api_world
-from test_personal_documents import FixtureGateway, seed
+from test_personal_documents import FixtureGateway, seed, template, vacancy
 from test_personal_search_runs import batch, started
 
+from qa_job_bot import worker as worker_module
 from qa_job_bot.models import Job
+from qa_job_bot.openai_config import OpenAISettings
+from qa_job_bot.posting_details import PublicPostingSearch
 from qa_job_bot.search_models import SearchSpec, SourceSpec, search_examples
 from qa_job_bot.search_pipeline import PersonalSearchPipeline
 from qa_job_bot.source_http import PinnedTransport, SourceClient
@@ -149,3 +154,96 @@ async def test_document_verifies_original_and_saved_fallback_is_explicit(pg_stor
     assert result["status"] == "ready"
     assert result["input_summary"]["document_source"]["kind"] == "original"
     assert "public product" in result["payload"]["context"]["job"]["description"]
+
+
+@pytest.mark.parametrize("outcome", ["matching", "different", "missing"])
+async def test_document_discovers_exact_employer_posting_for_himalayas(
+    pg_store, tmp_path, monkeypatch, outcome
+):
+    listing = "https://himalayas.app/companies/example-studio/jobs/backend-engineer?utm_source=api"
+    posting_id = "12345678-9abc-def0-1234-56789abcdef0"
+    original = f"https://jobs.ashbyhq.com/examplestudio/{posting_id}"
+    description = (
+        "Build Python services that help our customers run reliable integrations. "
+        "Own test automation and improve service delivery with the platform team."
+    )
+    job = replace(
+        vacancy(description),
+        source="Himalayas",
+        company="Example Studio",
+        location="Germany",
+        url=listing,
+    )
+    pg_store.upsert_jobs([job])
+    pg_store.publish_search([job], [])
+    confirmed = template(pg_store)
+    calls = []
+
+    def web_search(request):
+        calls.append(request.url.path)
+        assert confirmed["id"].encode() not in request.content
+        assert description.encode() not in request.content
+        annotations = [] if outcome == "missing" else [{"type": "url_citation", "url": original}]
+        return httpx.Response(
+            200,
+            json={
+                "status": "completed",
+                "usage": {"input_tokens": 25},
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [{"type": "output_text", "annotations": annotations}],
+                    }
+                ],
+            },
+        )
+
+    def ashby(request):
+        assert request.url == "https://api.ashbyhq.com/posting-api/job-board/examplestudio"
+        calls.append(request.url.host)
+        return httpx.Response(
+            200,
+            json={
+                "jobs": [
+                    {
+                        "id": posting_id,
+                        "title": job.title,
+                        "jobUrl": original,
+                        "location": "Berlin, Germany",
+                        "descriptionPlain": (
+                            f"{description} We also train new team members."
+                            if outcome == "matching"
+                            else "Design interfaces and write documentation for an unrelated team."
+                        ),
+                    }
+                ]
+            },
+        )
+
+    monkeypatch.setattr(
+        OpenAISettings,
+        "load",
+        lambda _: OpenAISettings("sk-" + "x" * 25, "agent_A123456"),
+    )
+    monkeypatch.setattr(
+        worker_module,
+        "PublicPostingSearch",
+        partial(PublicPostingSearch, transport=httpx.MockTransport(web_search)),
+    )
+    pipeline = PersonalSearchPipeline(lambda: SourceClient(transport=httpx.MockTransport(ashby)))
+    worker = Worker(
+        pg_store, WebSettings(tmp_path), gateway=FixtureGateway(), search_pipeline=pipeline
+    )
+    task = pg_store.enqueue_document(
+        job.fingerprint, "cv", "en", "himalayas-cv", posting_mode="verify"
+    )
+    assert await worker.once()
+    result = pg_store.task(task["id"], internal=True)
+    assert calls == ["/v1/responses", "api.ashbyhq.com"][: 1 if outcome == "missing" else 2]
+    if outcome == "matching":
+        assert result["status"] == "ready" and result["artifacts"]
+        assert result["input_summary"]["document_source"]["url"] == original
+        assert "train new team members" in result["payload"]["context"]["job"]["description"]
+    else:
+        assert result["status"] == "needs_input" and result["result"]["posting_confirmation"]
+        assert not result["artifacts"]

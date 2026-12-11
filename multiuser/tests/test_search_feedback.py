@@ -32,6 +32,8 @@ from qa_job_bot.web_store import StoreError
 from qa_job_bot.work_time import display_work_time
 
 ORIGINAL = "https://job-boards.greenhouse.io/example/jobs/123"
+ASHBY_POSTING = "12345678-9abc-def0-1234-56789abcdef0"
+ASHBY_ORIGINAL = f"https://jobs.ashbyhq.com/examplestudio/{ASHBY_POSTING}"
 REMOTE_LISTING = "https://remote.com/jobs/example-labs/engineer-123"
 ORIGINAL_TEXT = (
     "Build product features using Python and maintain reliable application services. "
@@ -896,6 +898,61 @@ async def test_ats_contracts_keep_declared_and_unconfirmed_states_separate(statu
         assert same_posting(public_job, result.job)
         assert not same_posting({**public_job, "description": "Engineering position."}, result.job)
         assert not same_posting({**public_job, "url": ORIGINAL.replace("/123", "/456")}, result.job)
+
+
+@pytest.mark.parametrize(
+    ("company_name", "public_overrides", "matches"),
+    [
+        (None, {}, True),
+        ("Example Studio", {}, True),
+        ("ExampleStudio", {}, False),
+        (None, {"company": "Different Studio"}, False),
+        (None, {"title": "Automation Test Manager (f/m/d)"}, False),
+        (None, {"location": "France"}, False),
+        (None, {"description": "Validate equipment."}, False),
+    ],
+)
+async def test_ashby_board_slug_matches_only_with_other_posting_evidence(
+    company_name, public_overrides, matches
+):
+    def handler(request):
+        assert str(request.url) == "https://api.ashbyhq.com/posting-api/job-board/examplestudio"
+        return httpx.Response(
+            200,
+            json={
+                "jobs": [
+                    {
+                        "id": ASHBY_POSTING,
+                        "title": "Automation Test Engineer (f/m/d)",
+                        "companyName": company_name,
+                        "location": "Aachen, Germany",
+                        "descriptionPlain": ORIGINAL_TEXT,
+                    }
+                ]
+            },
+        )
+
+    result = await fetch_posting(
+        ASHBY_ORIGINAL + "/application?utm_source=example",
+        lambda: SourceClient(transport=httpx.MockTransport(handler)),
+    )
+    assert result.status == "open"
+    assert result.url == ASHBY_ORIGINAL
+    public = {
+        "title": "Automation Test Engineer (f/m/d)",
+        "company": "Example Studio",
+        "location": "Germany",
+        "description": ORIGINAL_TEXT,
+        "url": "https://himalayas.app/companies/example/jobs/automation-test-engineer-f-m-d",
+        **public_overrides,
+    }
+    assert same_posting(public, result.job) is matches
+
+
+def test_ashby_application_alias_does_not_apply_to_lever():
+    direct = f"https://jobs.lever.co/example/{ASHBY_POSTING}"
+    assert posting_link(direct + "/apply") == posting_link(direct)
+    assert posting_link(direct + "/application") is None
 
 
 @pytest.mark.parametrize(

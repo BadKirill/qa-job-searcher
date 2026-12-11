@@ -114,7 +114,7 @@ def posting_link(value):
             )
     elif (
         len(path) in (2, 3)
-        and (len(path) == 2 or path[2] == "apply")
+        and (len(path) == 2 or path[2] == "apply" or (kind == "ashby" and path[2] == "application"))
         and POSTING_ID.fullmatch(path[1])
     ):
         region = "eu" if host == "jobs.eu.lever.co" else "global"

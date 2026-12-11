@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { Chat } from "../src/Chat";
 import { TaskStatus } from "../src/components";
 import { JobCard } from "../src/Jobs";
+import { LocaleContext, translate } from "../src/locale";
 import { makeJob, makeTask, server } from "./fixtures";
 
 it("pins the displayed snapshot for generation and discussion from a job card", async () => {
@@ -119,4 +120,49 @@ it("shows the template and vacancy pinned to a document with safe legacy fallbac
   expect(screen.getByText("Эталон: CV")).toBeInTheDocument();
   rerender(<TaskStatus task={makeTask()} />);
   expect(screen.queryByText(/Эталон:/)).not.toBeInTheDocument();
+});
+
+it("explains a historical vacancy verification failure and preserves the explicit saved-description action", async () => {
+  const task = makeTask({
+    status: "needs_input",
+    result: { posting_confirmation: true },
+    error: "Оригинал недоступен или изменился. Проверьте сохранённое описание.",
+    input_summary: { template_filename: "Confirmed CV.pdf", confirmed_at: "2026-10-03T10:00:00Z" },
+  });
+  const useSaved = vi.fn();
+  render(<TaskStatus task={task} onUseSaved={useSaved} />);
+  expect(screen.getByText("Проверьте описание вакансии")).toBeInTheDocument();
+  expect(screen.getByText("Не удалось подтвердить оригинал вакансии.")).toBeInTheDocument();
+  expect(screen.getByText(/Эталон: Confirmed CV.pdf · подтверждён/)).toBeInTheDocument();
+  expect(useSaved).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Создать по сохранённому описанию" }));
+  expect(useSaved).toHaveBeenCalledOnce();
+});
+
+it("localizes a vacancy verification failure and keeps discussion available without saved text", async () => {
+  const task = makeTask({
+    kind: "cover_letter",
+    status: "needs_input",
+    result: { posting_confirmation: true },
+    error: "Не удалось подтвердить оригинал вакансии.",
+  });
+  const discuss = vi.fn();
+  render(
+    <LocaleContext.Provider value={{ locale: "en", t: translate.bind(null, "en") }}>
+      <TaskStatus task={task} onDiscuss={discuss} />
+    </LocaleContext.Provider>,
+  );
+  expect(screen.getByText("Check the job description")).toBeInTheDocument();
+  expect(screen.getByText("Couldn't verify the original job listing.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Generate from the saved description" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: /Discuss with/ }));
+  expect(discuss).toHaveBeenCalledOnce();
+});
+
+it("preserves the ordinary status and message when generation needs candidate details", () => {
+  const task = makeTask({ status: "needs_input", error: "Подтвердите стаж работы." });
+  render(<TaskStatus task={task} />);
+  expect(screen.getByText("Нужны данные")).toBeInTheDocument();
+  expect(screen.getByText("Подтвердите стаж работы.")).toBeInTheDocument();
+  expect(screen.queryByText("Проверьте описание вакансии")).not.toBeInTheDocument();
 });
