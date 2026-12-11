@@ -120,3 +120,109 @@ def test_only_confirmed_candidate_use_counts_and_unmapped_conditions_stay_manual
         "Used CurationCompass to audit stock",
         "I used StudioFlow to process requests.",
     ]
+
+
+QA_FUNDAMENTALS = (
+    "Уверенное знание QA-процессов, методологий, техник тест-дизайна и регрессионного тестирования."
+)
+TRACKER_REQUIREMENT = (
+    "Умение работать с баг-трекерами и таск-менеджерами на уровне продвинутого "
+    "пользователя (настройка, интеграции, репортинг): Jira, QASE или аналоги."
+)
+
+
+def test_categorized_core_skills_and_dated_manual_leadership_support_qa_fundamentals():
+    core_skills = "Quality & Leadership: Manual testing - Regression testing - QualiPortal"
+    skills, result = assess_skills(
+        "QA Lead",
+        f"Requirements:\n{QA_FUNDAMENTALS}\nQualiPortal",
+        {"kind": "heading", "text": "Experience"},
+        {"kind": "entry", "text": "Example | Feb 2018 - Mar 2023"},
+        {"kind": "role", "text": "Head of QA"},
+        {"kind": "heading", "text": "Core Skills"},
+        {"kind": "heading", "text": core_skills},
+    )
+    fundamentals, tool = skills["skill_requirements"]
+    assert result["unchecked_requirements"] == []
+    assert skills["score"] == 10
+    assert fundamentals["status"] == "met"
+    assert set(fundamentals["cv"]) == {core_skills, "Head of QA", "Example | Feb 2018 - Mar 2023"}
+    assert tool == {"requirement": "QualiPortal", "status": "met", "cv": [core_skills]}
+
+
+def test_qa_title_and_manual_skills_without_process_work_or_tenure_only_match_partially():
+    skills, _ = assess_skills(
+        "QA Lead",
+        f"Requirements:\n{QA_FUNDAMENTALS}",
+        "Head of QA",
+        "Skills: Manual testing - Regression testing",
+        {"text": "Built the QA function from the ground up.", "confirmed": False},
+        "My team designed test cases and led QA processes.",
+    )
+    assert skills["score"] == 3
+    assert skills["required_status"] == "unconfirmed"
+    assert skills["skill_requirements"][0]["status"] == "partial"
+
+
+def test_advanced_tracker_and_automation_evidence_must_show_candidate_work():
+    skills, _ = assess_skills(
+        "QA Lead",
+        f"Требования:\n{TRACKER_REQUIREMENT}\nБудет плюсом опыт внедрения/развития QA automation.",
+        "Skills: Asana, Linear, Test automation, Playwright",
+        "My team configured Linear workflows.",
+        "Configured CI/CD with Docker.",
+        "Never configured Asana dashboards.",
+    )
+    tracker, automation = skills["skill_requirements"]
+    assert skills["required_status"] == "unconfirmed"
+    assert tracker["status"] == automation["status"] == "unconfirmed"
+    assert tracker["cv"] == automation["cv"] == []
+    assert automation["optional"] is True
+
+
+def test_tools_are_transferable_when_the_requirement_accepts_equivalents():
+    quote = "Configured issue workflows and reporting dashboards in Linear and Asana."
+    skills, _ = assess_skills(
+        "QA Lead",
+        f"Требования:\n{TRACKER_REQUIREMENT}\nJira\n"
+        "Желательно:\nQase or equivalent test management tool",
+        quote,
+        "Managed test plans in TestLodge.",
+    )
+    tracker, jira, manager = skills["skill_requirements"]
+    assert skills["score"] == 5
+    assert tracker["status"] == "met"
+    assert tracker["cv"] == [quote]
+    assert jira["status"] == "unconfirmed"
+    assert manager["status"] == "met"
+    assert manager["cv"] == ["Managed test plans in TestLodge."]
+
+
+@pytest.mark.parametrize("tool", ["QASE", "TestLodge"])
+def test_requirement_can_be_met_by_the_named_test_management_family(tool):
+    fact = f"Configured test case workflows and dashboards in {tool}."
+    skills, _ = assess_skills("QA Lead", f"Requirements:\n{TRACKER_REQUIREMENT}", fact)
+    assert skills["required_status"] == "met"
+    assert skills["skill_requirements"][0]["cv"] == [fact]
+
+
+def test_preferred_stack_matches_all_items_without_claiming_unity_from_unrelated_work():
+    skills, _ = assess_skills(
+        "QA Lead",
+        "Nice to have:\nJira, QASE, Unity, API, client-server, analytics, configs, "
+        "crash/reporting-инструменты, dev tools",
+        "Skills: API Testing - Web testing - DevTools",
+        "Built stronger unity across the QA team.",
+        "Built a linear reporting pipeline.",
+    )
+    assert skills["score"] == 3
+    assert skills["required_status"] is None
+    assert skills["skill_requirements"][0]["status"] == "partial"
+    assert skills["skill_requirements"][0]["cv"] == ["Skills: API Testing - Web testing - DevTools"]
+
+
+@pytest.mark.parametrize("fact", ["Tools: Unity3D", "Тестировал игры на Unity."])
+def test_unity_can_be_confirmed_by_an_alias_or_hands_on_work(fact):
+    skills, _ = assess_skills("Game QA", "Желательно: Опыт работы с Unity.", fact)
+    assert skills["score"] == 10
+    assert skills["skill_requirements"][0]["cv"] == [fact]

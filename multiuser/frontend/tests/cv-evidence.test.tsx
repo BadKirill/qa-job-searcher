@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { compareRequirement, criteriaFromCv } from "../src/cvEvidence";
 import { JobCard } from "../src/Jobs";
+import { LocaleContext, translate } from "../src/locale";
 import { SearchDiagnostics } from "../src/SearchHistory";
 import { searchSkillGroups } from "../src/searchSkills";
 import type { Fact, SearchRun } from "../src/types";
@@ -141,6 +142,71 @@ test("comparison distinguishes required and preferred and shows the supporting c
   const required = screen.getByRole("heading", { name: "Обязательные требования" }).closest("section")!;
   expect(within(required).getByText(facts[1].text, { selector: "blockquote" })).toBeVisible();
   expect(screen.getByText("Нет подтверждения")).toBeVisible();
+});
+
+test("individual requirements use the server assessment for transferable experience", async () => {
+  const job = makeJob("contextual-compare");
+  job.details.requirements = ["Jira или аналоги; PostgreSQL"];
+  job.match_assessment = { score: 5, blocks: [{
+    key: "skills", score: 5, cv: [], vacancy: [], explanation: "Совпало одно требование.",
+    skill_requirements: [
+      {
+        requirement: "Jira или аналоги",
+        status: "met",
+        cv: ["Configured issue workflows in Linear.", "Generated defect reports."],
+        explanation: "Linear покрывает работу с задачами и дефектами.",
+      },
+      { requirement: "PostgreSQL", status: "unconfirmed", cv: [] },
+    ],
+  }] };
+  const candidateFacts = [...facts, { id: "vendor", text: "Discussed PostgreSQL with a vendor.", source: "CV" }];
+  render(<JobCard personal job={job} revision={0} tasks={[]} hasTemplate cvFacts={candidateFacts}
+    onProfile={vi.fn()} onState={vi.fn()} onTask={vi.fn()} />);
+  await userEvent.click(screen.getByRole("button", { name: "Показать оценку по блокам" }));
+  await userEvent.click(screen.getByText("Сравнить отдельные требования"));
+  const required = screen.getByRole("heading", { name: "Обязательные требования" }).closest("section")!;
+  const tools = within(required).getByText("Jira или аналоги").closest("li")!;
+  expect(within(tools).getByText("Совпадает", { exact: true })).toBeVisible();
+  expect(within(tools).getByText("Configured issue workflows in Linear.")).toBeVisible();
+  expect(within(tools).getByText("Generated defect reports.")).toBeVisible();
+  expect(within(tools).getByText("Linear покрывает работу с задачами и дефектами.")).toBeVisible();
+  expect(within(required).getByText("PostgreSQL").closest("li")).toHaveTextContent("Нет подтверждения");
+  expect(within(required).queryByText("Discussed PostgreSQL with a vendor.")).not.toBeInTheDocument();
+});
+
+test("keeps source quotes and explains server matches in the selected language", async () => {
+  const job = makeJob("contextual-compare-en");
+  job.match_assessment = { score: 10, blocks: [{
+    key: "skills", score: 10, required_status: null, cv: [], vacancy: [],
+    explanation: "Полностью подтверждено 1 из 1 групп навыков (из описания).",
+    skill_requirements: [{
+      requirement: "Тестирование API",
+      status: "met",
+      cv: ["Проверял контракты API."],
+      explanation: "Вывод по опыту из CV. Общее тестирование API подтверждают указанные проверки API.",
+    }],
+  }] };
+  render(
+    <LocaleContext.Provider value={{ locale: "en", t: translate.bind(null, "en") }}>
+      <JobCard personal job={job} revision={0} tasks={[]} hasTemplate
+        onProfile={vi.fn()} onState={vi.fn()} onTask={vi.fn()} />
+    </LocaleContext.Provider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Show score breakdown" }));
+  const table = screen.getByRole("table", { name: "Skill comparison" });
+  const explanation = "Inferred from the experience in your CV. The listed API checks demonstrate API testing experience.";
+  expect(within(table).getByRole("columnheader", { name: "In your CV" })).toBeVisible();
+  expect(within(table).getByText(explanation)).toBeVisible();
+  expect(within(table).getByText("Проверял контракты API.")).toBeVisible();
+  expect(within(table).getByText("Тестирование API")).toBeVisible();
+  expect(within(table).getByText("Confirmed")).toBeVisible();
+  expect(screen.getByText("Fully confirmed 1 of 1 skill groups from the posting.")).toBeVisible();
+
+  await userEvent.click(screen.getByText("Compare individual requirements"));
+  const group = screen.getByRole("heading", { name: "Skills from the posting" }).closest("section")!;
+  expect(within(group).getByText(explanation)).toBeVisible();
+  expect(within(group).getByText("Matches")).toBeVisible();
+  expect(within(group).getByText("Проверял контракты API.", { selector: "blockquote" })).toBeVisible();
 });
 
 test("small and incomplete runs report the observed limits and exclusion reasons", async () => {

@@ -4,8 +4,37 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from fractions import Fraction
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
+from qa_job_bot.cv_competencies import (
+    COMPETENCY_ALIASES,
+    COMPETENCY_INPUTS,
+    TOOL_FAMILY_BY_NAME,
+    direct_alias_groups,
+    equivalent_tools,
+    infer_competencies,
+)
+from qa_job_bot.cv_skill_context import (
+    ADVANCED_ISSUE_TRACKING,
+    ADVANCED_TEST_MANAGEMENT,
+    AUTOMATION_ARCHITECTURE,
+    AUTOMATION_DELIVERY,
+    CONTEXT_ALIASES,
+    CONTEXT_REASONS,
+    ISSUE_TRACKERS,
+    ISSUE_TRACKING,
+    QA_FUNCTION,
+    QA_PROCESSES,
+    TEST_DESIGN,
+    TEST_MANAGEMENT,
+    TEST_MANAGERS,
+    TEST_METHODS,
+    advanced_tracker_work,
+    contextual_options,
+    contextual_terms,
+    testing_platform_list,
+    testing_platforms,
+)
 from qa_job_bot.job_details import extract_details
 from qa_job_bot.job_language import OPTIONAL_WORDS, REQUIRED_WORDS, team_language_declarations
 from qa_job_bot.matching import SKILL_ALIASES, affirmed_terms
@@ -18,6 +47,14 @@ MatchKey = Literal["role", "experience", "skills", "languages"]
 RequiredStatus = Literal["met", "below", "unconfirmed"]
 
 
+class SkillRequirement(TypedDict):
+    requirement: str
+    status: Literal["met", "partial", "unconfirmed"]
+    cv: list[str]
+    optional: NotRequired[bool]
+    explanation: NotRequired[str]
+
+
 class MatchBlock(TypedDict):
     key: MatchKey
     score: int | None
@@ -25,6 +62,7 @@ class MatchBlock(TypedDict):
     vacancy: list[str]
     explanation: str
     required_status: RequiredStatus | None
+    skill_requirements: NotRequired[list[SkillRequirement]]
 
 
 class MatchAssessment(TypedDict):
@@ -51,9 +89,10 @@ class RoleVariant:
 @dataclass(frozen=True)
 class PreparedCv:
     evidence: list[Evidence]
-    skills: dict[str, str]
+    skills: dict[str, list[str]]
     skill_quotes: list[str]
     languages: dict[str, tuple[int | None, str]]
+    inferred: dict[str, str]
 
 
 CLAUSES = re.compile(r"[;\n•]+|(?<!\b[A-Z][a-z]{2}\.)(?<=[.!?])\s+(?=[A-ZА-ЯЁІЇЄ0-9])")
@@ -119,9 +158,12 @@ ROLE_GROUPS = {
         "digital product designer",
         "designer product",
         "продуктовый дизайнер",
+        "продуктового дизайнера",
         "дизайнер продукта",
+        "дизайнера продукта",
         "продуктовий дизайнер",
         "дизайнер продукту",
+        "дизайнера продукту",
     ),
     "ux designer": (
         "ux designer",
@@ -159,10 +201,18 @@ ROLE_GROUPS = {
         "test engineer",
         "test analyst",
         "qa инженер",
+        "qa инженера",
         "инженер qa",
         "тестировщик",
+        "тестировщика",
+        "тестировщик программного обеспечения",
+        "тестировщика программного обеспечения",
         "инженер по тестированию",
+        "инженера по тестированию",
         "тестувальник",
+        "тестувальника",
+        "інженер з тестування",
+        "інженера з тестування",
         "software qa",
     ),
     "manual qa": (
@@ -369,6 +419,9 @@ LEADERSHIP_ROLES = {
     "quality assurance": "qa",
     "qa team": "qa",
     "quality assurance team": "qa",
+    "команды qa": "qa",
+    "тестирования": "qa",
+    "направления тестирования": "qa",
     "of qa automation": QA_AUTOMATION_ROLE,
     "of test automation": QA_AUTOMATION_ROLE,
     "qa tech": QA_TECH_ROLE,
@@ -451,7 +504,17 @@ ROLE_FORMAT_SUFFIX = re.compile(
     rf"\s*(?:\({WORK_FORMAT}\)|(?:[|·,]|\s[-–—])\s*{WORK_FORMAT})\s*$", re.I
 )
 ROLE_EMPLOYER_SUFFIX = re.compile(
-    r"(?P<role>.+?)\s+(?i:at|в|у)\s+(?!(?i:large)\b)[A-ZА-ЯЁІЇЄ0-9][^()\n]*"
+    r"(?P<role>.+?)\s+(?i:at|в|у|@|\|)\s+(?!(?i:large)\b)[A-ZА-ЯЁІЇЄ0-9][^()\n]*"
+)
+ROLE_ADVERTISEMENT_PREFIX = re.compile(
+    r"^(?:(?:vacancy|job opening|вакансия|вакансія)\s*[:–—-]\s*|"
+    r"(?:[^\n]{1,120}?\s+)?(?:"
+    r"(?:is\s+|are\s+|now\s+)?hiring(?:\s+for)?|"
+    r"(?:is\s+|are\s+)?looking\s+for|seeks?|"
+    r"ищет|ищем|шукає|шукаємо|"
+    r"приглашает(?:\s+на\s+должность)?|запрошує(?:\s+на\s+посаду)?"
+    r"\b)[\s:–—-]+(?:(?:the|an?)\s+)?)",
+    re.I,
 )
 ROLE_CONTEXT = (
     r"(?:ai[ -]first|ai[ -]powered|crypto(?:currency)?|fin[ -]?tech|payments?|blockchain|web3|defi|"
@@ -461,19 +524,10 @@ ROLE_CONTEXT = (
 ROLE_CONTEXT_SUFFIX = re.compile(
     rf"\s*\({ROLE_CONTEXT}(?:\s*(?:[,/&]|\band\b)\s*{ROLE_CONTEXT})*\)\s*$", re.I
 )
-QA_STACK_CONTEXT = r"(?:python|cloud infrastructure)"
-QA_STACK_SUFFIX = re.compile(
-    rf"\s*\({QA_STACK_CONTEXT}(?:\s*[,/&]\s*{QA_STACK_CONTEXT})*\)\s*$", re.I
-)
-ROLE_STACK_SUFFIX = re.compile(r"\s+\((?P<stack>[^()]+)\)\s*$")
+QA_STACK_CONTEXT = {"cloud infrastructure"}
+ROLE_STACK_SUFFIX = re.compile(r"\s*\((?P<stack>[^()]+)\)\s*$")
 ROLE_STACK_SEPARATOR = re.compile(r"\s*[,/&]\s*")
-ENGINEERING_FAMILIES = {
-    "software",
-    "mobile",
-    "data engineering",
-    "machine learning",
-    "infrastructure",
-}
+ROLE_STACK_ALIASES = {"go": "golang"}
 ACADEMIC_SECTION = re.compile(
     r"^(?:education(?: and training)?|academic background|certifications?|образование|"
     r"сертификаты|освіта|сертифікати)$",
@@ -498,7 +552,7 @@ AUTOMATION_ACTION = re.compile(
 AUTOMATION_TOOL = re.compile(r"\b(?:playwright|cypress|selenium|pytest|appium|webdriverio)\b", re.I)
 TEST_ARTIFACT = re.compile(r"\b(?:tests?|suites?|checks?|тест\w*|перевір\w*)\b", re.I)
 AUTOMATION_ARTIFACT = re.compile(
-    r"\b(?:test automation|automation (?:frameworks?|architecture|suites?|infrastructure)|"
+    r"\b(?:(?:qa|test) automation|automation (?:frameworks?|architecture|suites?|infrastructure)|"
     r"automated (?:tests?|test(?:ing)? (?:suites?|frameworks?)|checks?)|"
     r"frameworks? for automat(?:ed|ing) test(?:s|ing)?|automati[sz](?:ed|ng) testing|"
     r"автоматизаци\w* тестировани\w*|автоматизированн\w* тест\w*|автотест\w*|"
@@ -527,7 +581,9 @@ REQUIREMENT_HEADER = re.compile(
 CV_REQUIRED_HEADER = re.compile(
     r"what you(?:['’]ll| will) bring|qualifications\s*(?:&|and)\s*experience|"
     r"what you need to be successful|background and skills|core technical skills|"
-    r"engineering fundamentals(?:\s*\([^()]*\))?|ожидания",
+    r"what (?:we need|we expect) from you|what you(?:['’]ll| will) need|"
+    r"engineering fundamentals(?:\s*\([^()]*\))?|ожидания|требу(?:ется|ются)|"
+    r"требования к кандидат\w*|нужны|потрібні",
     re.I,
 )
 CV_SKILLS_HEADER = re.compile(
@@ -537,20 +593,35 @@ CV_SKILLS_HEADER = re.compile(
     re.I,
 )
 CV_DUTIES_HEADER = re.compile(
-    r"what you(?:['’]ll| will) do|(?:(?:key|main|core|primary)\s+)?responsibilities|"
-    r"your (?:tasks|role)|обязанности|задачи|обов['’]язки|завдання",
+    r"what you(?:['’]ll| will|['’]d| would) (?:actually )?do|"
+    r"(?:(?:key|main|core|primary)\s+)?responsibilities|"
+    r"your (?:tasks|role)|обязанности|задачи|предстоит|обов['’]язки|завдання",
     re.I,
 )
-CV_PREFERRED_HEADER = re.compile(
-    r"(?:nice[ -]to[ -]have|good to have|(?:preferred|desired)\s+qualifications|будет плюсом|"
-    r"хорошо,? если есть|буде (?:перевагою|плюсом)|бажані вимоги)",
+PREFERRED_MARKERS = (
+    r"nice[ -]to[ -]have|good to have|helpful,? (?:but )?not required|"
+    r"(?:preferred|desired) (?:qualifications|skills)|(?:will be )?a (?:plus|bonus)|"
+    r"(?:будет|станет) (?:большим )?(?:плюсом|преимуществом|бонусом)|"
+    r"(?:плюсом|преимуществом) (?:будет|станет)|(?:дополнительные|желательные) навыки|"
+    r"хорошо,? если есть|желательно|приветствуется|бажано|буде (?:перевагою|плюсом)|бажані вимоги"
+)
+CV_PREFERRED_HEADER = re.compile(PREFERRED_MARKERS, re.I)
+PREFERRED_PREFIX = re.compile(rf"^(?:{PREFERRED_MARKERS})\b[\s:·–—-]*", re.I)
+PREFERRED_SUFFIX = re.compile(
+    r"\s*[–—-]\s*(?:необязательн\w* (?:навык\w*|требовани\w*)|"
+    r"не ?обязательны|optional(?: skills)?|бажан\w* навич\w*)[.!]?$|"
+    r"\s+(?:is |are )?(?:optional|желательн\w*|бажан\w*)[.!]?$",
     re.I,
 )
+INLINE_REQUIRED = re.compile(r"^(?:нужн(?:ы|а|о|ен)|потрібн(?:і|а|е|ий))\s+(?=\S)", re.I)
+INLINE_DUTIES = re.compile(r"^(?:вам\s+)?(?:предстоит|потрібно буде)\s+(?=\S)", re.I)
+APPLICATION_INTRO = re.compile(r"^(?:для отклика|щоб відгукнути[сc]я|to apply)\s", re.I)
 CV_SECTION_END = re.compile(
     r"what (?:we offer|you can expect)|why (?:join us|work with us)|"
     r"(?:our )?hiring process|application process|about (?:us|the company|the role)|"
     r"how to apply|benefits|perks|contacts?|what we provide|"
-    r"что (?:мы предлагаем|предлагаем)|условия|о компании|контакты|как откликнуться",
+    r"(?:the )?process|apply(?: for (?:the|this) role)?|"
+    r"что (?:мы предлагаем|предлагаем)|условия(?: работы)?|о компании|контакты|как откликнуться",
     re.I,
 )
 ASSESSMENT_SECTIONS = (
@@ -563,6 +634,14 @@ ASSESSMENT_SECTIONS = (
 VACANCY_HTML = re.compile(r"<(?:h[1-6]|p|div|li|section|ul|ol|br|strong|script|style)\b", re.I)
 VACANCY_EMOJI_BULLET = re.compile(r"^\s*[\U0001F000-\U0001FAFF\u2600-\u27ff]")
 REQUIREMENT_CLAUSE_BREAK = re.compile(r";(?![ \t]*(?:and|or|и|или|та|або)\b)[ \t]*(?=\S)", re.I)
+INLINE_LIST_BREAK = re.compile(
+    r",\s+(?![^()]*\)|(?:что|чтобы|котор\w*|що|щоб|which|that|including|such as)\b)", re.I
+)
+INLINE_REQUIREMENT_JOIN = re.compile(
+    r"\s+(?:и|та|and)\s+(?=(?:готовност\w*|способност\w*|умени\w*|ability to|willingness to)\b)",
+    re.I,
+)
+SECTION_PREFIX = re.compile(r"^(Requirements|Responsibilities|Nice to have|Benefits):")
 UNSUPPORTED_REQUIREMENT = re.compile(
     r"\b(?:degree|diploma|certification|certified|clearance|work authorization|visa|license|"
     r"диплом\w*|сертификат\w*|разрешение на работу|дозвіл на роботу)\b",
@@ -572,7 +651,7 @@ CANDIDATE_SKILL_BOUNDARY = re.compile(r"[,.]?\s+(?:and|but|а|но|але)\s+(?=
 CANDIDATE_SKILL_NON_EVIDENCE = re.compile(
     r"\b(?:(?:(?:my|our|the|previous)\s+)?(?:team|colleagues|coworkers|company|employer)\s+"
     r"(?:(?:has|have|had)\s+)?(?:uses?|used|works?|worked|built|runs?|ran|implemented|"
-    r"maintains?|maintained|adopted|leverages?|leveraged)\b|"
+    r"maintains?|maintained|adopted|leverages?|leveraged|tests?|tested)\b|"
     r"(?:(?:моя|наша)\s+команда|коллеги|колеги)\s+(?:использу\w*|использовал\w*|"
     r"работа\w*|разрабатыва\w*|використов\w*|працю\w*)\b)|"
     r"\b(?:(?:want|plan|hope)\s+to\s+(?:learn|study)|(?:хочу|планирую|планую)\s+"
@@ -580,7 +659,7 @@ CANDIDATE_SKILL_NON_EVIDENCE = re.compile(
     r"\b(?:heard of|mentioned|considered (?:using|adopting)|evaluated for future use)\b",
     re.I,
 )
-ALTERNATIVE = re.compile(r"\s+(?:or|или|або)\s+|\s+/\s+", re.I)
+ALTERNATIVE = re.compile(r"\s+(?:(?:and/)?or|(?:и/)?или|(?:та/)?або)\s+|\s+/\s+", re.I)
 YEARS_COUNT = r"(?P<years>\d{1,2}(?:[.,]\d+)?)(?:\s*\+|\s*[–—-]\s*\d{1,2})?"
 YEARS_UNIT = r"(?:years?|лет|года?|років|роки?)"
 EXPERIENCE_NUMBER = re.compile(rf"(?<![\w.]){YEARS_COUNT}\s*{YEARS_UNIT}\b", re.I)
@@ -604,8 +683,28 @@ YEARS_IN_FIELD = re.compile(
     r"(?:experience|опыта|стажа|досвіду)\b",
     re.I,
 )
+YEARS_WITHIN_FIELD = re.compile(
+    rf"{EXPERIENCE_NUMBER.pattern}\s+(?:(?:specifically|именно|безпосередньо)\s+)?"
+    r"(?:in|within|with|в|у|с|з)\s+(?P<scope>[^\W\d_][\w+#.&/ -]*)",
+    re.I,
+)
+TENURE_CLAUSE_BREAK = re.compile(
+    r";\s*|,\s*(?:and|but|while|including|а|но|из них|та|але|з них)\s+|"
+    r"\s+(?:and|including|из них|з них)\s+(?=(?:at least |от |від )?\d)",
+    re.I,
+)
+TENURE_MINIMUM = re.compile(
+    rf"\b(?:at least|minimum(?: of)?|from|от|не менее|как минимум|від|не менше)\s+"
+    rf"{EXPERIENCE_NUMBER.pattern}|(?<![\w.])\d{{1,2}}(?:[.,]\d+)?\s*\+\s*{YEARS_UNIT}\b",
+    re.I,
+)
+GENERAL_TENURE = re.compile(
+    r"\b(?:overall|total|in total|общ\w*|суммарн\w*|загальн\w*|в шапке вакансии)\b",
+    re.I,
+)
 SCOPE_QUALIFIERS = re.compile(
-    r"^(?:(?:professional|relevant|commercial|hands on|practical|software|work)\b\s*)+"
+    r"^(?:(?:professional|relevant|commercial|hands on|practical|software|work|"
+    r"общ\w*|загальн\w*)\b\s*)+"
 )
 SCOPE_QUALIFIER_SUFFIX = re.compile(
     r"\s+(?:(?:in|for|using|with|within|в|у|для|з|с)\b.+"
@@ -623,7 +722,13 @@ EXPERIENCE_TOPICS = {
         "тестування",
         "тестировании",
     ),
-    "test automation": ("автоматизации тестирования", "автоматизації тестування"),
+    "test automation": (
+        "test automation",
+        "qa automation",
+        "automation qa",
+        "автоматизации тестирования",
+        "автоматизації тестування",
+    ),
     "ux researcher": ("ux research", "user research", "ux исследования", "ux дослідження"),
     "product manager": ("product management", "управление продуктами", "управлении продуктом"),
     "project manager": (
@@ -746,10 +851,22 @@ SKILL_VOCABULARY = {
     for field in ("skill_keywords", "focus_qa_keywords")
     for term in profile[field]
 }
-CV_SKILL_ALIASES = {**SKILL_ALIASES, "iac": (("infrastructure as code",),)}
+CV_SKILL_ALIASES = {
+    **{term: direct_alias_groups(term, groups) for term, groups in SKILL_ALIASES.items()},
+    **{term: ((canonical,),) for term, canonical in CONTEXT_ALIASES.items()},
+    **{term: ((canonical,),) for term, canonical in COMPETENCY_ALIASES.items()},
+    "iac": (("infrastructure as code",),),
+    "js": (("javascript",),),
+    "java script": (("javascript",),),
+    "ecmascript": (("javascript",),),
+    "ts": (("typescript",),),
+    "type script": (("typescript",),),
+}
 SKILL_TERMS = (
     SKILL_VOCABULARY
     | CV_SKILL_ALIASES.keys()
+    | COMPETENCY_INPUTS
+    | TOOL_FAMILY_BY_NAME.keys()
     | {
         "c#",
         "c++",
@@ -757,15 +874,37 @@ SKILL_TERMS = (
         "hubspot",
         "adobe photoshop",
         "adobe illustrator",
+        "http 1 1",
+        "http 2",
+        "http 3",
+        "http internals",
     }
 )
 SKILL_PATTERN = re.compile(
     r"(?<![\w+#])(?:"
-    + "|".join(re.escape(term) for term in sorted(SKILL_TERMS, key=lambda term: (-len(term), term)))
+    + "|".join(
+        re.escape(term)
+        for term in sorted(SKILL_TERMS - {"go"}, key=lambda term: (-len(term), term))
+    )
     + r")(?![\w+#])"
 )
 EXPLICIT_SKILLS = re.compile(rf"^(?:{CV_SKILLS_HEADER.pattern})\s*:\s*", re.I)
-SKILL_LIST_SPLIT = re.compile(r"\s*[,;]\s*(?:(?:and|и|та)\s+)?|\s+(?:and|и|та|&)\s+", re.I)
+CV_PROFILE_SKILLS_HEADER = re.compile(
+    rf"(?:{CV_SKILLS_HEADER.pattern})|specialit(?:ies|y)|specialties|competencies|"
+    r"areas of expertise|специализации|компетенции|спеціалізації|компетенції",
+    re.I,
+)
+CV_PROFILE_SKILLS = re.compile(rf"^(?:{CV_PROFILE_SKILLS_HEADER.pattern})\s*:\s*", re.I)
+CV_PROFILE_SUMMARY = re.compile(r"^(?:summary|profile|about me|профиль|обо мне|про мене)$", re.I)
+CV_SUMMARY_EXPERIENCE = re.compile(
+    r"\b(?:my experience includes|experience (?:spans|with|in)|"
+    r"with (?:a )?background (?:in|spanning)|hands[- ]on with|"
+    r"(?:мой )?опыт (?:включает|охватывает)|(?:мій )?досвід охоплює)\b",
+    re.I,
+)
+SKILL_LIST_SPLIT = re.compile(r"\s*[,;]\s*(?:(?:and|и|та)\s+)?|\s+(?:and|и|та|&|[-–—·])\s+", re.I)
+SKILL_CATEGORY = re.compile(r"^[\w &/+()-]{2,60}:\s*(?=\S)")
+LINEAR_REGRESSION = re.compile(r"\blinear (?:regression|models?)\b", re.I)
 SKILL_LIST_NUMBER = re.compile(r"^\d+[.)]\s+")
 SKILL_WORD = r"[^\W\d_][\w.+#/'’&\-]*"
 EXPLICIT_SKILL_NAME = re.compile(rf"{SKILL_WORD}(?:\s+{SKILL_WORD}){{0,5}}")
@@ -794,7 +933,7 @@ SKILL_LIST_CONTEXT = re.compile(
     re.I,
 )
 CV_SKILL_VERB = re.compile(
-    r"^(?:(?:i\s+(?:have\s+)?|я\s+)?(?:use[ds]?|using|work(?:ed|ing)?\s+(?:with|in)|"
+    r"^(?:(?:i\s+(?:have\s+)?|я\s+)?(?:use[ds]?|using|work(?:ed|ing)?\s+(?:directly\s+)?(?:with|in)|"
     r"использу\w*|использовал\w*|пользу\w*|работа\w*\s+(?:с|в)|"
     r"використов\w*|працю\w*\s+(?:з|у))|team leadership\s+using)\s+",
     re.I,
@@ -809,19 +948,84 @@ CV_OWNED_WORK = re.compile(
     r"^(?:i\s+(?:have\s+)?|я\s+)?(?:led|managed|built|building|designed|designing|"
     r"developed|developing|implemented|implementing|maintained|maintaining|"
     r"created|creating|conducted|conducting|prepared|performed|performing|owned|"
-    r"introduced|configured|shipped|deployed|"
-    r"вел[аи]?|управлял[аи]?|внедрил[аи]?|разработал[аи]?|провел[аи]?|"
-    r"створив|створила|розробив|розробила|впровадив|впровадила|проводив|проводила)\b",
+    r"introduced|established|configured|integrated|tested|wrote|shipped|deployed|reported|"
+    r"documented|triaged|analy[sz]ed|planned|ran|prototyped|facilitated|moderated|"
+    r"interviewed|modeled|modelled|defined|improved|optimized|optimised|monitored|"
+    r"stayed hands[- ]on|"
+    r"вел[аи]?|управлял[аи]?|внедрил[аи]?|разработал[аи]?|провел[аи]?|настроил[аи]?|тестировал[аи]?|"
+    r"створив|створила|розробив|розробила|впровадив|впровадила|проводив|проводила|"
+    r"тестував|тестувала)\b",
     re.I,
 )
+CV_TESTED_SYSTEM = re.compile(
+    r"^(?:i\s+(?:have\s+)?|я\s+)?(?:tested|reported|triaged|validated|"
+    r"тестировал[аи]?|тестував|тестувала)\b",
+    re.I,
+)
+CV_TEST_ACTIVITY = re.compile(
+    r"\b(?:tested|testing|тестиров\w*|тестув\w*|проверял[аи]?|перевіряв|перевіряла)\b",
+    re.I,
+)
+CV_TEST_PLATFORM_LABEL = re.compile(
+    r"^(?:testing (?:domains|platforms)|платформы тестирования|платформи тестування)\s*:",
+    re.I,
+)
+CV_TEST_PLATFORMS = {
+    "web testing": re.compile(r"\b(?:web|browsers?|веб|браузер\w*)\b", re.I),
+    "mobile testing": re.compile(
+        r"\b(?:mobile|мобильн\w*|мобільн\w*|ios|android)\b",
+        re.I,
+    ),
+    "ios testing": re.compile(r"\bios\b", re.I),
+    "android testing": re.compile(r"\bandroid\b", re.I),
+    "real device testing": re.compile(
+        r"\b(?:real|physical|actual) devices?\b|"
+        r"\b(?:реальн\w*|физическ\w*) (?:устройств\w*|пристро\w*)\b",
+        re.I,
+    ),
+}
 CV_EDUCATION = re.compile(
     r"^(?:education|academic|certifications?|образование|освіта|сертификаты|сертифікати)\b", re.I
 )
 CV_STANDALONE_TOOL = re.compile(r"[A-ZА-ЯЁІЇЄ][\w.+#/'’\-]*[.]?")
+OWNED_TOOL_USAGE = {
+    "unity game engine": re.compile(
+        r"\b(?:unity(?:3d| (?:game engine|engine|editor))|"
+        r"(?:in|on|with|using|на|в|с) unity|unity (?:games?|builds?|scenes?))\b",
+        re.I,
+    ),
+    "linear": re.compile(
+        r"\b(?:(?i:in|with|using|via|configured|integrated|на|в|с|настроил[аи]?) Linear|"
+        r"Linear (?i:workflows?|issues?|dashboards?|boards?|projects?))\b"
+    ),
+}
+STACK_LANGUAGES = frozenset(
+    {
+        "go",
+        "golang",
+        "python",
+        "javascript",
+        "typescript",
+        "java",
+        "c#",
+        "c++",
+        "rust",
+        "kotlin",
+        "swift",
+        "ruby",
+        "php",
+    }
+)
+GENERIC_AUTOMATION = {"test automation", AUTOMATION_DELIVERY, AUTOMATION_ARCHITECTURE}
+GO_USAGE = re.compile(r"\b(?i:in|with|using|на|с) Go(?![\w-])")
 
 
 def distinct(items: Iterable[str]) -> list[str]:
     return list(dict.fromkeys(item for item in items if item))
+
+
+def display_quote(value: str) -> str:
+    return value if len(value) <= 350 else value[:349] + "…"
 
 
 def block(key: MatchKey, score, cv, vacancy, explanation, required_status=None) -> MatchBlock:
@@ -832,8 +1036,8 @@ def block(key: MatchKey, score, cv, vacancy, explanation, required_status=None) 
     return {
         "key": key,
         "score": score,
-        "cv": [item if len(item) <= 350 else item[:349] + "…" for item in candidate_quotes[:12]],
-        "vacancy": [item if len(item) <= 350 else item[:349] + "…" for item in vacancy_quotes[:12]],
+        "cv": [display_quote(item) for item in candidate_quotes[:12]],
+        "vacancy": [display_quote(item) for item in vacancy_quotes[:12]],
         "explanation": explanation,
         "required_status": required_status,
     }
@@ -853,18 +1057,22 @@ def candidate_evidence(facts: Sequence[Mapping]) -> list[Evidence]:
         text = fact["text"].strip()
         kind = fact.get("kind", "body")
         section_name = text.strip(": ")
+        categorized_skills = CV_PROFILE_SKILLS_HEADER.fullmatch(section) and SKILL_CATEGORY.match(
+            text
+        )
         if (
             kind == "heading"
+            and not categorized_skills
             or EXPERIENCE_SECTION.fullmatch(section_name)
-            or CV_SKILLS_HEADER.fullmatch(section_name)
+            or CV_PROFILE_SKILLS_HEADER.fullmatch(section_name)
             or SECTION_BOUNDARIES.fullmatch(section_name)
         ):
             section = section_name
-            if not (INLINE_LANGUAGE_LIST.match(text) or EXPLICIT_SKILLS.match(text)):
+            if not (INLINE_LANGUAGE_LIST.match(text) or CV_PROFILE_SKILLS.match(text)):
                 continue
         if kind in {"title", "contact"}:
             continue
-        inline_skills = EXPLICIT_SKILLS.match(text)
+        inline_skills = CV_PROFILE_SKILLS.match(text)
         clause_section = inline_skills[0].strip(": \t") if inline_skills else section
         for clause in CLAUSES.split(text):
             if clean := clause.lstrip(" \t•*#–—-").rstrip(" \t•*–—-"):
@@ -881,15 +1089,6 @@ def role_without_context(value: str) -> str:
         if stripped == value:
             break
         value = stripped
-    without_stack = QA_STACK_SUFFIX.sub("", value)
-    if without_stack != value and ROLE_FAMILIES.get(role_name_and_level(without_stack)[0]) == "qa":
-        return without_stack.strip()
-    if stack := ROLE_STACK_SUFFIX.search(value):
-        base = value[: stack.start()]
-        role, _ = role_name_and_level(base)
-        tools = {normalize_skill(term) for term in ROLE_STACK_SEPARATOR.split(stack["stack"])}
-        if ROLE_FAMILIES.get(role) in ENGINEERING_FAMILIES and tools <= SKILL_TERMS:
-            return base.strip()
     return value.strip()
 
 
@@ -903,14 +1102,27 @@ def role_name_and_level(value: str) -> tuple[str, int | None]:
     return ROLE_ALIASES.get(role, role), level
 
 
+def role_without_stack(value: str) -> RoleVariant:
+    if stack := ROLE_STACK_SUFFIX.search(value):
+        title = value[: stack.start()].strip()
+        name, level = role_name_and_level(title)
+        family = ROLE_FAMILIES.get(name)
+        terms = map(normalize_skill, ROLE_STACK_SEPARATOR.split(stack["stack"]))
+        context = QA_STACK_CONTEXT if family == "qa" else ()
+        if family and all(
+            ROLE_STACK_ALIASES.get(term, term) in SKILL_TERMS or term in context for term in terms
+        ):
+            return RoleVariant(title, name, level)
+    return RoleVariant(value, *role_name_and_level(value))
+
+
 def role_variant(value: str) -> RoleVariant:
     value = role_without_context(value)
     if employer := ROLE_EMPLOYER_SUFFIX.fullmatch(value):
-        title = role_without_context(employer["role"])
-        role, level = role_name_and_level(title)
-        if role in ROLE_FAMILIES:
-            return RoleVariant(title, role, level)
-    return RoleVariant(value, *role_name_and_level(value))
+        role = role_without_stack(role_without_context(employer["role"]))
+        if role.name in ROLE_FAMILIES:
+            return role
+    return role_without_stack(value)
 
 
 def split_role_text(value: str, delimiters: str) -> Iterable[str]:
@@ -934,6 +1146,10 @@ def role_variants(value: str) -> list[RoleVariant]:
     return [
         option for part in split_role_text(whole.text, "/") if (option := role_variant(part)).name
     ]
+
+
+def vacancy_role_variants(title: str) -> list[RoleVariant]:
+    return role_variants(ROLE_ADVERTISEMENT_PREFIX.sub("", title.strip(), count=1))
 
 
 def preferred_role(
@@ -1040,6 +1256,8 @@ def role_block(title, cv, options, selected):
     ]
     if selected is not None:
         explanation = f"Оценивается выбранная роль «{selected.text}». {explanation}"
+    elif len(options) == 1 and options[0].text != title:
+        explanation = f"Из заголовка выделена роль «{options[0].text}». {explanation}"
     return block("role", score, quotes, [title], explanation)
 
 
@@ -1069,6 +1287,25 @@ def vacancy_assessment_text(description: str) -> tuple[str, set[str]]:
             in_preferred = heading == "Nice to have"
             in_skill_list = False
             lines.append(f"{heading}:{content}")
+        elif (intro := INLINE_REQUIRED.match(clean)) and not optional_requirement(clean):
+            in_preferred = False
+            in_skill_list = False
+            items = INLINE_LIST_BREAK.split(clean[intro.end() :])
+            lines.append("Requirements:")
+            if len(items) > 2 and not LANGUAGES.search(clean):
+                lines.extend(
+                    f"- {part}" for item in items for part in INLINE_REQUIREMENT_JOIN.split(item)
+                )
+            else:
+                lines.append(f"- {clean}")
+        elif INLINE_DUTIES.match(clean):
+            in_preferred = False
+            in_skill_list = False
+            lines.extend(("Responsibilities:", f"- {clean}"))
+        elif APPLICATION_INTRO.match(clean):
+            in_preferred = False
+            in_skill_list = False
+            lines.append(f"Benefits: {clean}")
         else:
             rendered = f"- {clean}" if clean and VACANCY_EMOJI_BULLET.match(line) else line
             lines.append(rendered)
@@ -1080,22 +1317,31 @@ def vacancy_assessment_text(description: str) -> tuple[str, set[str]]:
 
 
 def vacancy_lines(description):
-    details = extract_details(description)
+    details = extract_details(description, max_section_items=None)
     preferred = details.get("preferred_requirements", [])
-    required = [line for line in details["requirements"] if not OPTIONAL_WORDS.search(line)]
+    required = [line for line in details["requirements"] if not optional_requirement(line)]
     mandatory = required.copy()
-    optional = [line for line in details["requirements"] if OPTIONAL_WORDS.search(line)] + preferred
-    lines = description[:20000].splitlines()
+    optional = [line for line in details["requirements"] if optional_requirement(line)] + preferred
+    lines = description.splitlines()
     structured = bool(details["requirements"]) or any(
         line.startswith("Requirements:") for line in lines
     )
+    section = ""
     for line in lines:
         clean = line.strip(" \t•*#–—-")
-        if OPTIONAL_WORDS.search(clean):
+        if heading := SECTION_PREFIX.match(clean):
+            section = heading[1]
+            continue
+        if section in {"Benefits", "Responsibilities"}:
+            continue
+        if optional_requirement(clean):
             optional.append(clean)
+        elif section != "Nice to have" and declared_experience_minimum(clean):
+            required.append(clean)
+            mandatory.append(clean)
         elif (
             not structured
-            and clean not in preferred
+            and section != "Nice to have"
             and (
                 REQUIRED_WORDS.search(clean)
                 or VACANCY_SKILL_CONTEXT.match(clean)
@@ -1107,6 +1353,14 @@ def vacancy_lines(description):
                 mandatory.append(clean)
     mandatory = distinct(line for line in mandatory if not DENIAL.search(line))
     return distinct(required), distinct(optional), details["responsibilities"], mandatory
+
+
+def optional_requirement(value: str) -> bool:
+    return bool(
+        OPTIONAL_WORDS.search(value)
+        or PREFERRED_PREFIX.match(value)
+        or PREFERRED_SUFFIX.search(value)
+    )
 
 
 def skill_list_items(value):
@@ -1133,21 +1387,26 @@ def literal_skill_terms(value):
 
 
 def catalog_skill_terms(value):
+    source = LINEAR_REGRESSION.sub("", value)
     return {
         match[0]
-        for text in skill_segments([value])
+        for text in skill_segments([source])
         if not SCOPE_START.match(text)
         for match in SKILL_PATTERN.finditer(text)
         if affirmed_terms(text, (match[0],), boundary=r"\w+#")
     }
 
 
-def skill_options(value, *, explicit=False, exact_terms: Iterable[str] = ()):
+def skill_options(value, *, explicit=False, exact_terms: Iterable[str] = (), qa=False):
+    value = PREFERRED_SUFFIX.sub("", PREFERRED_PREFIX.sub("", value))
     source = EXPLICIT_SKILLS.sub("", value)
     names = SKILL_DECLARATION.sub("", source)
-    explicit = explicit or names != value
+    explicit = explicit or names != value or normalize_skill(names) in SKILL_TERMS
     alternatives = []
     for part in ALTERNATIVE.split(names):
+        if qa and (platforms := testing_platform_list(part)):
+            alternatives.append(platforms)
+            continue
         literal = literal_skill_terms(part)
         if explicit:
             terms = literal.union(
@@ -1169,42 +1428,105 @@ def skill_options(value, *, explicit=False, exact_terms: Iterable[str] = ()):
                 )
             else:
                 terms = catalog_skill_terms(part)
+        if qa:
+            terms.update(testing_platforms(part))
         alternatives.append(
             frozenset(
-                group[0] for term in terms for group in CV_SKILL_ALIASES.get(term, ((term,),))
+                group[0]
+                for term in terms | contextual_terms(part)
+                for group in CV_SKILL_ALIASES.get(term, ((term,),))
             )
         )
     return tuple(dict.fromkeys(option for option in alternatives if option))
 
 
-def required_skills(lines, literal_skills, exact_terms):
+def required_skills(lines, literal_skills, exact_terms, *, preferred=False, qa=False):
     requirements = {}
     for line in lines:
-        if requirements_options := skill_options(
-            line, explicit=line in literal_skills, exact_terms=exact_terms
-        ):
-            groups = (
-                (requirements_options,)
-                if len(requirements_options) > 1
-                else tuple((frozenset([term]),) for term in sorted(requirements_options[0]))
+        clean = PREFERRED_SUFFIX.sub("", PREFERRED_PREFIX.sub("", line))
+        if DENIAL.search(clean) or numeric_experience(clean):
+            continue
+        items = skill_list_items(clean) if preferred else ()
+        is_list = len(items) > 2 and all(literal_skill_terms(item) for item in items)
+        options = contextual_options(clean) or skill_options(
+            clean, explicit=line in literal_skills or is_list, exact_terms=exact_terms, qa=qa
+        )
+        if equivalent := equivalent_tools(SKILL_DECLARATION.sub("", clean)):
+            options = tuple(frozenset({name}) for name in equivalent[1])
+        label, separator, stack = clean.partition(":")
+        if separator and (language := normalize_skill(label)) in STACK_LANGUAGES:
+            language_term = "golang" if language == "go" else language
+            stack_options = skill_options(stack) or (frozenset(),)
+            options = tuple(
+                (option - GENERIC_AUTOMATION) | {language_term} for option in stack_options
             )
-            for group in groups:
-                requirements.setdefault(frozenset(group), line)
+        if options:
+            requirements[line] = (
+                (options,)
+                if len(options) > 1
+                else tuple((frozenset({term}),) for term in sorted(options[0]))
+            )
     return requirements
 
 
-def skills_block(required, optional, duties, mandatory, literal_skills, cv):
-    primary = required_skills(required, literal_skills, cv.skills)
-    preferred = required_skills(optional, literal_skills, cv.skills)
-    groups = primary or preferred or required_skills(duties, (), ())
-    if not groups:
+def matched_group(group, skills, preferred_tool=""):
+    score, _, matches = max(
+        (
+            Fraction(len(option & skills.keys()), len(option)),
+            preferred_tool in option,
+            tuple(sorted(option & skills.keys())),
+        )
+        for option in group
+    )
+    return score, matches
+
+
+def skill_requirement(line, groups, cv, optional):
+    equivalent = equivalent_tools(SKILL_DECLARATION.sub("", PREFERRED_PREFIX.sub("", line)))
+    requested_tool = equivalent[0] if equivalent else ""
+    matches = [matched_group(group, cv.skills, requested_tool) for group in groups]
+    terms = distinct(term for _, terms in matches for term in terms)
+    quotes = distinct(quote for term in terms for quote in cv.skills[term])
+    result: SkillRequirement = {
+        "requirement": line,
+        "status": (
+            "met"
+            if all(value == 1 for value, _ in matches)
+            else "partial"
+            if terms
+            else "unconfirmed"
+        ),
+        "cv": [display_quote(quote) for quote in quotes[:12]],
+    }
+    if optional:
+        result["optional"] = True
+    reasons = distinct(cv.inferred.get(term, CONTEXT_REASONS.get(term, "")) for term in terms)
+    if requested_tool and terms and requested_tool not in terms:
+        reasons.append("Учтён аналог, разрешённый в объявлении.")
+    if any(term in cv.inferred for term in terms):
+        reasons.insert(0, "Вывод по опыту из CV.")
+    if reasons:
+        result["explanation"] = " ".join(reasons)
+    return result
+
+
+def skills_block(required, optional, duties, mandatory, literal_skills, cv, *, qa):
+    primary = required_skills(required, literal_skills, cv.skills, qa=qa)
+    preferred = required_skills(optional, literal_skills, cv.skills, preferred=True, qa=qa)
+    work = required_skills(duties, (), (), qa=qa) if not primary else {}
+    assessed = primary or work or preferred
+    if not assessed:
         return block("skills", None, [], [], "Не удалось выделить навыки для сравнения.")
-    vacancy = list(groups.values())
-    if primary:
-        vacancy.extend(f"Желательно · {value}" for value in distinct(preferred.values()))
-    mandatory_groups = required_skills(mandatory, literal_skills, cv.skills)
+    vacancy = list(assessed)
+    if primary or work:
+        vacancy.extend(f"Желательно · {value}" for value in preferred)
+    details = [
+        skill_requirement(line, groups, cv, line in preferred and line not in primary)
+        for line, groups in (assessed | preferred).items()
+    ]
+    mandatory_groups = required_skills(mandatory, literal_skills, cv.skills, qa=qa)
     if not cv.evidence:
-        return block(
+        result = block(
             "skills",
             None,
             [],
@@ -1212,36 +1534,38 @@ def skills_block(required, optional, duties, mandatory, literal_skills, cv):
             "Нет подтверждённых фактов CV для сравнения.",
             "unconfirmed" if mandatory_groups else None,
         )
-    terms = set().union(*(option for group in groups for option in group))
-    witnessed = {term: cv.skills[term] for term in sorted(terms) if term in cv.skills}
-    options = [
-        max(
-            group,
-            key=lambda option: (
-                Fraction(len(option & witnessed.keys()), len(option)),
-                sorted(option),
-            ),
-        )
-        for group in groups
-    ]
-    matched = sum(
-        (Fraction(len(option & witnessed.keys()), len(option)) for option in options), Fraction()
-    )
+        result["skill_requirements"] = details
+        return result
+    groups = dict.fromkeys(frozenset(group) for options in assessed.values() for group in options)
+    matches = [matched_group(group, cv.skills) for group in groups]
+    matched = sum((value for value, _ in matches), Fraction())
     score = points(10 * matched / len(groups))
-    complete = sum(option <= witnessed.keys() for option in options)
-    basis = "обязательных" if primary else ("желательных" if preferred else "из задач")
+    complete = sum(value == 1 for value, _ in matches)
+    basis = (
+        "обязательных"
+        if mandatory_groups and primary
+        else ("из задач" if work else "желательных" if preferred and not primary else "из описания")
+    )
     explanation = f"Полностью подтверждено {complete} из {len(groups)} групп навыков ({basis})."
     if matched != complete:
         explanation += f" С учётом частичных совпадений зачтено {float(matched):.2f} групп."
     required_status = combine_required(
-        "met" if any(option <= witnessed.keys() for option in group) else "unconfirmed"
-        for group in mandatory_groups
+        "met" if matched_group(group, cv.skills)[0] == 1 else "unconfirmed"
+        for options in mandatory_groups.values()
+        for group in options
     )
-    return block("skills", score, list(witnessed.values()), vacancy, explanation, required_status)
+    witnesses = (quote for _, terms in matches for term in terms for quote in cv.skills[term])
+    result = block("skills", score, witnesses, vacancy, explanation, required_status)
+    result["skill_requirements"] = details
+    return result
 
 
 def numeric_experience(line):
-    if DENIAL.search(line) or not (EXPERIENCE_CONTEXT.search(line) or YEARS_AS_ROLE.search(line)):
+    if DENIAL.search(line) or not (
+        EXPERIENCE_CONTEXT.search(line)
+        or YEARS_AS_ROLE.search(line)
+        or YEARS_WITHIN_FIELD.search(line)
+    ):
         return None
     if match := EXPERIENCE_NUMBER.search(line):
         quantity = Fraction(Decimal(match["years"].replace(",", ".")))
@@ -1249,11 +1573,24 @@ def numeric_experience(line):
     return None
 
 
+def declared_experience_minimum(line: str) -> bool:
+    return bool(TENURE_MINIMUM.search(line) and numeric_experience(line))
+
+
+def tenure_clauses(value):
+    if len(EXPERIENCE_NUMBER.findall(value)) > 1:
+        clauses = TENURE_CLAUSE_BREAK.split(value)
+        if all(EXPERIENCE_NUMBER.search(clause) for clause in clauses):
+            return clauses
+    return [value]
+
+
 def experience_scope(value, targets=()):
     terms = set().union(*skill_options(value))
     match = (
         EXPERIENCE_SCOPE.search(value)
         or YEARS_AS_ROLE.search(value)
+        or YEARS_WITHIN_FIELD.search(value)
         or YEARS_IN_FIELD.search(value)
     )
     if match is None:
@@ -1298,19 +1635,25 @@ def role_for_period(evidence, index, match, targets):
     entry = evidence[index]
     before = entry.text[: match.start()].strip(" ·,|–—-:")
     after = entry.text[match.end() :].strip(" ·,|–—-:.")
-    inline = Evidence(before or after, entry.kind, entry.section)
-    if entry.kind == "entry" and index + 1 < len(evidence) and not role_quotes(inline, targets):
+    for value in distinct((before, after)):
+        inline = Evidence(value, "body", entry.section)
+        if role_quotes(inline, targets):
+            return inline
+    if not (before or after) and index and evidence[index - 1].section == entry.section:
+        preceding = evidence[index - 1]
+        if not EMPLOYMENT_PERIOD.search(preceding.text) and role_quotes(preceding, targets):
+            return preceding
+    if index + 1 < len(evidence):
         following = evidence[index + 1]
         if (
-            following.kind == "role"
+            following.kind in {"role", "body"}
             and following.section == entry.section
             and not EMPLOYMENT_PERIOD.search(following.text)
+            and role_quotes(following, targets)
         ):
             return following
     if before or after:
-        return inline
-    if index and evidence[index - 1].section == entry.section:
-        return evidence[index - 1]
+        return Evidence(before or after, entry.kind, entry.section)
     return entry
 
 
@@ -1319,12 +1662,7 @@ def experience_periods(evidence, options, scope, today):
     present = today.year * 12 + today.month - 1
     names = {option.name for option in options} | scope
     for index, line in enumerate(evidence):
-        if (
-            line.section
-            and not EXPERIENCE_SECTION.fullmatch(line.section)
-            or not line.section
-            and line.kind not in {"entry", "role"}
-        ):
+        if line.section and not EXPERIENCE_SECTION.fullmatch(line.section):
             continue
         match = EMPLOYMENT_PERIOD.search(line.text)
         if not match:
@@ -1332,11 +1670,12 @@ def experience_periods(evidence, options, scope, today):
         role_line = role_for_period(evidence, index, match, names)
         roles = role_quotes(role_line, names)
         if scope:
-            credited = set().union(*skill_options(f"{line.text} {role_line.text}"))
-            credited.update(role.name for role in roles)
+            credited = {role.name for role in roles}
+            if roles or CV_OWNED_WORK.match(line.text):
+                credited.update(set().union(*skill_options(role_line.text)))
             if any(ROLE_FAMILIES.get(role.name) == "qa" for role in roles):
                 credited.add(QA_GENERAL_EXPERIENCE)
-            if any(role.name == QA_AUTOMATION_ROLE for role in roles):
+            if QA_AUTOMATION_ROLE in credited or automation_work(line.text):
                 credited.add("test automation")
             if not scope <= credited:
                 continue
@@ -1361,23 +1700,61 @@ def experience_periods(evidence, options, scope, today):
 
 def experience_requirements(lines, targets):
     requirements = {}
+    qa_target = any(ROLE_FAMILIES.get(target) == "qa" for target in targets)
     for line in lines:
-        if amount := numeric_experience(line):
-            scope = frozenset(experience_scope(line, targets))
+        for clause in tenure_clauses(line):
+            amount = numeric_experience(clause)
+            if amount is None:
+                continue
+            subjects = experience_scope(clause, targets)
+            if not subjects and qa_target and GENERAL_TENURE.search(clause):
+                subjects = {QA_GENERAL_EXPERIENCE}
+            scope = frozenset(subjects)
             current = requirements.get(scope)
             if current is None or amount > current[0]:
-                requirements[scope] = (amount, line)
+                requirements[scope] = (amount, clause)
     return requirements
 
 
 def unscoped_experience_matches(item, targets):
-    scope = experience_scope(item.text, targets)
+    scope = experience_scope(item, targets)
     if targets == {QA_AUTOMATION_ROLE}:
         return bool({QA_AUTOMATION_ROLE, "test automation"} & scope)
     return not scope or bool(
         targets & scope
         or QA_GENERAL_EXPERIENCE in scope
         and any(ROLE_FAMILIES.get(target) == "qa" for target in targets)
+    )
+
+
+def experience_claims(evidence, targets, scope):
+    return (
+        (years, clause)
+        for item in evidence
+        if not CV_EDUCATION.match(item.section)
+        for clause in tenure_clauses(item.text)
+        if not CANDIDATE_SKILL_NON_EVIDENCE.search(clause)
+        and (years := numeric_experience(clause))
+        and (
+            scope <= experience_scope(clause, targets | scope)
+            if scope
+            else unscoped_experience_matches(clause, targets)
+        )
+    )
+
+
+def experience_without_minimum(evidence, options, targets, today):
+    qa_target = any(ROLE_FAMILIES.get(target) == "qa" for target in targets)
+    scope = {QA_GENERAL_EXPERIENCE} if qa_target else set()
+    _, dates = experience_periods(evidence, options, scope, today)
+    claim_targets = targets | ({QA_GENERAL_EXPERIENCE, "test automation"} if qa_target else set())
+    _, quote = max(experience_claims(evidence, claim_targets, set()), default=(Fraction(), ""))
+    return block(
+        "experience",
+        None,
+        [quote, *dates],
+        [],
+        "В вакансии не указан измеримый минимальный стаж.",
     )
 
 
@@ -1390,21 +1767,11 @@ def experience_block(required, optional, mandatory, evidence, options, today):
     } or experience_requirements(optional, targets)
     vacancy = [line for _, line in requirements.values()]
     if not requirements:
-        return block("experience", None, [], [], "В вакансии не указан измеримый минимальный стаж.")
+        return experience_without_minimum(evidence, options, targets, today)
     scores, cv, statuses = [], [], []
     for scope, (needed, _) in requirements.items():
-        claims = [
-            (years, item.text)
-            for item in evidence
-            if (years := numeric_experience(item.text))
-            and (
-                scope <= experience_scope(item.text, targets | scope)
-                if scope
-                else unscoped_experience_matches(item, targets)
-            )
-        ]
         dated, date_quotes = experience_periods(evidence, options, scope, today)
-        claimed, quote = max(claims, default=(Fraction(), ""))
+        claimed, quote = max(experience_claims(evidence, targets, scope), default=(Fraction(), ""))
         amount = max(claimed, dated)
         if scope in mandatory_requirements:
             statuses.append("unconfirmed" if not amount else "below" if amount < needed else "met")
@@ -1602,19 +1969,37 @@ def languages_block(description, required, optional, mandatory, found):
     )
 
 
+def candidate_test_platforms(quote):
+    names = EXPLICIT_SKILLS.sub("", quote)
+    if label := CV_TEST_PLATFORM_LABEL.match(names):
+        names = names[label.end() :]
+    elif not (CV_OWNED_WORK.match(quote) and CV_TEST_ACTIVITY.search(quote)):
+        return set()
+    normalized = normalize_skill(names)
+    return {term for term, platform in CV_TEST_PLATFORMS.items() if platform.search(normalized)}
+
+
 def candidate_skill_options(line, quote):
-    if line.kind in {"role", "entry"} or CV_EDUCATION.match(line.section):
-        return ()
-    if EXPLICIT_SKILLS.match(quote) or CV_SKILLS_HEADER.fullmatch(line.section):
-        return skill_options(quote, explicit=True)
+    if CV_PROFILE_SKILLS.match(quote) or CV_PROFILE_SKILLS_HEADER.fullmatch(line.section):
+        names = SKILL_CATEGORY.sub("", CV_PROFILE_SKILLS.sub("", quote))
+        return skill_options(names, explicit=True)
     if SKILL_DECLARATION.match(quote):
         return skill_options(quote)
     if use := CV_SKILL_VERB.match(quote):
         tools = SKILL_USAGE_PURPOSE.split(quote[use.end() :], maxsplit=1)[0]
         return skill_options(tools, explicit=True)
     if CV_OWNED_WORK.match(quote):
-        if usage := CV_SKILL_USAGE.search(quote):
-            return (*skill_options(quote), *skill_options(usage["skills"], explicit=True))
+        options = skill_options(quote)
+        usage = CV_SKILL_USAGE.search(quote)
+        instruments = skill_options(usage["skills"], explicit=True) if usage else ()
+        options += instruments
+        if GO_USAGE.search(quote):
+            options += (frozenset({"golang"}),)
+        ambiguous = {term for term, usage in OWNED_TOOL_USAGE.items() if not usage.search(quote)}
+        if CV_TESTED_SYSTEM.match(quote):
+            ambiguous.update(STACK_LANGUAGES.difference(*instruments))
+        return tuple(option - ambiguous for option in options)
+    if CV_PROFILE_SUMMARY.fullmatch(line.section) and CV_SUMMARY_EXPERIENCE.search(quote):
         return skill_options(quote)
     names = literal_skill_terms(quote)
     if names and (names <= SKILL_TERMS or CV_STANDALONE_TOOL.fullmatch(quote)):
@@ -1622,29 +2007,82 @@ def candidate_skill_options(line, quote):
     return ()
 
 
+def skill_evidence(skills, *terms):
+    return distinct(quote for term in terms for quote in skills.get(term, ()))
+
+
+def add_qa_lead_competencies(skills, evidence, inferred):
+    def credit(term, quotes):
+        if term not in skills:
+            inferred[term] = "Учтены руководство QA и подтверждённая практика тестирования."
+        skills.setdefault(term, []).extend(quotes)
+
+    leaders = [
+        line.text
+        for line in evidence
+        if any(
+            ROLE_FAMILIES.get(role.name) == "qa" and (role.level or 0) >= SENIORITY["lead"]
+            for role in role_quotes(line, set())
+        )
+    ]
+    manual = skill_evidence(skills, "manual testing", "exploratory testing", "functional testing")
+    if leaders and manual:
+        practice = skill_evidence(skills, QA_PROCESSES, "test strategy", "test plans")
+        if not practice:
+            years, periods = experience_periods(
+                evidence, (), {QA_GENERAL_EXPERIENCE}, utcnow().date()
+            )
+            if years >= 3:
+                practice = periods
+        if practice:
+            credit(QA_PROCESSES, [practice[0], leaders[0]])
+            credit(TEST_METHODS, [practice[0], manual[0]])
+            credit(TEST_DESIGN, [practice[0], manual[0], leaders[0]])
+
+
 def prepare_cv_match(facts: Sequence[Mapping]) -> PreparedCv:
     evidence = candidate_evidence(facts)
     skill_quotes = []
     skills = {}
     for line in evidence:
+        if line.kind in {"role", "entry"} or CV_EDUCATION.match(line.section):
+            continue
         for clause in CANDIDATE_SKILL_BOUNDARY.split(line.text):
             quote = clause.strip()
             if not quote or DENIAL.search(quote) or CANDIDATE_SKILL_NON_EVIDENCE.search(quote):
                 continue
             skill_quotes.append(quote)
-            for term in set().union(*candidate_skill_options(line, quote)):
-                skills.setdefault(term, quote)
-    return PreparedCv(evidence, skills, skill_quotes, candidate_languages(evidence))
+            terms = candidate_test_platforms(quote).union(*candidate_skill_options(line, quote))
+            owned = CV_OWNED_WORK.match(quote) is not None
+            if owned and QA_FUNCTION.search(normalize_skill(quote)):
+                terms.add(QA_PROCESSES)
+            if automation_work(quote):
+                terms.add(AUTOMATION_DELIVERY)
+            for tools, family, advanced in (
+                (ISSUE_TRACKERS, ISSUE_TRACKING, ADVANCED_ISSUE_TRACKING),
+                (TEST_MANAGERS, TEST_MANAGEMENT, ADVANCED_TEST_MANAGEMENT),
+            ):
+                if used := terms & tools:
+                    terms.add(family)
+                    if (owned or CV_SKILL_VERB.match(quote)) and advanced_tracker_work(quote, used):
+                        terms.add(advanced)
+            for term in terms:
+                skills.setdefault(term, []).append(quote)
+    competencies = infer_competencies(skills)
+    skills.update({term: list(proof.quotes) for term, proof in competencies.items()})
+    inferred = {term: proof.explanation for term, proof in competencies.items()}
+    add_qa_lead_competencies(skills, evidence, inferred)
+    return PreparedCv(evidence, skills, skill_quotes, candidate_languages(evidence), inferred)
 
 
-def unchecked_requirements(mandatory, literal_skills, exact_terms):
+def unchecked_requirements(mandatory, literal_skills, exact_terms, *, qa):
     return [
         line
         for line in mandatory
         if UNSUPPORTED_REQUIREMENT.search(line)
         or not (
             numeric_experience(line)
-            or required_skills([line], literal_skills, exact_terms)
+            or required_skills([line], literal_skills, exact_terms, qa=qa)
             or language_requirements([line])
         )
     ]
@@ -1658,22 +2096,23 @@ def assess_cv_match(
     day: date | None = None,
     target_roles: Sequence[str] = (),
 ) -> MatchAssessment:
-    description, literal_skills = vacancy_assessment_text(description)
+    description, literal_skills = vacancy_assessment_text(description[:20_000])
     required, optional, duties, mandatory = vacancy_lines(description)
-    unchecked = unchecked_requirements(mandatory, literal_skills, cv.skills)
+    variants = vacancy_role_variants(title)
+    selected = preferred_role(variants, target_roles)
+    options = [selected] if selected is not None else variants
+    qa = any(ROLE_FAMILIES.get(role.name) == "qa" for role in options)
+    unchecked = unchecked_requirements(mandatory, literal_skills, cv.skills, qa=qa)
     required, optional, mandatory = (
         [line for line in items if not UNSUPPORTED_REQUIREMENT.search(line)]
         for items in (required, optional, mandatory)
     )
-    variants = role_variants(title)
-    selected = preferred_role(variants, target_roles)
-    options = [selected] if selected is not None else variants
     blocks = [
         role_block(title, cv, options, selected),
         experience_block(
             required, optional, mandatory, cv.evidence, options, day or utcnow().date()
         ),
-        skills_block(required, optional, duties, mandatory, literal_skills, cv),
+        skills_block(required, optional, duties, mandatory, literal_skills, cv, qa=qa),
         languages_block(description, required, optional, mandatory, cv.languages),
     ]
     scores = [item["score"] for item in blocks if item["score"] is not None]

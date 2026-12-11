@@ -257,6 +257,310 @@ def test_job_cards_assess_a_non_qa_alias_and_an_unlisted_profession(pg_store, tm
         assert studio_blocks["languages"]["score"] is None
 
 
+def test_job_card_uses_qa_context_and_keeps_unverified_tools_out_of_evidence(pg_store, tmp_path):
+    process = (
+        "Уверенное знание QA-процессов, методологий, техник тест-дизайна "
+        "и регрессионного тестирования."
+    )
+    trackers = (
+        "Умение работать с баг-трекерами и таск-менеджерами на уровне продвинутого "
+        "пользователя (настройка, интеграции, репортинг): Jira, QASE или аналоги."
+    )
+    automation = "Опыт внедрения/развития QA automation."
+    test_tools = "QASE or equivalent test management tool"
+    unity = "Опыт работы с Unity."
+    listing = Job(
+        "fixture",
+        "qa-context",
+        "QA Lead",
+        "Synthetic Studio",
+        "Worldwide",
+        "https://example.com/qa-context",
+        description="\n".join(
+            [
+                "Требования:",
+                f"- {process}",
+                f"- {trackers}",
+                "Будет плюсом:",
+                f"- {automation}",
+                f"- {test_tools}",
+                f"- {unity}",
+            ]
+        ),
+    )
+    pg_store.upsert_jobs([listing])
+    process_work = (
+        "Built the QA function from the ground up, including test strategy and processes."
+    )
+    core_skills = "Quality & Leadership: Test planning - Risk-based testing - Regression testing"
+    tracker_work = (
+        "Configured Linear and Asana workflows, integrated reporting and built dashboards."
+    )
+    test_management = "Managed test plans and regression suites in TestLodge."
+    automation_work = (
+        "Designed test automation architecture with Playwright and integrated it into CI/CD."
+    )
+    template = pg_store.add_template(
+        {
+            "facts": [
+                {"id": "career", "kind": "heading", "text": "Experience"},
+                {"id": "period-head", "kind": "entry", "text": "Example | Jan 2022 – Jan 2025"},
+                {"id": "head", "kind": "role", "text": "Head of QA"},
+                {"id": "processes", "kind": "bullet", "text": process_work},
+                {"id": "trackers", "kind": "bullet", "text": tracker_work},
+                {"id": "test-management", "kind": "bullet", "text": test_management},
+                {"id": "automation", "kind": "bullet", "text": automation_work},
+                {"id": "period-lead", "kind": "entry", "text": "Example | Jan 2019 – Dec 2021"},
+                {"id": "lead", "kind": "role", "text": "Lead QA Engineer"},
+                {
+                    "id": "manual",
+                    "kind": "bullet",
+                    "text": "Performed manual and exploratory testing.",
+                },
+                {"id": "core-skills", "kind": "heading", "text": "Core Skills"},
+                {"id": "practices", "kind": "body", "text": core_skills},
+                {"id": "draft-unity", "kind": "body", "text": "Skills: Unity", "confirmed": False},
+            ]
+        }
+    )
+    pg_store.activate_template(template["id"], None)
+    settings = WebSettings(tmp_path / "qa-context", ("http://testserver",))
+    with TestClient(
+        create_app(settings, pg_store), headers={"origin": "http://testserver"}
+    ) as client:
+        sign_in(client)
+        response = client.get("/api/jobs")
+        assert response.status_code == 200
+    [card] = response.json()["items"]
+    assessment = card["match_assessment"]
+    [skills] = [block for block in assessment["blocks"] if block["key"] == "skills"]
+    assert assessment["unchecked_requirements"] == []
+    assert (skills["score"], skills["required_status"]) == (10, "met")
+    rows = {row["requirement"]: row for row in skills["skill_requirements"]}
+    assert {requirement: row["status"] for requirement, row in rows.items()} == {
+        process: "met",
+        trackers: "met",
+        automation: "met",
+        test_tools: "met",
+        unity: "unconfirmed",
+    }
+    assert {process_work, core_skills} <= set(rows[process]["cv"])
+    assert tracker_work in rows[trackers]["cv"]
+    assert rows[automation]["optional"] and automation_work in rows[automation]["cv"]
+    assert rows[test_tools]["optional"] and test_management in rows[test_tools]["cv"]
+    assert rows[unity]["optional"] and rows[unity]["cv"] == []
+
+
+def test_qa_cards_show_transferable_scope_and_vacancy_specific_gaps(pg_store, tmp_path):
+    dates = "Example Relay | Jan 2019 – Dec 2024"
+    mobile_work = "Performed Web and Mobile testing in browsers and on real devices."
+    automation_work = "Built test automation with Python and Playwright for browser release checks."
+    reporting_work = "Created reproducible bug reports with logs and screenshots."
+    template = pg_store.add_template(
+        {
+            "facts": [
+                {"id": "career", "kind": "heading", "text": "Experience"},
+                {"id": "period", "kind": "entry", "text": dates},
+                {"id": "role", "kind": "role", "text": "Senior QA Engineer"},
+                {"id": "mobile-testing", "kind": "bullet", "text": mobile_work},
+                {"id": "automation", "kind": "bullet", "text": automation_work},
+                {"id": "reporting", "kind": "bullet", "text": reporting_work},
+            ]
+        }
+    )
+    pg_store.activate_template(template["id"], None)
+    listings = [
+        {
+            "title": "Corunit ищет QA Engineer",
+            "company": "Corunit",
+            "description": (
+                "Предстоит проверять формы и работу интерфейса перед выпуском.\n"
+                "Нужны внимательность к деталям, тестирование в реальных браузерах и на "
+                "устройствах, "
+                "воспроизводимые баг-репорты и готовность остановить выпуск сборки.\n\n"
+                "Автотесты, аудит доступности и технические SEO-проверки — необязательные навыки."
+            ),
+            "request_id": "corunit-fit",
+        },
+        {
+            "title": "Senior QA Automation (Golang) в WB Chat",
+            "company": "RWB",
+            "description": (
+                "В шапке вакансии указан стаж от 5 лет, а в требованиях — "
+                "от 3 лет именно в QA Automation.\n\n"
+                "Требуются:\n\n"
+                "— Golang: написание автотестов с testify и go-resty\n\n"
+                "— UI-автоматизация на Selenium и/или Playwright\n\n"
+                "— Опыт работы с Web и Mobile iOS/Android\n\n"
+                "Удалённо, полная занятость."
+            ),
+            "request_id": "wb-chat-fit",
+        },
+    ]
+    settings = WebSettings(tmp_path / "qa-transferable", ("http://testserver",))
+    with TestClient(
+        create_app(settings, pg_store), headers={"origin": "http://testserver"}
+    ) as client:
+        sign_in(client)
+        for listing in listings:
+            assert client.post("/api/manual-jobs", json=listing).status_code == 201
+        response = client.get("/api/jobs", params={"tab": "manual"})
+        assert response.status_code == 200
+    assessments = {card["company"]: card["match_assessment"] for card in response.json()["items"]}
+    corunit, wb_chat = (
+        {block["key"]: block for block in assessments[company]["blocks"]}
+        for company in ("Corunit", "RWB")
+    )
+    assert corunit["role"]["score"] == 10
+    assert corunit["experience"]["score"] is None
+    assert corunit["experience"]["vacancy"] == []
+    assert any(dates in text for text in corunit["experience"]["cv"])
+    corunit_skills = corunit["skills"]["skill_requirements"]
+    assert any(not row.get("optional") and mobile_work in row["cv"] for row in corunit_skills)
+    assert any(not row.get("optional") and reporting_work in row["cv"] for row in corunit_skills)
+    assert any(row.get("optional") and automation_work in row["cv"] for row in corunit_skills)
+    assert any(
+        "SEO" in row["requirement"] and row.get("optional") and row["status"] != "met"
+        for row in corunit_skills
+    )
+    corunit_manual = " ".join(assessments["Corunit"]["unchecked_requirements"])
+    assert "внимательность к деталям" in corunit_manual.casefold()
+    assert "SEO" not in corunit_manual
+
+    assert wb_chat["role"]["score"] == 8
+    assert wb_chat["experience"]["score"] == 10
+    assert wb_chat["experience"]["required_status"] == "unconfirmed"
+    assert any("5 лет" in text for text in wb_chat["experience"]["vacancy"])
+    assert any(
+        "3 лет" in text and "QA Automation" in text for text in wb_chat["experience"]["vacancy"]
+    )
+    wb_rows = wb_chat["skills"]["skill_requirements"]
+    [mobile] = [row for row in wb_rows if "iOS/Android" in row["requirement"]]
+    assert mobile["status"] == "partial" and mobile_work in mobile["cv"]
+    [go] = [row for row in wb_rows if row["requirement"].startswith("Golang")]
+    assert go["status"] == "unconfirmed" and go["cv"] == [] and not go.get("optional")
+    [ui] = [row for row in wb_rows if "Selenium" in row["requirement"]]
+    assert ui["status"] == "met" and automation_work in ui["cv"]
+
+
+def test_vacancy_assessment_infers_competencies_without_claiming_exact_tools(pg_store, tmp_path):
+    postman_work = "Used Postman to send requests and check status codes and response bodies."
+    manual_work = "Performed manual, functional and regression testing on checkout flows."
+    exploratory_work = "Performed exploratory and integration testing on account flows."
+    javascript_work = "Developed a fixture generator in JavaScript."
+    fundamentals = "Знание теории тестирования и техник тест-дизайна."
+    template = pg_store.add_template(
+        {
+            "facts": [
+                {"id": "experience", "kind": "heading", "text": "Experience"},
+                {"id": "current", "kind": "entry", "text": "Fixture Labs | Jan 2022 – Dec 2025"},
+                {"id": "role", "kind": "role", "text": "Senior QA Engineer"},
+                {"id": "manual", "kind": "bullet", "text": manual_work},
+                {"id": "javascript", "kind": "bullet", "text": javascript_work},
+                {"id": "prior", "kind": "entry", "text": "Sample Relay | Jan 2019 – Dec 2021"},
+                {"id": "prior-role", "kind": "role", "text": "QA Engineer"},
+                {"id": "postman", "kind": "bullet", "text": postman_work},
+                {"id": "exploratory", "kind": "bullet", "text": exploratory_work},
+                {"id": "skills", "kind": "heading", "text": "Core Skills"},
+                {"id": "tools", "kind": "body", "text": "Skills: Postman - JavaScript"},
+            ]
+        }
+    )
+    pg_store.activate_template(template["id"], None)
+    settings = WebSettings(tmp_path / "qa-inferred-competencies", ("http://testserver",))
+    with TestClient(
+        create_app(settings, pg_store), headers={"origin": "http://testserver"}
+    ) as client:
+        sign_in(client)
+        listing = client.post(
+            "/api/manual-jobs",
+            json={
+                "title": "Senior QA Engineer",
+                "company": "Fixture Workshop",
+                "description": "\n".join(
+                    [
+                        "Требования:",
+                        "- API",
+                        "- HTTP",
+                        f"- {fundamentals}",
+                        "- Java",
+                        "- JavaScript",
+                        "- Swagger",
+                    ]
+                ),
+                "request_id": "qa-inferred-competencies",
+            },
+        )
+        assert listing.status_code == 201
+        response = client.get("/api/jobs", params={"tab": "manual"})
+        assert response.status_code == 200
+    [card] = response.json()["items"]
+    assessment = card["match_assessment"]
+    [skills] = [block for block in assessment["blocks"] if block["key"] == "skills"]
+    assert assessment["unchecked_requirements"] == []
+    assert skills["required_status"] == "unconfirmed"
+    rows = {row["requirement"]: row for row in skills["skill_requirements"]}
+    for requirement in ("API", "HTTP"):
+        row = rows[requirement]
+        assert row["status"] == "met" and not row.get("optional")
+        assert postman_work in row["cv"]
+        assert row["explanation"].strip()
+    assert rows[fundamentals]["status"] == "met"
+    assert {manual_work, exploratory_work} <= set(rows[fundamentals]["cv"])
+    assert rows[fundamentals]["explanation"].strip()
+    assert rows["JavaScript"]["status"] == "met" and javascript_work in rows["JavaScript"]["cv"]
+    for requirement in ("Java", "Swagger"):
+        row = rows[requirement]
+        assert row["status"] == "unconfirmed" and row["cv"] == [] and not row.get("optional")
+
+
+def test_platform_card_matches_infrastructure_competency_and_keeps_exact_tools(pg_store, tmp_path):
+    pg_store.upsert_jobs(
+        [
+            Job(
+                "fixture",
+                "platform-competency",
+                "Platform Engineer",
+                "Fixture Infrastructure",
+                "Worldwide",
+                "https://example.com/platform-competency",
+                description="Requirements:\n- Infrastructure as code\nNice to have:\n- Terraform",
+            )
+        ]
+    )
+    tool_fact = "Skills: OpenTofu"
+    template = pg_store.add_template(
+        {
+            "facts": [
+                {"id": "role", "kind": "role", "text": "Platform Engineer"},
+                {"id": "tools", "kind": "body", "text": tool_fact},
+            ]
+        }
+    )
+    pg_store.activate_template(template["id"], None)
+    settings = WebSettings(tmp_path / "platform-competency", ("http://testserver",))
+    with TestClient(
+        create_app(settings, pg_store), headers={"origin": "http://testserver"}
+    ) as client:
+        sign_in(client)
+        response = client.get("/api/jobs")
+        assert response.status_code == 200
+    [card] = response.json()["items"]
+    assessment = card["match_assessment"]
+    [skills] = [block for block in assessment["blocks"] if block["key"] == "skills"]
+    assert assessment["unchecked_requirements"] == []
+    assert skills["score"] == 10 and skills["required_status"] == "met"
+    iac, terraform = skills["skill_requirements"]
+    assert iac["requirement"] == "Infrastructure as code" and iac["status"] == "met"
+    assert iac["cv"] == [tool_fact] and iac["explanation"].strip()
+    assert terraform == {
+        "requirement": "Terraform",
+        "status": "unconfirmed",
+        "cv": [],
+        "optional": True,
+    }
+
+
 def test_actual_api_isolates_all_storage_objects_between_owners(pg_store, tmp_path):
     a_store = pg_store
     b_store = personal_store(a_store.database, "api-other")

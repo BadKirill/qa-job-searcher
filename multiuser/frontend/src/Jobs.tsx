@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, forgetOperation, isPending, operationKey, request, safeJobUrl, taskLabel } from "./api";
 import { SearchDiagnostics, SearchHistory, SearchRunSummary } from "./SearchHistory";
 import { Chat } from "./Chat";
-import { JobMatch } from "./JobMatch";
+import { JobMatch, MatchExplanation } from "./JobMatch";
 import { ManualJob } from "./ManualJob";
 import { compareRequirement } from "./cvEvidence";
 import {
@@ -34,27 +34,79 @@ const postingLabels = { open: "Вакансия открыта", closed: "Вак
 const vacancyPlural = { ru: new Intl.PluralRules("ru"), en: new Intl.PluralRules("en") };
 const vacancyUnits = { one: "вакансия", few: "вакансии", many: "вакансий", other: "вакансии", zero: "вакансий", two: "вакансии" };
 
+const skillComparisonLabels = { met: "Совпадает", partial: "Частично совпадает", unconfirmed: "Нет подтверждения" };
+const comparisonLabels = {
+  required: "Обязательные требования",
+  preferred: "Желательные требования",
+  description: "Навыки из описания вакансии",
+} as const;
+const comparisonPrefix = /^(?:(?:skills|tools|stack|навыки|инструменты|стек|навички|інструменти)\s*[:：]\s*|(?:желательно|приветствуется|(?:будет|станет) (?:большим )?(?:плюсом|преимуществом|бонусом)|(?:плюсом|преимуществом) будет|nice[ -]to[ -]have|бажано)(?:[\s:：·–—-]+|$))/iu;
+const inlineSkillList = /^(?:нужн(?:ы|а|о|ен)|потрібн(?:і|а|е|ий))\s+/iu;
+
+function requirementKey(text: string) {
+  return text.normalize("NFKC").trim().replace(comparisonPrefix, "").toLowerCase()
+    .replace(/[^\p{L}\p{N}+#.]+/gu, " ").replace(/\.+\s*$/u, "").trim();
+}
+
+function requirementParts(requirement: string, assessed: Set<string>) {
+  if (assessed.has(requirementKey(requirement))) return [requirement];
+  const parts = requirement.split(/;(?!\s*(?:and|or|и|или|та|або)(?=\s|$))\s*(?=\S)/iu)
+    .flatMap((part) => {
+      if (!inlineSkillList.test(part)) return [part];
+      const items = part.replace(inlineSkillList, "").split(/,\s+(?![^()]*\))/u);
+      return items.length > 2 ? items : [part];
+    });
+  return parts.some((part) => assessed.has(requirementKey(part))) ? parts : [requirement];
+}
+
+type ComparisonRow = { requirement: string; label: string; cv: string[]; explanation?: string };
+
 function CvComparison({ job, facts }: { job: Job; facts: Fact[] }) {
   const { t } = useLocale();
-  const groups = [
-    ["Обязательные требования", job.details.requirements],
-    ["Желательные требования", job.details.preferred_requirements ?? []],
-  ] as const;
+  const block = job.match_assessment?.blocks.find((item) => item.key === "skills");
+  const skills = block?.skill_requirements ?? [];
+  const assessed = new Set(skills.map(({ requirement }) => requirementKey(requirement)));
+  const legacy = {
+    required: job.details.requirements.flatMap((requirement) => requirementParts(requirement, assessed)),
+    preferred: (job.details.preferred_requirements ?? []).flatMap((requirement) => requirementParts(requirement, assessed)),
+  };
+  const required = new Set(legacy.required.map(requirementKey));
+  const groups: Record<keyof typeof comparisonLabels, ComparisonRow[]> = {
+    required: [], preferred: [], description: [],
+  };
+  for (const { requirement, status, optional, cv, explanation } of skills) {
+    const mandatory = block?.required_status === undefined
+      ? required.has(requirementKey(requirement)) : block.required_status !== null;
+    const group = optional ? "preferred" : mandatory ? "required" : "description";
+    groups[group].push({ requirement, label: skillComparisonLabels[status], cv, explanation });
+  }
+  if (facts.length) {
+    for (const group of ["required", "preferred"] as const) {
+      for (const requirement of legacy[group]) {
+        const key = requirementKey(requirement);
+        if (assessed.size && (!key || assessed.has(key))) continue;
+        const { label, fact } = compareRequirement(requirement, facts);
+        groups[group].push({ requirement, label, cv: fact ? [fact.text] : [] });
+      }
+    }
+  }
+  const visible = (["required", "preferred", "description"] as const).filter((group) => groups[group].length);
+  if (!visible.length) return null;
   return (
     <details className="job-description cv-comparison">
       <summary>{t("Сравнить отдельные требования")}</summary>
       <p>{t("Сверяем формулировки с подтверждёнными фактами вашего эталона.")}</p>
-      {groups.filter(([, requirements]) => requirements.length).map(([title, requirements]) => (
-        <section key={title}>
-          <h3>{t(title)}</h3>
-          <ul>{requirements.map((requirement, index) => {
-            const { label, fact } = compareRequirement(requirement, facts);
-            return <li key={index}>
+      {visible.map((group) => (
+        <section key={group}>
+          <h3>{t(comparisonLabels[group])}</h3>
+          <ul>{groups[group].map(({ requirement, label, cv, explanation }, index) => (
+            <li key={index}>
               <p>{requirement}</p>
               <strong>{t(label)}</strong>
-              {fact && <blockquote>{fact.text}</blockquote>}
-            </li>;
-          })}</ul>
+              {cv.map((quote, quoteIndex) => <blockquote key={quoteIndex}>{quote}</blockquote>)}
+              {explanation && <MatchExplanation explanation={explanation} />}
+            </li>
+          ))}</ul>
         </section>
       ))}
     </details>
@@ -525,8 +577,7 @@ export function JobCard({
         )}
       </footer>
       <JobMatch assessment={job.match_assessment} hasTemplate={hasTemplate} belowThreshold={job.cv_match_below_threshold}>
-        {!!cvFacts?.length && (job.details.requirements.length > 0 || !!job.details.preferred_requirements?.length)
-          && <CvComparison job={job} facts={cvFacts} />}
+        {hasTemplate && <CvComparison job={job} facts={cvFacts ?? []} />}
       </JobMatch>
       {documents.length > 0 && (
         <div className="document-tasks">
