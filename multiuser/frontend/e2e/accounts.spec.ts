@@ -3123,12 +3123,14 @@ test("the interface language and translated job highlights follow the account", 
     await expect(card.getByText(original, { exact: true })).toBeVisible();
     await member.reload();
     await expect(english).toHaveText("EN");
-    const rightInset = () => english.evaluate((element) => Math.round(document.documentElement.clientWidth - element.getBoundingClientRect().right));
+    const rightInset = () => english.evaluate((element) =>
+      Math.round(element.closest("header")!.getBoundingClientRect().right - element.getBoundingClientRect().right),
+    );
     for (const width of [1920, 1440, 320]) {
       await member.setViewportSize({ width, height: 844 });
       await expect.poll(rightInset).toBe(16);
+      await expect(english).toBeInViewport({ ratio: 1 });
     }
-    await expect(english).toBeInViewport();
     const brand = await member.getByRole("link", { name: "getCareer", exact: true }).boundingBox();
     const language = await english.boundingBox();
     expect(language!.x).toBeGreaterThan(brand!.x + brand!.width);
