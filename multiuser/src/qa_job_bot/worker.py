@@ -44,6 +44,7 @@ from qa_job_bot.search_pipeline import PersonalSearchPipeline
 from qa_job_bot.service import JobSearchService, build_sources
 from qa_job_bot.source_catalog import build_personal_sources
 from qa_job_bot.source_http import SourceClient
+from qa_job_bot.sources.himalayas import HimalayasSource
 from qa_job_bot.storage import close_store, open_store
 from qa_job_bot.web_security import WebSettings
 from qa_job_bot.web_store import StoreError, WebStore
@@ -268,9 +269,21 @@ class Worker:
             factory = getattr(self.search_pipeline, "client_factory", None) or (
                 lambda: SourceClient(timeout=8, max_requests=3, max_response=4 * 1024 * 1024)
             )
-            remote_key = remote_com_posting_key(url)
-            direct = await remote_com_original(remote_key, factory) if remote_key else None
-            result = await fetch_public_posting(direct.url if direct else url, factory)
+            direct = known_posting_link(url)
+            if not direct:
+                remote_key = remote_com_posting_key(url)
+                if remote_key:
+                    direct = await remote_com_original(remote_key, factory)
+            if direct:
+                result = await fetch_posting(direct.url, factory)
+            elif (
+                isinstance(self.store, PostgresStore)
+                and job.get("source") == HimalayasSource.name
+                and url.startswith("https://himalayas.app/")
+            ):
+                result = await self.find_original_posting(task, job, factory)
+            else:
+                result = await fetch_public_posting(url, factory)
             if result.status == "closed":
                 self.transition(task, "blocked", error=result.evidence)
                 return None
@@ -283,7 +296,7 @@ class Worker:
                     != sorted(canonical_text(job["title"]).split())
                 )
                 or (
-                    not known_posting_link(url)
+                    not known_posting_link(result.url)
                     and canonical_text(original["company"]) != canonical_text(job["company"])
                 )
             ):
@@ -291,7 +304,7 @@ class Worker:
                     task,
                     "needs_input",
                     result={"posting_confirmation": True},
-                    error="Оригинал недоступен или изменился. Проверьте сохранённое описание.",
+                    error="Не удалось подтвердить оригинал вакансии.",
                 )
                 return None
             job = {

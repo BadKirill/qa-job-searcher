@@ -2978,6 +2978,71 @@ test("a pasted vacancy shows score evidence after the CV is confirmed and suppor
   }
 });
 
+test("a Himalayas vacancy resolves its Ashby original before CV generation", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "himalayas-cv-original");
+  const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 390, height: 844 } });
+  try {
+    const member = await context.newPage();
+    await accept(member, invitation.token);
+    const title = "Automation Test Engineer for Quality Platforms";
+    const template = await activatePersonalCV(member, "Posting Candidate", [
+      "Automation Test Engineer",
+      "Maintained browser automation with Playwright and tested APIs with Python.",
+    ]);
+    const requestHeaders = await headers(member);
+    const profile = await member.request.put(`${origin}/api/search-profile`, {
+      headers: requestHeaders,
+      data: { expected_version: 0, profile: { role_keywords: [title.toLowerCase()], min_score: 0 } },
+    });
+    expect(profile.ok()).toBeTruthy();
+    const source = await member.request.post(`${origin}/api/sources`, {
+      headers: requestHeaders,
+      data: { kind: "himalayas" },
+    });
+    expect(source.status()).toBe(201);
+    await openWorkspacePage(member, "Вакансии");
+    await launchSearch(member);
+    const card = member.getByRole("article", { name: title, exact: true });
+    await expect(card.getByRole("link", { name: "Перейти на страницу вакансии" })).toHaveAttribute(
+      "href", "https://himalayas.app/companies/summitlabs/jobs/quality-platforms",
+    );
+    const creation = member.waitForResponse((response) =>
+      response.request().method() === "POST" && /\/api\/jobs\/[^/]+\/documents$/.test(response.url())
+    );
+    await card.getByRole("button", { name: "Сделать CV", exact: true }).click();
+    const created = await creation;
+    expect(created.status()).toBe(202);
+    const task = await created.json();
+    const download = card.getByRole("link", { name: "Скачать PDF", exact: true });
+    await expect(download).toBeVisible();
+    const document = card.locator(".task-ready");
+    await expect(document.getByText(/^Эталон:/)).toBeVisible();
+    await expect(document.getByText("Описание из оригинала", { exact: true })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Создать по сохранённому описанию" })).toHaveCount(0);
+    const fileReceived = member.waitForEvent("download");
+    await download.click();
+    const file = await fileReceived;
+    expect(await file.failure()).toBeNull();
+    expect(readFileSync(await file.path()).subarray(0, 5).toString()).toBe("%PDF-");
+    const finished = await member.request.get(`${origin}/api/tasks/${task.id}`);
+    expect(finished.ok()).toBeTruthy();
+    expect(await finished.json()).toMatchObject({
+      status: "ready",
+      result: { verified: true },
+      input_summary: {
+        template_id: template.id,
+        document_source: {
+          kind: "original",
+          url: "https://jobs.ashbyhq.com/summitlabs/70d27be8-bab2-4fab-815d-fc8b686f18ad",
+        },
+      },
+    });
+  } finally {
+    await context.close();
+  }
+});
+
 test("a score of ten exposes an unmet mandatory requirement and a title alone gives no total", async ({ page, browser }) => {
   await signIn(page);
   const invitation = await invite(page, "cv-required-evidence");

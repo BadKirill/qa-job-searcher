@@ -117,7 +117,7 @@ def original_details(link: PostingLink, payload):
         location = payload.get("location")
     if not isinstance(title, str) or not title.strip():
         raise ValueError("missing_title")
-    company = payload.get("company_name") or payload.get("companyName") or link.board
+    company = payload.get("company_name") or payload.get("companyName")
     description = description_text(description) if isinstance(description, str) else ""
     return check_result(
         "open",
@@ -125,7 +125,8 @@ def original_details(link: PostingLink, payload):
         link.url,
         {
             "title": title.strip()[:240],
-            "company": str(company)[:240],
+            "company": str(company or link.board)[:240],
+            "company_from_board": not company,
             "location": str(location or "")[:240],
             "description": description,
             "description_quality": "full"
@@ -193,7 +194,12 @@ def same_posting(public, original):
     original_title = sorted(canonical_text(original["title"]).split())
     if not public_title or public_title != original_title:
         return False
-    if canonical_text(public["company"]) != canonical_text(original["company"]):
+    public_company = canonical_text(public["company"])
+    original_company = canonical_text(original["company"])
+    if original.get("company_from_board") is True:
+        public_company = public_company.replace(" ", "")
+        original_company = original_company.replace(" ", "")
+    if not public_company or public_company != original_company:
         return False
     locations = mentioned_places(public.get("location", ""))
     if locations and not locations.intersection(mentioned_places(original.get("location", ""))):

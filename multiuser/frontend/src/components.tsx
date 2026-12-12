@@ -142,6 +142,10 @@ export function TaskStatus({
   const orderedArtifacts = [...task.artifacts].sort(
     (first, second) => Number(second.format === "pdf") - Number(first.format === "pdf"),
   );
+  const needsPosting = isDocument && task.status === "needs_input" && task.result?.posting_confirmation;
+  const taskError = needsPosting && task.error === "Оригинал недоступен или изменился. Проверьте сохранённое описание."
+    ? "Не удалось подтвердить оригинал вакансии."
+    : task.error;
   const createdAt = formatCreatedAt(task.created_at, locale);
   async function togglePreview() {
     if (previewOpen) {
@@ -177,7 +181,7 @@ export function TaskStatus({
         <div className="task-meta">
           <span className="task-label" aria-live="polite">
             {isPending(task.status) && <span className="spinner" />}
-            {taskLabel(task.status, task.kind, locale)}
+            {needsPosting ? t("Проверьте описание вакансии") : taskLabel(task.status, task.kind, locale)}
           </span>
           {isDocument && (
             <time dateTime={task.created_at} title={t("Дата и время создания")}>
@@ -199,7 +203,7 @@ export function TaskStatus({
           {task.input_summary.document_source?.kind === "saved" && <small>{t("Сохранённое описание")}</small>}
         </div>
       )}
-      {task.error && <p className="task-error">{t(task.error)}</p>}
+      {taskError && <p className="task-error">{t(taskError)}</p>}
       {onUseSaved && <button type="button" className="text-button" onClick={onUseSaved}>
         {t("Создать по сохранённому описанию")}
       </button>}
