@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, forgetOperation, isPending, operationKey, request, safeJobUrl, taskLabel } from "./api";
 import { SearchDiagnostics, SearchHistory, SearchRunSummary } from "./SearchHistory";
 import { Chat } from "./Chat";
+import { JobLocation } from "./JobLocation";
 import { JobMatch, MatchExplanation } from "./JobMatch";
+import { JobName } from "./JobName";
 import { ManualJob } from "./ManualJob";
 import { compareRequirement } from "./cvEvidence";
 import {
@@ -459,8 +461,8 @@ export function JobCard({
             {job.company.slice(0, 1).toUpperCase() || "Q"}
           </span>
           <div className="company-details">
-            <span>{job.company || t("Компания не указана")}</span>
-            {job.location && <span className="job-location">{job.location}</span>}
+            <JobName name={job.company || t("Компания не указана")} />
+            {job.location && <JobLocation location={job.location} restrictions={job.location_restrictions} />}
             {job.russian_company && <span className="job-location">{t("Компания из России")}</span>}
           </div>
         </div>
@@ -472,7 +474,7 @@ export function JobCard({
         )}
       </div>
       <div className="job-title-row">
-        <h2>{job.title}</h2>
+        <h2><JobName name={job.title} /></h2>
         {job.salary && <span className="salary">{job.salary}</span>}
       </div>
       {job.freshness && job.freshness !== "legacy" && (

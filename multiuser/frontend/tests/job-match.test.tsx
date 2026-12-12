@@ -154,6 +154,7 @@ test("localizes the CV match explanation and preserves the original evidence", a
     {
       key: "skills", score: 6, required_status: "below", cv: ["Тестировал API"], vacancy: ["Опыт тестирования API и Selenium"],
       explanation: "Полностью подтверждено 1 из 2 групп навыков (обязательных). С учётом частичных совпадений зачтено 1.25 групп.",
+      skill_requirements: [{ requirement: "Опыт тестирования API и Selenium", status: "partial", cv: ["Тестировал API"] }],
     },
   ] };
   render(
@@ -171,8 +172,16 @@ test("localizes the CV match explanation and preserves the original evidence", a
   expect(within(role).getByText("Тестировщик")).toBeVisible();
   expect(within(role).getByText("The selected role, “QA Engineer,” is being assessed. The same role is confirmed.")).toBeVisible();
   const skills = screen.getByRole("region", { name: "Skills" });
-  expect(within(skills).getByText("Тестировал API")).toBeVisible();
-  expect(within(skills).getByText("Опыт тестирования API и Selenium")).toBeVisible();
+  const table = within(skills).getByRole("table", { name: "Skill comparison" });
+  for (const [label, evidence] of [
+    ["In your CV", "Тестировал API"],
+    ["In the posting", "Опыт тестирования API и Selenium"],
+  ]) {
+    expect(within(table).getByRole("columnheader", { name: label })).toBeVisible();
+    const cell = within(table).getByRole("cell", { name: new RegExp(`^${evidence}`) });
+    expect(within(cell).getByText(label)).toHaveAttribute("aria-hidden", "true");
+    expect(within(cell).getByText(evidence, { exact: true })).toBeVisible();
+  }
   expect(within(skills).getByText("Fully confirmed 1 of 2 required skill groups. Partial matches bring the total to 1.25 groups.")).toBeVisible();
 });
 
