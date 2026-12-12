@@ -2,6 +2,7 @@ import { createContext, useContext } from "react";
 import { english } from "./english";
 
 export type Locale = "ru" | "en";
+export const defaultLocale: Locale = "en";
 export type Translate = (message: string, ...values: unknown[]) => string;
 
 const messagePatterns = [
@@ -50,9 +51,10 @@ const guestLocaleKey = "getcareer.interface-locale";
 
 export function readGuestLocale(): Locale {
   try {
-    return localStorage.getItem(guestLocaleKey) === "en" ? "en" : "ru";
+    const saved = localStorage.getItem(guestLocaleKey);
+    return saved === "en" || saved === "ru" ? saved : defaultLocale;
   } catch {
-    return "ru";
+    return defaultLocale;
   }
 }
 

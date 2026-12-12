@@ -39,6 +39,7 @@ from qa_job_bot.web_security import Security, WebSettings
 from qa_job_bot.web_store import StoreError, WebStore, digest, encode
 
 COOKIE = "qa_session"
+DEFAULT_INTERFACE_LOCALE = "en"
 MAX_BODY = MAX_UPLOAD_BYTES + 1024 * 1024
 Text = Annotated[str, Field(min_length=1, max_length=120, strict=True)]
 
@@ -401,7 +402,7 @@ def create_app(
             body.update(
                 account_mode=True,
                 user=issued["user"],
-                locale=account.get_setting("interface_locale", "ru"),
+                locale=account.get_setting("interface_locale", DEFAULT_INTERFACE_LOCALE),
             )
         response = JSONResponse(body)
         secure = f"https://{request.headers['host']}" in settings.origins
@@ -421,7 +422,9 @@ def create_app(
                 "csrf_token": current["csrf"] if current else None,
                 "account_mode": True,
                 "user": asdict(current["user"]) if current else None,
-                "locale": account.get_setting("interface_locale", "ru") if account else None,
+                "locale": account.get_setting("interface_locale", DEFAULT_INTERFACE_LOCALE)
+                if account
+                else None,
             }
         return {
             "authenticated": bool(current),

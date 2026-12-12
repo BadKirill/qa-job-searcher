@@ -1,4 +1,4 @@
-import { openWorkspacePage, skipWorkspaceTour } from "./workspace-navigation";
+import { chooseRussianGuestLocale, clickWithRussianAccountLocale, openWorkspacePage, skipWorkspaceTour } from "./workspace-navigation";
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -64,6 +64,7 @@ test("administrator inspects live operational counts while members cannot open d
 });
 
 async function signIn(page: Page, login = "admin", secret = password) {
+  await chooseRussianGuestLocale(page);
   await page.goto(origin);
   const session = await (
     await page.request.get(`${origin}/api/session`)
@@ -76,12 +77,10 @@ async function signIn(page: Page, login = "admin", secret = password) {
     await page.getByLabel("Логин", { exact: true }).fill(login);
   }
   await page.getByLabel("Пароль", { exact: false }).fill(secret);
-  await page
-    .getByRole("button", {
-      name: session.setup_required ? "Создать рабочее пространство" : "Войти",
-      exact: true,
-    })
-    .click();
+  await clickWithRussianAccountLocale(page, page.getByRole("button", {
+    name: session.setup_required ? "Создать рабочее пространство" : "Войти",
+    exact: true,
+  }));
   if (session.setup_required) await skipWorkspaceTour(page);
   await expect(
     page.getByLabel(/^Меню аккаунта ·/),
@@ -105,15 +104,16 @@ async function invite(page: Page, login: string) {
 }
 
 async function accept(page: Page, token: string, showTour = false) {
+  await chooseRussianGuestLocale(page);
   await page.goto(`${origin}/#invite=${encodeURIComponent(token)}`);
   await expect(
     page.getByRole("heading", { name: "Принять приглашение" }),
   ).toBeVisible();
   expect(new URL(page.url()).hash).toBe("");
   await page.getByLabel("Пароль", { exact: true }).fill(password);
-  await page
-    .getByRole("button", { name: "Принять приглашение", exact: true })
-    .click();
+  await clickWithRussianAccountLocale(page, page.getByRole("button", {
+    name: "Принять приглашение", exact: true,
+  }));
   if (showTour) {
     await expect(page.getByRole("dialog", { name: "Настройте поиск" })).toBeVisible();
     return;
@@ -1701,6 +1701,7 @@ test("access links leave URLs before slow startup, can be cancelled and recover 
       await held;
       await route.continue();
     });
+    await chooseRussianGuestLocale(member);
     await member.goto(`${origin}/#invite=${invitation.token}`, {
       waitUntil: "domcontentloaded",
     });
@@ -1917,6 +1918,7 @@ async function checkWorkspaceLayout(
     });
     await member.reload();
     await context.route("https://example.com/**", (route) => route.fulfill({ body: "Synthetic vacancy" }));
+    await chooseRussianGuestLocale(login);
     await login.goto(origin);
     await expect(login).toHaveTitle("getCareer · Поиск работы");
     await expect(member).toHaveTitle("getCareer · Поиск работы");
@@ -2503,6 +2505,7 @@ test("validation stays next to fields and a corrected search profile can be save
   const guest = await browser.newContext();
   try {
     const visitor = await guest.newPage();
+    await chooseRussianGuestLocale(visitor);
     await visitor.goto(origin);
     await visitor.getByLabel("Логин", { exact: true }).fill("admin");
     const password = visitor.getByLabel("Пароль", { exact: true });
@@ -3484,22 +3487,29 @@ test("the interface language and translated job highlights follow the account", 
   const secondDevice = await browser.newContext();
   try {
     const member = await context.newPage();
-    await accept(member, invitation.token);
-    const switcher = member.getByRole("button", { name: "Язык интерфейса (RU)" });
-    await expect(switcher).toHaveText("RU");
-    await switcher.press("ArrowDown");
-    const choices = member.getByRole("menu", { name: "Язык интерфейса" });
-    await expect(choices.getByRole("menuitemradio", { name: "Русский", checked: true })).toBeFocused();
-    const englishChoice = choices.getByRole("menuitemradio", { name: "English" });
+    await member.goto(`${origin}/#invite=${encodeURIComponent(invitation.token)}`);
+    await expect(member.getByRole("heading", { name: "Accept invitation" })).toBeVisible();
+    expect(new URL(member.url()).hash).toBe("");
+    await member.getByLabel("Password", { exact: true }).fill(password);
+    const accepted = member.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url() === `${origin}/api/invitations/accept`,
+    );
+    await member.getByRole("button", { name: "Accept invitation", exact: true }).click();
+    const session = await accepted;
+    expect(session.ok()).toBeTruthy();
+    expect(await session.json()).toMatchObject({ locale: "en" });
+    await skipWorkspaceTour(member, "en");
+    const english = member.getByRole("banner").getByRole("button", { name: "Interface language (EN)" });
+    await expect(english).toHaveText("EN");
+    await english.press("ArrowDown");
+    const choices = member.getByRole("menu", { name: "Interface language" });
+    await expect(choices.getByRole("menuitemradio")).toHaveText(["English", "Русский"]);
+    await expect(choices.getByRole("menuitemradio", { name: "English", checked: true })).toBeFocused();
     await member.keyboard.press("ArrowDown");
-    await expect(englishChoice).toBeFocused();
+    await expect(choices.getByRole("menuitemradio", { name: "Русский" })).toBeFocused();
     await member.keyboard.press("Escape");
     await expect(choices).toBeHidden();
-    await expect(switcher).toBeFocused();
-    await switcher.click();
-    await englishChoice.click();
-    const english = member.getByRole("button", { name: "Interface language (EN)" });
-    await expect(english).toHaveText("EN");
+    await expect(english).toBeFocused();
     await expect(member.locator("html")).toHaveAttribute("lang", "en");
     await expect(member).toHaveTitle("getCareer · Job search");
     await expect(page.getByRole("button", { name: "Язык интерфейса (RU)" })).toHaveText("RU");
@@ -3555,6 +3565,11 @@ test("the interface language and translated job highlights follow the account", 
     await restored.getByRole("button", { name: "Interface language (EN)" }).click();
     await restored.getByRole("menuitemradio", { name: "Русский" }).click();
     await expect(restored.locator("html")).toHaveAttribute("lang", "ru");
+    const russian = restored.getByRole("button", { name: "Язык интерфейса (RU)" });
+    await russian.click();
+    await expect(restored.getByRole("menuitemradio")).toHaveText(["English", "Русский"]);
+    await expect(restored.getByRole("menuitemradio", { name: "Русский", checked: true })).toBeFocused();
+    await restored.keyboard.press("Escape");
     await member.reload();
     await expect(member.getByRole("button", { name: "Язык интерфейса (RU)" })).toHaveText("RU");
     await card.getByText("Подробнее о вакансии", { exact: true }).click();
@@ -3566,19 +3581,28 @@ test("the interface language and translated job highlights follow the account", 
   }
 });
 
-test("English sign-in keeps server validation attached to the password field", async ({ page, browser }) => {
+test("English is the guest default and sign-in validation stays attached to the password field", async ({ page, browser }) => {
   await signIn(page);
   const context = await browser.newContext();
   try {
     const guest = await context.newPage();
     await guest.goto(origin);
     await guest.setViewportSize({ width: 320, height: 844 });
-    const language = guest.getByRole("button", { name: "Язык интерфейса (RU)" });
+    await expect(guest.getByRole("heading", { name: "Sign in to getCareer" })).toBeVisible();
+    await expect(guest.locator("html")).toHaveAttribute("lang", "en");
+    await expect(guest).toHaveTitle("getCareer · Job search");
+    const language = guest.getByRole("button", { name: "Interface language (EN)" });
     await expect.poll(() => language.evaluate((element) =>
       Math.round(document.documentElement.clientWidth - element.getBoundingClientRect().right),
     )).toBe(16);
     await language.click();
-    await expect(guest.getByRole("menu", { name: "Язык интерфейса" })).toBeInViewport({ ratio: 1 });
+    const menu = guest.getByRole("menu", { name: "Interface language" });
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await expect(menu.getByRole("menuitemradio")).toHaveText(["English", "Русский"]);
+    await menu.getByRole("menuitemradio", { name: "Русский" }).click();
+    await guest.reload();
+    await expect(guest.locator("html")).toHaveAttribute("lang", "ru");
+    await guest.getByRole("button", { name: "Язык интерфейса (RU)" }).click();
     await guest.getByRole("menuitemradio", { name: "English" }).click();
     await guest.reload();
     await guest.getByLabel("Username", { exact: true }).fill("admin");

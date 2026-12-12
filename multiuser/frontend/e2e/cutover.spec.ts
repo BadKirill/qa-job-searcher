@@ -1,4 +1,4 @@
-import { openWorkspacePage, skipWorkspaceTour } from "./workspace-navigation";
+import { chooseRussianGuestLocale, clickWithRussianAccountLocale, openWorkspacePage, skipWorkspaceTour } from "./workspace-navigation";
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, rmSync } from "node:fs";
@@ -73,6 +73,7 @@ test("maintenance, verified import and two-account pilot preserve history and re
   );
   expect(control.schema).toMatch(/^qa_test_[a-f0-9]+$/);
   expect(control.data_dir).toMatch(/qa-web-e2e-[^/]+\/restored$/);
+  await chooseRussianGuestLocale(page);
   await page.goto("/");
   await expect(page).toHaveTitle("getCareer · Поиск работы");
   await expect(page.getByRole("link", { name: "getCareer", exact: true })).toBeVisible();
@@ -115,7 +116,7 @@ test("maintenance, verified import and two-account pilot preserve history and re
   await page
     .getByLabel("Пароль", { exact: true })
     .fill("legacy-synthetic-password");
-  await page.getByRole("button", { name: "Войти", exact: true }).click();
+  await clickWithRussianAccountLocale(page, page.getByRole("button", { name: "Войти", exact: true }));
   await expect(
     page.getByRole("article", { name: "Legacy Active QA", exact: true }),
   ).toBeVisible();
@@ -172,11 +173,12 @@ test("maintenance, verified import and two-account pilot preserve history and re
   const evidenceFile = path.resolve("../.runtime/e2e-pair-evidence.json");
   try {
     const tester = await context.newPage();
+    await chooseRussianGuestLocale(tester);
     await tester.goto(`/#invite=${issued.token}`);
     await tester.getByLabel("Пароль", { exact: true }).fill(password);
-    await tester
-      .getByRole("button", { name: "Принять приглашение", exact: true })
-      .click();
+    await clickWithRussianAccountLocale(tester, tester.getByRole("button", {
+      name: "Принять приглашение", exact: true,
+    }));
     await skipWorkspaceTour(tester);
     await expect(tester.getByLabel("Текущий пользователь")).toHaveText(
       "Pilot Designer",
@@ -379,9 +381,12 @@ test("maintenance, verified import and two-account pilot preserve history and re
     const betaContext = await browser.newContext({ baseURL: origin });
     try {
       const beta = await betaContext.newPage();
+      await chooseRussianGuestLocale(beta);
       await beta.goto(await access.inputValue());
       await beta.getByLabel("Пароль", { exact: true }).fill(password);
-      await beta.getByRole("button", { name: "Принять приглашение", exact: true }).click();
+      await clickWithRussianAccountLocale(beta, beta.getByRole("button", {
+        name: "Принять приглашение", exact: true,
+      }));
       await skipWorkspaceTour(beta);
       await expect(beta.getByLabel("Текущий пользователь")).toHaveText("Pilot Beta Tester");
       expect((await beta.request.get("/api/admin/pilot")).status()).toBe(403);

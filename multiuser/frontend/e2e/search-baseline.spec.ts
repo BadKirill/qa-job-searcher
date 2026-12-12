@@ -1,10 +1,11 @@
-import { openWorkspacePage } from "./workspace-navigation";
+import { chooseRussianGuestLocale, openWorkspacePage } from "./workspace-navigation";
 import { expect, test } from "@playwright/test";
 import baseline from "../../tests/fixtures/search-baseline.json" with { type: "json" };
 
 test("synthetic professions survive real matching, API, browser reload and state changes", async ({ page }) => {
   const accepted = baseline.cases.filter((item) => item.baseline.accepted);
   expect((await page.request.get("/api/jobs")).status()).toBe(401);
+  await chooseRussianGuestLocale(page);
   await page.goto("/");
   await page.getByLabel("Код первоначальной настройки").fill("e2e-setup-token-for-tests");
   await page.getByLabel("Пароль", { exact: false }).fill("baseline-synthetic-password");
@@ -40,6 +41,7 @@ test("synthetic professions survive real matching, API, browser reload and state
 });
 
 test("browser session cannot read or mutate another owner's objects in the same PostgreSQL schema", async ({ page }) => {
+  await chooseRussianGuestLocale(page);
   await page.goto("/");
   const initial = await (await page.request.get("/api/session")).json();
   if (initial.setup_required) {

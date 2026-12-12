@@ -18,24 +18,32 @@ ENGLISH = "We build tools for testing complex products."
 
 def test_account_locale_is_private_persistent_and_validated(api_world):
     admin, member, _, _, _ = api_world
-    assert admin.get("/api/session").json()["locale"] == "ru"
-    assert member.put("/api/account/locale", json={"locale": "es"}).status_code == 422
-    assert (
-        member.put(
-            "/api/account/locale", json={"locale": "en"}, headers={"x-csrf-token": ""}
-        ).status_code
-        == 403
-    )
-    assert member.put("/api/account/locale", json={"locale": "en"}).json() == {"locale": "en"}
-    assert admin.get("/api/session").json()["locale"] == "ru"
+    assert admin.get("/api/session").json()["locale"] == "en"
     assert member.get("/api/session").json()["locale"] == "en"
     assert member.post("/api/logout").status_code == 200
+    assert member.get("/api/session").json()["locale"] is None
     assert member.put("/api/account/locale", json={"locale": "ru"}).status_code == 401
+
     login = member.post("/api/login", json={"login": "member", "password": PASSWORD})
     assert login.json()["locale"] == "en"
     member.headers["x-csrf-token"] = login.json()["csrf_token"]
+    assert member.put("/api/account/locale", json={"locale": "es"}).status_code == 422
+    assert (
+        member.put(
+            "/api/account/locale", json={"locale": "ru"}, headers={"x-csrf-token": ""}
+        ).status_code
+        == 403
+    )
     assert member.put("/api/account/locale", json={"locale": "ru"}).json() == {"locale": "ru"}
+    assert admin.get("/api/session").json()["locale"] == "en"
     assert member.get("/api/session").json()["locale"] == "ru"
+    assert member.post("/api/logout").status_code == 200
+
+    login = member.post("/api/login", json={"login": "member", "password": PASSWORD})
+    assert login.json()["locale"] == "ru"
+    member.headers["x-csrf-token"] = login.json()["csrf_token"]
+    assert member.put("/api/account/locale", json={"locale": "en"}).json() == {"locale": "en"}
+    assert member.get("/api/session").json()["locale"] == "en"
 
 
 def save_job(member, description=DESCRIPTION):

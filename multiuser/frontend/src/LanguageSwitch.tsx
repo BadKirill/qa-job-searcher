@@ -1,8 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useLocale, type Locale } from "./locale";
 
-const languages = { ru: "Русский", en: "English" } as const;
-const choices = ["ru", "en"] as const;
+const languages = { en: "English", ru: "Русский" } as const;
+const choices = ["en", "ru"] as const;
+const [firstChoice, lastChoice] = choices;
 
 export function LanguageSwitch({ busy, onChange }: {
   busy: boolean;
@@ -47,7 +48,7 @@ export function LanguageSwitch({ busy, onChange }: {
     if (!open) {
       if (key === "ArrowDown" || key === "ArrowUp") {
         event.preventDefault();
-        showMenu(key === "ArrowDown" ? "ru" : "en");
+        showMenu(key === "ArrowDown" ? firstChoice : lastChoice);
       }
       return;
     }
@@ -60,8 +61,8 @@ export function LanguageSwitch({ busy, onChange }: {
 
     if (key !== "Home" && key !== "End" && key !== "ArrowDown" && key !== "ArrowUp") return;
     const active = event.target as HTMLElement;
-    const adjacent = active.lang === "ru" ? "en" : "ru";
-    const next = { Home: "ru", End: "en", ArrowDown: adjacent, ArrowUp: adjacent }[key];
+    const adjacent = active.lang === firstChoice ? lastChoice : firstChoice;
+    const next = { Home: firstChoice, End: lastChoice, ArrowDown: adjacent, ArrowUp: adjacent }[key];
     event.preventDefault();
     menu.current?.querySelector<HTMLButtonElement>(`[lang="${next}"]`)?.focus();
   }

@@ -1,7 +1,8 @@
-import { openWorkspacePage } from "./workspace-navigation";
+import { chooseRussianGuestLocale, openWorkspacePage } from "./workspace-navigation";
 import { expect, test } from "@playwright/test";
 
 test("imported owner signs in with the old password and keeps history, checked files and refused unsafe documents", async ({ page }) => {
+  await chooseRussianGuestLocale(page);
   await page.goto("/");
   await expect(page.getByLabel("Код первоначальной настройки")).toHaveCount(0);
   await page.getByLabel("Пароль", { exact: false }).fill("legacy-synthetic-password");
