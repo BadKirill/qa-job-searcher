@@ -193,7 +193,10 @@ def test_activation_rollback_preserves_database_and_private_files(runtime, monke
 def test_backup_and_activation_sequence_under_shared_lock(runtime, monkeypatch):
     calls = []
     monkeypatch.setattr(deploy, "acquire_deploy_lock", lambda lock: calls.append("lock"))
-    monkeypatch.setattr(deploy, "cleanup_release_archives", lambda: calls.append("cleanup"))
+    monkeypatch.setattr(deploy, "cleanup_release_archives", lambda: calls.append("archives"))
+    monkeypatch.setattr(
+        deploy, "cleanup_release_images", lambda commit: calls.append(("images", commit))
+    )
     monkeypatch.setattr(deploy, "prepare", lambda *args: calls.append("prepare") or runtime)
     monkeypatch.setattr(deploy, "dc", lambda *args: calls.append("validate"))
     monkeypatch.setattr(
@@ -203,7 +206,15 @@ def test_backup_and_activation_sequence_under_shared_lock(runtime, monkeypatch):
     )
     monkeypatch.setattr(deploy, "activate", lambda directory: calls.append("activate"))
     deploy.deploy(COMMIT, "b" * 64)
-    assert calls == ["lock", "cleanup", "prepare", "validate", ("backup", "1"), "activate"]
+    assert calls == [
+        "lock",
+        "archives",
+        ("images", COMMIT),
+        "prepare",
+        "validate",
+        ("backup", "1"),
+        "activate",
+    ]
     assert (runtime / ".runtime/deployed-commit").read_text().strip() == COMMIT
     monkeypatch.setattr("sys.argv", ["deploy", COMMIT, "b" * 64])
     deploy.main()
