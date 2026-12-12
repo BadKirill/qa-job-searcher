@@ -329,6 +329,7 @@ it("updates the displayed user name without changing the account and preserves a
     authenticated: true,
     setup_required: false,
     account_mode: true,
+    locale: "ru",
     user: member,
   };
   const original = globalThis.fetch;

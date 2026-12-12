@@ -331,6 +331,7 @@ it("clears an expired account workspace and preserves shared login mode", async 
     authenticated: true,
     setup_required: false,
     account_mode: true,
+    locale: "ru",
     user,
   };
   render(<App />);
@@ -355,6 +356,7 @@ it("shows an invitation over an existing session and enters the accepted account
     authenticated: true,
     setup_required: false,
     account_mode: true,
+    locale: "ru",
     user: admin,
   };
   const original = globalThis.fetch;
@@ -431,6 +433,7 @@ it("waits for password rotation before checking a revoked old event stream", asy
     authenticated: true,
     setup_required: false,
     account_mode: true,
+    locale: "ru",
     csrf_token: "old-csrf",
     user,
   };
@@ -484,6 +487,7 @@ it("refreshes the actual account before displaying data after a session change",
     authenticated: true,
     setup_required: false,
     account_mode: true,
+    locale: "ru",
     csrf_token: "first",
     user: admin,
   };
@@ -509,6 +513,7 @@ it("clears the private workspace when the current session cannot be revalidated"
     authenticated: true,
     setup_required: false,
     account_mode: true,
+    locale: "ru",
     user,
   };
   render(<App />);
@@ -532,6 +537,7 @@ it("ignores an older session response after another account has been confirmed",
     authenticated: true,
     setup_required: false,
     account_mode: true,
+    locale: "ru",
     user: admin,
     csrf_token: "old",
   };

@@ -1,4 +1,4 @@
-import { openWorkspacePage } from "./workspace-navigation";
+import { chooseRussianGuestLocale, openWorkspacePage } from "./workspace-navigation";
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -10,6 +10,7 @@ const password = "e2e-owner-password-2026";
 const cvPath = path.resolve("../tests/fixtures/candidate.docx");
 
 async function signIn(page: Page) {
+  await chooseRussianGuestLocale(page);
   await page.goto("/");
   const session = await (await page.request.get("/api/session")).json();
   if (session.authenticated) return;

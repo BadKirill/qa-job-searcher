@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openWorkspacePage, skipWorkspaceTour } from "./workspace-navigation";
+import { chooseRussianGuestLocale, clickWithRussianAccountLocale, openWorkspacePage, skipWorkspaceTour } from "./workspace-navigation";
 
 const origin = "http://127.0.0.1:8016";
 const password = "shared-sources-synthetic-password";
@@ -56,6 +56,7 @@ async function editCriterion(member: Page, label: string, value: string) {
 }
 
 test("shared QA sources are available to both accounts and adding criteria widens the job list", async ({ page, browser }) => {
+  await chooseRussianGuestLocale(page);
   await page.goto(origin);
   const session = await (await page.request.get(`${origin}/api/session`)).json();
   if (session.setup_required) {
@@ -64,9 +65,9 @@ test("shared QA sources are available to both accounts and adding criteria widen
     await page.getByLabel("Логин", { exact: true }).fill("admin");
   }
   await page.getByLabel("Пароль", { exact: false }).fill("accounts-synthetic-password");
-  await page.getByRole("button", {
+  await clickWithRussianAccountLocale(page, page.getByRole("button", {
     name: session.setup_required ? "Создать рабочее пространство" : "Войти", exact: true,
-  }).click();
+  }));
   if (session.setup_required) await skipWorkspaceTour(page);
   await expect(page.getByLabel(/^Меню аккаунта ·/)).toBeVisible();
   const invitation = await page.request.post(`${origin}/api/admin/invitations`, {
@@ -78,9 +79,12 @@ test("shared QA sources are available to both accounts and adding criteria widen
   const context = await browser.newContext();
   try {
     const member = await context.newPage();
+    await chooseRussianGuestLocale(member);
     await member.goto(`${origin}/#invite=${encodeURIComponent(token)}`);
     await member.getByLabel("Пароль", { exact: true }).fill(password);
-    await member.getByRole("button", { name: "Принять приглашение", exact: true }).click();
+    await clickWithRussianAccountLocale(member, member.getByRole("button", {
+      name: "Принять приглашение", exact: true,
+    }));
     await skipWorkspaceTour(member);
     await expect(member.getByLabel(/^Меню аккаунта ·/)).toBeVisible();
     for (const owner of [page, member]) {

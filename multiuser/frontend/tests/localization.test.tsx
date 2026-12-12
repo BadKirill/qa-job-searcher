@@ -17,8 +17,8 @@ const provider = (locale: Locale, child: React.ReactNode) => (
   <LocaleContext.Provider value={{ locale, t: translate.bind(null, locale) }}>{child}</LocaleContext.Provider>
 );
 
-afterEach(() => {
-  localStorage.clear();
+beforeEach(() => {
+  localStorage.removeItem("getcareer.interface-locale");
 });
 
 it("keeps untranslated data intact and formats dynamic validation in the selected locale", () => {
@@ -34,56 +34,63 @@ it("keeps untranslated data intact and formats dynamic validation in the selecte
   expect(formatCreatedAt("2026-01-02T12:00:00", "en")).toMatch(/02\/01\/2026/);
 });
 
-it("keeps a guest choice through remount and tolerates unavailable browser storage", async () => {
+it("starts in English, keeps a guest choice through remount and tolerates unavailable storage", async () => {
   const backend = server();
   backend.state.session = { authenticated: false, setup_required: false, account_mode: true };
   const view = render(<App />);
-  await screen.findByRole("heading", { name: "Вход в getCareer" });
-  await selectLanguage("English");
-  expect(document.documentElement.lang).toBe("en");
-  expect(readGuestLocale()).toBe("en");
-  view.unmount();
-  render(<App />);
   await screen.findByRole("heading", { name: "Sign in to getCareer" });
+  expect(document.documentElement.lang).toBe("en");
+  expect(document.title).toBe("getCareer · Job search");
+  expect(readGuestLocale()).toBe("en");
   await selectLanguage("Русский");
   expect(readGuestLocale()).toBe("ru");
+  view.unmount();
+  render(<App />);
+  await screen.findByRole("heading", { name: "Вход в getCareer" });
+  expect(document.documentElement.lang).toBe("ru");
+  localStorage.setItem("getcareer.interface-locale", "es");
+  expect(readGuestLocale()).toBe("en");
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
-  expect(readGuestLocale()).toBe("ru");
+  expect(readGuestLocale()).toBe("en");
   await selectLanguage("English");
   expect(document.documentElement.lang).toBe("en");
   expect(() => writeGuestLocale("ru")).not.toThrow();
 });
 
-it("moves focus through language choices and closes on Escape, Tab or pointer outside", async () => {
+it("lists English first and moves focus through the visible language order", async () => {
   const backend = server();
   backend.state.session = { authenticated: false, setup_required: false, account_mode: true };
   const user = userEvent.setup();
   render(<App />);
-  await screen.findByRole("heading", { name: "Вход в getCareer" });
+  await screen.findByRole("heading", { name: "Sign in to getCareer" });
   const trigger = languageTrigger();
   trigger.focus();
   await user.keyboard("{Enter}");
   const russian = () => within(languageMenu()).getByRole("menuitemradio", { name: "Русский" });
   const english = () => within(languageMenu()).getByRole("menuitemradio", { name: "English" });
+  expect(within(languageMenu()).getAllByRole("menuitemradio")).toEqual([english(), russian()]);
   expect(trigger).toHaveAttribute("aria-expanded", "true");
-  expect(russian()).toHaveAttribute("aria-checked", "true");
-  expect(russian()).toHaveFocus();
+  expect(english()).toHaveAttribute("aria-checked", "true");
+  expect(english()).toHaveFocus();
 
   await user.keyboard("{ArrowDown}");
-  expect(english()).toHaveFocus();
+  expect(russian()).toHaveFocus();
   await user.keyboard("{ArrowDown}");
-  expect(russian()).toHaveFocus();
-  await user.keyboard("{End}");
   expect(english()).toHaveFocus();
-  await user.keyboard("{Home}");
+  await user.keyboard("{End}");
   expect(russian()).toHaveFocus();
+  await user.keyboard("{Home}");
+  expect(english()).toHaveFocus();
   await user.keyboard("{Escape}");
   expect(trigger).toHaveFocus();
   expect(trigger).toHaveAttribute("aria-expanded", "false");
 
-  await user.keyboard("{ArrowUp}");
+  await user.keyboard("{ArrowDown}");
   expect(english()).toHaveFocus();
+  await user.keyboard("{Escape}");
+  await user.keyboard("{ArrowUp}");
+  expect(russian()).toHaveFocus();
   await user.tab();
   expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   expect(trigger).not.toHaveFocus();
@@ -94,13 +101,13 @@ it("moves focus through language choices and closes on Escape, Tab or pointer ou
   await user.click(trigger);
   fireEvent.pointerDown(document.body);
   expect(trigger).toHaveAttribute("aria-expanded", "false");
-  expect(trigger).toHaveTextContent("RU");
+  expect(trigger).toHaveTextContent("EN");
 });
 
-it("saves language through the account API and keeps the previous language when saving fails", async () => {
+it("defaults an account to English and keeps the current locale when saving fails", async () => {
   const backend = server();
   const user = { id: "member", login: "member", display_name: "Member", role: "user" as const };
-  backend.state.session = { ...backend.state.session, user };
+  backend.state.session = { ...backend.state.session, user, locale: null };
   const baseFetch = window.fetch;
   let finishSave: (result: Response) => void = () => undefined;
   const requests: unknown[] = [];
@@ -110,10 +117,10 @@ it("saves language through the account API and keeps the previous language when 
     return new Promise<Response>((resolve) => { finishSave = resolve; });
   });
   render(<App />);
-  await screen.findByRole("navigation", { name: "Основная навигация" });
-  await selectLanguage("Русский");
-  expect(requests).toHaveLength(0);
+  await screen.findByRole("navigation", { name: "Main navigation" });
   await selectLanguage("English");
+  expect(requests).toHaveLength(0);
+  await selectLanguage("Русский");
   expect(languageTrigger()).toHaveAttribute("aria-disabled", "true");
   expect(languageTrigger()).toHaveFocus();
   await userEvent.click(languageTrigger());
@@ -121,14 +128,14 @@ it("saves language through the account API and keeps the previous language when 
   expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   expect(requests).toHaveLength(1);
   await act(async () => finishSave(response({}, 503)));
-  await screen.findByText("Не удалось сохранить язык интерфейса.");
-  expect(languageTrigger()).toHaveTextContent("RU");
-  await selectLanguage("English");
-  await act(async () => finishSave(response({ locale: "en" })));
+  await screen.findByText("Couldn't save the interface language.");
   expect(languageTrigger()).toHaveTextContent("EN");
-  expect(screen.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
-  expect(requests).toEqual([{ locale: "en" }, { locale: "en" }]);
-  expect(readGuestLocale()).toBe("ru");
+  await selectLanguage("Русский");
+  await act(async () => finishSave(response({ locale: "ru" })));
+  expect(languageTrigger()).toHaveTextContent("RU");
+  expect(screen.getByRole("navigation", { name: "Основная навигация" })).toBeVisible();
+  expect(requests).toEqual([{ locale: "ru" }, { locale: "ru" }]);
+  expect(readGuestLocale()).toBe("en");
 });
 
 it("translates the open summary, retries failures and ignores a response from an earlier language", async () => {

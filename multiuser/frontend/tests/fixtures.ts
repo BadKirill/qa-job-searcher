@@ -115,6 +115,7 @@ export function server() {
       authenticated: true,
       setup_required: false,
       csrf_token: "test-csrf",
+      locale: "ru",
     },
     onboardingPending: false,
     profile: {

@@ -1,4 +1,4 @@
-import { LocaleContext, readGuestLocale, translate, useLocale, writeGuestLocale, type Locale } from "./locale";
+import { LocaleContext, defaultLocale, readGuestLocale, translate, useLocale, writeGuestLocale, type Locale } from "./locale";
 import { LanguageSwitch } from "./LanguageSwitch";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { errorMessage, request, setCsrfToken, credentialsReady } from "./api";
@@ -348,7 +348,7 @@ export function App() {
   const [localeError, setLocaleError] = useState("");
   const signedIn = !!session?.authenticated && !accessLink;
   const account = signedIn ? session?.user : null;
-  const locale = account ? session?.locale ?? "ru" : guestLocale;
+  const locale = account ? session?.locale ?? defaultLocale : guestLocale;
   const t = useCallback((message: string, ...values: unknown[]) =>
     translate(locale, message, ...values), [locale]);
   useLayoutEffect(() => {
