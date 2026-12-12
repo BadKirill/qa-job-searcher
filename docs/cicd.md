@@ -117,8 +117,16 @@ GitHub environment разрешает только master и запрещает 
 `GetCommandInvocation` имеет resource `*`, потому что операция не поддерживает
 ограничение на ARN отдельной команды. Долгоживущих AWS или SSH-ключей в GitHub нет.
 
-Установленный root helper ждёт общий lock с backup до 180 секунд, затем проверяет
-SHA-256 manifest и каждого payload, source revision label, ARM64 и конфигурацию Caddy.
+Установленный root helper ждёт общий lock с backup до 180 секунд. Первым действием
+под блокировкой он удаляет локальные копии `runtime-image.tar.gz` из каталогов
+`.runtime/releases/<commit SHA>` на EC2. В журнале `release_archive_cleanup`
+видны число удалённых архивов и свободное место до и после очистки. Архив нового
+релиза удаляется после проверки образа и Caddyfile, до резервного копирования.
+Манифесты, конфигурации, данные, резервные копии и загруженные Docker-образы
+сохраняются. Откат использует предыдущий образ и `previous-release`.
+
+После очистки helper проверяет SHA-256 manifest и каждого payload, source revision
+label, ARM64 и конфигурацию Caddy.
 Manifest v2 связывает SHA-256 всего архива с переносимым fingerprint: все
 упорядоченные rootfs layer digests, архитектура/OS и параметры выполнения образа
 (User, Env, Cmd, Entrypoint, WorkingDir, ports, volumes, labels, signal, shell,
