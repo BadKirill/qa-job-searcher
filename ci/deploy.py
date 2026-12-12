@@ -21,6 +21,9 @@ BUCKET = "qa-job-searcher-577331852274-eu-north-1"
 REGION = "eu-north-1"
 LOCK = Path("/run/qa-job-searcher-backup.lock")
 CADDY = Path("/etc/caddy/Caddyfile")
+RUNTIME_IMAGE_PREFIX = "job-searcher-runtime:"
+RELEASE_DISK_RESERVE = 2_000_000_000
+IMAGE_ID_PATTERN = r"sha256:[0-9a-f]{64}"
 SERVICES = ["api", "scheduler", "search-worker", "chat-worker", "document-worker"]
 FILES = {"runtime-image.tar.gz", "compose.runtime.yaml", "compose.aws.json", "Caddyfile"}
 
@@ -29,19 +32,22 @@ def run(command, **kwargs):
     return subprocess.run(command, check=True, text=True, **kwargs)
 
 
-def dc(*arguments, capture_output=False, **kwargs):
+def dc(*arguments, capture_output=False, compose_dir=None, **kwargs):
+    directory = compose_dir or ROOT
     return run(
         [
             "docker",
             "compose",
             "-p",
             "job-searcher-aws",
+            "--project-directory",
+            str(ROOT),
             "--env-file",
             str(ROOT / ".runtime/runtime.env"),
             "-f",
-            str(ROOT / "compose.runtime.yaml"),
+            str(directory / "compose.runtime.yaml"),
             "-f",
-            str(ROOT / "compose.aws.json"),
+            str(directory / "compose.aws.json"),
             *arguments,
         ],
         capture_output=capture_output,
@@ -60,19 +66,21 @@ def validate_identifier(value, length):
     return value
 
 
+def release_download_command(commit, name, destination):
+    return [
+        "aws",
+        "s3",
+        "cp",
+        f"s3://{BUCKET}/artifacts/releases/{commit}/{name}",
+        destination,
+        "--region",
+        REGION,
+        "--only-show-errors",
+    ]
+
+
 def download(commit, name, directory):
-    run(
-        [
-            "aws",
-            "s3",
-            "cp",
-            f"s3://{BUCKET}/artifacts/releases/{commit}/{name}",
-            str(directory / name),
-            "--region",
-            REGION,
-            "--only-show-errors",
-        ]
-    )
+    run(release_download_command(commit, name, str(directory / name)))
 
 
 def prepare(commit, expected):
@@ -88,7 +96,7 @@ def prepare(commit, expected):
     manifest = json.loads((directory / "release.json").read_text())
     if manifest["version"] != 2 or manifest["commit"] != commit or set(manifest["files"]) != FILES:
         raise ValueError("Release manifest scope mismatch")
-    if not re.fullmatch("sha256:[0-9a-f]{64}", manifest["image_id"]):
+    if not re.fullmatch(IMAGE_ID_PATTERN, manifest["image_id"]):
         raise ValueError("Invalid image ID")
     validate_identifier(manifest["image_fingerprint"], 64)
     for name, expected_hash in manifest["files"].items():
@@ -99,7 +107,7 @@ def prepare(commit, expected):
     run(["docker", "load", "-i", str(directory / "runtime-image.tar.gz")])
     image = json.loads(
         run(
-            ["docker", "image", "inspect", "job-searcher-runtime:" + commit], capture_output=True
+            ["docker", "image", "inspect", RUNTIME_IMAGE_PREFIX + commit], capture_output=True
         ).stdout
     )[0]
     if fingerprint(image) != manifest["image_fingerprint"] or image["Architecture"] != "arm64":
@@ -330,12 +338,193 @@ def cleanup_release_archives():
     )
 
 
+def docker_output(*arguments):
+    return run(["docker", *arguments], capture_output=True, timeout=15).stdout
+
+
+def docker_image_ids(output, expected_count):
+    image_ids = output.split()
+    if len(image_ids) != expected_count or any(
+        not re.fullmatch(IMAGE_ID_PATTERN, image_id) for image_id in image_ids
+    ):
+        raise ValueError("Docker image IDs are incomplete or invalid")
+    return set(image_ids)
+
+
+def protected_release_images(commit):
+    previous = ROOT / ".runtime/previous-release"
+    directories = [ROOT]
+    if previous.exists() or previous.is_symlink():
+        directories.append(previous)
+    references = set()
+    for directory in directories:
+        images = dc("config", "--images", compose_dir=directory, capture_output=True, timeout=15)
+        configured = images.stdout.split()
+        if not any(reference.startswith(RUNTIME_IMAGE_PREFIX) for reference in configured):
+            raise ValueError("Runtime images are missing from Compose configuration")
+        references.update(configured)
+    image_ids = docker_image_ids(
+        docker_output("image", "inspect", "--format", "{{.Id}}", *sorted(references)),
+        len(references),
+    )
+    containers = docker_output("container", "ls", "--all", "--quiet").split()
+    if containers:
+        image_ids.update(
+            docker_image_ids(
+                docker_output("container", "inspect", "--format", "{{.Image}}", *containers),
+                len(containers),
+            )
+        )
+    return references | {RUNTIME_IMAGE_PREFIX + commit}, image_ids
+
+
+def release_object_hash(commit, name, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Image cleanup time expired")
+    command = [
+        "timeout",
+        "--kill-after=5s",
+        f"{int(remaining) + 1}s",
+        *release_download_command(commit, name, "-"),
+    ]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+        checksum = hashlib.file_digest(process.stdout, "sha256").hexdigest()
+        if status := process.wait():
+            raise subprocess.CalledProcessError(status, command)
+        return checksum
+
+
+def verified_image_archive(commit, image, deadline):
+    path = ROOT / ".runtime/releases" / commit / "release.json"
+    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+        return False
+    content = path.read_bytes()
+    manifest = json.loads(content)
+    if (
+        manifest["version"] != 2
+        or manifest["commit"] != commit
+        or image["Architecture"] != "arm64"
+        or fingerprint(image) != manifest["image_fingerprint"]
+    ):
+        return False
+    expected = validate_identifier(manifest["files"]["runtime-image.tar.gz"], 64)
+    return (
+        release_object_hash(commit, "release.json", deadline) == hashlib.sha256(content).hexdigest()
+        and release_object_hash(commit, "runtime-image.tar.gz", deadline) == expected
+    )
+
+
+def reclaim_release_images(commit, free_bytes, deadline):
+    references, protected_ids = protected_release_images(commit)
+    candidates = {
+        reference
+        for reference in docker_output(
+            "image",
+            "ls",
+            "--filter",
+            f"reference={RUNTIME_IMAGE_PREFIX}*",
+            "--format",
+            "{{.Repository}}:{{.Tag}}",
+        ).split()
+        if re.fullmatch(re.escape(RUNTIME_IMAGE_PREFIX) + "[0-9a-f]{40}", reference)
+    } - references
+    if not candidates:
+        return []
+    images = json.loads(docker_output("image", "inspect", *sorted(candidates)))
+    digest_prefix = RUNTIME_IMAGE_PREFIX.removesuffix(":") + "@"
+    removed = []
+    for image in sorted(images, key=lambda item: item["Created"]):
+        if free_bytes >= RELEASE_DISK_RESERVE or time.monotonic() >= deadline:
+            break
+        tags = image["RepoTags"] or []
+        if (
+            len(tags) != 1
+            or tags[0] not in candidates
+            or any(
+                not digest.startswith(digest_prefix) for digest in image.get("RepoDigests") or []
+            )
+        ):
+            continue
+        reference = tags[0]
+        image_id = image["Id"]
+        revision = reference.removeprefix(RUNTIME_IMAGE_PREFIX)
+        labels = image["Config"].get("Labels") or {}
+        if (
+            image_id in protected_ids
+            or not re.fullmatch(IMAGE_ID_PATTERN, image_id)
+            or labels.get("org.opencontainers.image.revision") != revision
+        ):
+            continue
+        try:
+            if not verified_image_archive(revision, image, deadline):
+                print(
+                    json.dumps(
+                        {
+                            "event": "release_image_skipped",
+                            "image": reference,
+                            "reason": "unverified_archive",
+                        }
+                    ),
+                    flush=True,
+                )
+                continue
+            current_id = docker_output("image", "inspect", "--format", "{{.Id}}", reference).strip()
+            if current_id != image_id:
+                raise ValueError("Docker tag changed while checking the archive")
+            docker_output("image", "rm", "--no-prune", reference)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            print(
+                json.dumps(
+                    {
+                        "event": "release_image_skipped",
+                        "image": reference,
+                        "reason": type(error).__name__,
+                    }
+                ),
+                flush=True,
+            )
+            continue
+        removed.append(reference)
+        time.sleep(2)
+        free_bytes = shutil.disk_usage(ROOT).free
+    return removed
+
+
+def cleanup_release_images(commit):
+    free_before = shutil.disk_usage(ROOT).free
+    removed = []
+    status = "sufficient_space"
+    if free_before < RELEASE_DISK_RESERVE:
+        try:
+            removed = reclaim_release_images(commit, free_before, time.monotonic() + 120)
+            status = "checked"
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            status = type(error).__name__
+    free_after = shutil.disk_usage(ROOT).free
+    print(
+        json.dumps(
+            {
+                "event": "release_image_cleanup",
+                "status": status,
+                "images_removed": removed,
+                "minimum_free_bytes": RELEASE_DISK_RESERVE,
+                "free_bytes_before": free_before,
+                "free_bytes_after": free_after,
+                "reserve_reached": free_after >= RELEASE_DISK_RESERVE,
+            }
+        ),
+        flush=True,
+    )
+
+
 def deploy(commit, expected):
     validate_identifier(commit, 40)
     validate_identifier(expected, 64)
     with LOCK.open("w") as lock:
         acquire_deploy_lock(lock)
         cleanup_release_archives()
+        cleanup_release_images(commit)
         directory = prepare(commit, expected)
         dc("config", "--quiet")
         run(
