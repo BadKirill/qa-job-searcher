@@ -1,0 +1,119 @@
+.search-settings .criteria-section-title {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-family: var(--font-heading);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.search-settings > .cv-criteria-disclosure {
+  margin-block-end: 24px;
+}
+
+.search-settings .place-picker {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.search-settings .place-chips {
+  gap: 6px;
+}
+
+.search-settings .place-chips:empty {
+  display: none;
+}
+
+.search-settings .place-chips li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.search-settings .place-chips .button {
+  max-width: 100%;
+  padding: 8px 12px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 620px) {
+  .search-settings .version-heading {
+    margin-block: 24px 16px;
+  }
+
+  .search-settings .profile-history > summary {
+    min-height: 52px;
+  }
+
+  .search-settings .profile-history-heading strong {
+    font-size: 16px;
+  }
+
+  .search-settings > .cv-criteria-disclosure {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--paper);
+  }
+
+  .search-settings > .cv-criteria-disclosure > summary {
+    min-height: 48px;
+    padding: 12px 16px;
+    color: var(--accent-dark);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .search-settings > .cv-criteria-disclosure > :is(.cv-criteria-preview, p) {
+    margin: 0;
+    padding: 16px;
+    border-block-start: 1px solid var(--border);
+  }
+
+  .search-settings .criteria-fields {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 24px;
+  }
+
+  .search-settings .criteria-fields > .criteria-geography {
+    gap: 20px;
+  }
+
+  .search-settings .criteria-fields .criteria-location-group {
+    margin: 0;
+    padding: 20px 0 0;
+    border: 0;
+    border-block-start: 1px solid var(--border);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .search-settings .criteria-fields .criteria-location-group > details > label {
+    margin-block-start: 8px;
+  }
+
+  .search-settings .criteria-fields :is(input, select, label:has(.field-error)) {
+    scroll-margin-block-end: 16px;
+  }
+
+  .search-settings .criteria-save-bar {
+    position: static;
+    justify-items: stretch;
+    padding-block-start: 16px;
+    border-block-start: 1px solid var(--border);
+    pointer-events: auto;
+  }
+
+  .search-settings .criteria-save-bar .criteria-dirty {
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .search-settings .criteria-save-actions .button {
+    width: 100%;
+    border-radius: 8px;
+    padding-inline: 16px;
+    box-shadow: none;
+  }
+}

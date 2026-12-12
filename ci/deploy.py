@@ -79,6 +79,8 @@ def prepare(commit, expected):
     validate_identifier(commit, 40)
     validate_identifier(expected, 64)
     directory = ROOT / ".runtime/releases" / commit
+    if directory.is_symlink():
+        raise ValueError("Release directory must not be a symbolic link")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     download(commit, "release.json", directory)
     if file_hash(directory / "release.json") != expected:
@@ -105,6 +107,7 @@ def prepare(commit, expected):
     if image["Config"].get("Labels", {}).get("org.opencontainers.image.revision") != commit:
         raise ValueError("Image source revision mismatch")
     run(["caddy", "validate", "--config", str(directory / "Caddyfile"), "--adapter", "caddyfile"])
+    (directory / "runtime-image.tar.gz").unlink()
     return directory
 
 
@@ -296,9 +299,43 @@ def acquire_deploy_lock(lock, timeout=180):
             return
 
 
+def cleanup_release_archives():
+    releases = ROOT / ".runtime/releases"
+    if releases.parent.is_symlink() or releases.is_symlink():
+        raise ValueError("Release cache must not use symbolic links")
+    disk_path = releases if releases.exists() else releases.parent
+    free_before = shutil.disk_usage(disk_path).free
+    removed = 0
+    if disk_path == releases:
+        for directory in releases.iterdir():
+            if not re.fullmatch(r"[0-9a-f]{40}", directory.name):
+                continue
+            if directory.is_symlink() or not directory.is_dir():
+                continue
+            archive = directory / "runtime-image.tar.gz"
+            if archive.is_symlink() or not archive.is_file():
+                continue
+            archive.unlink()
+            removed += 1
+    print(
+        json.dumps(
+            {
+                "event": "release_archive_cleanup",
+                "archives_removed": removed,
+                "free_bytes_before": free_before,
+                "free_bytes_after": shutil.disk_usage(disk_path).free,
+            }
+        ),
+        flush=True,
+    )
+
+
 def deploy(commit, expected):
+    validate_identifier(commit, 40)
+    validate_identifier(expected, 64)
     with LOCK.open("w") as lock:
         acquire_deploy_lock(lock)
+        cleanup_release_archives()
         directory = prepare(commit, expected)
         dc("config", "--quiet")
         run(

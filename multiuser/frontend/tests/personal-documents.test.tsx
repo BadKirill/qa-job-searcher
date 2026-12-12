@@ -97,10 +97,9 @@ it("shows the template and vacancy pinned to a document with safe legacy fallbac
     },
   });
   const { rerender } = render(<TaskStatus task={task} />);
-  expect(screen.getByText(/Эталон: Original Designer.docx/)).toHaveTextContent(
-    "Вакансия: Product Designer · версия вакансии закреплена",
-  );
-  expect(screen.getByText(/Эталон:/)).toHaveTextContent("подтверждён");
+  expect(screen.getByText(/Эталон: Original Designer.docx/)).toHaveTextContent("подтверждён");
+  expect(screen.getByText("Вакансия: Product Designer")).toBeInTheDocument();
+  expect(screen.getByText("Версия вакансии закреплена")).toBeInTheDocument();
   expect(screen.queryByText(/private-/)).not.toBeInTheDocument();
   rerender(
     <TaskStatus

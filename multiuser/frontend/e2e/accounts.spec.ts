@@ -257,18 +257,28 @@ test("search templates update a named draft, and only the bottom save records a 
     expect((await (await member.request.get(`${origin}/api/search-profile/history`)).json()).items).toHaveLength(0);
     expect((await (await member.request.get(`${origin}/api/sources`)).json()).items).toHaveLength(0);
     await expect(saveBar).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    await expect(saveBar).toHaveCSS("border-top-width", "0px");
-    await expect(saveBar).toHaveCSS("pointer-events", "none");
     await expect(member.locator("html")).toHaveCSS("scrollbar-gutter", "stable");
     const bottomGap = () => saveBar.evaluate((element) => Math.round(innerHeight - element.getBoundingClientRect().bottom));
     for (const width of [320, 390, 1440]) {
       await member.setViewportSize({ width, height: 720 });
       await roles.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 150));
-      await expect.poll(bottomGap).toBe(16);
+      const mobile = width <= 620;
+      await expect(saveBar).toHaveCSS("position", mobile ? "static" : "sticky");
+      await expect(saveBar).toHaveCSS("pointer-events", mobile ? "auto" : "none");
+      if (mobile) await expect(save).not.toBeInViewport();
+      else await expect.poll(bottomGap).toBe(16);
       const scrollBefore = await member.evaluate(() => window.scrollY);
       await member.evaluate(() => window.scrollBy(0, 120));
       await expect.poll(() => member.evaluate(() => window.scrollY)).toBeGreaterThan(scrollBefore);
-      await expect.poll(bottomGap).toBe(16);
+      if (mobile) {
+        await expect(save).not.toBeInViewport();
+        await save.scrollIntoViewIfNeeded();
+        const previousField = await member.getByLabel("Порог слабого совпадения с CV").boundingBox();
+        const actions = await saveBar.boundingBox();
+        expect(actions!.y - previousField!.y - previousField!.height).toBeGreaterThanOrEqual(16);
+      } else {
+        await expect.poll(bottomGap).toBe(16);
+      }
       await expect(save).toBeInViewport({ ratio: 1 });
       const { scrollWidth, clientWidth } = await member.evaluate(() => ({
         scrollWidth: document.documentElement.scrollWidth,
@@ -1927,8 +1937,9 @@ async function checkWorkspaceLayout(
           .flatMap((panel) => {
             const panelBox = visibleBounds(panel);
             if (!panelBox) return [];
-            const legend = panel.querySelector(":scope > legend");
-            return [{ panelBox, titleBox: legend && visibleBounds(legend) }];
+            const title = panel.querySelector(":scope > :is(.criteria-section-title, legend)");
+            const inset = parseFloat(getComputedStyle(panel).paddingInlineStart);
+            return [{ panelBox, titleBox: title && visibleBounds(title), inset }];
           });
         const controls = Array.from(document.querySelectorAll(
           "input:not([type=hidden]):not([type=file]), select, textarea",
@@ -1941,11 +1952,11 @@ async function checkWorkspaceLayout(
         };
       });
       expect(content).toBeLessThanOrEqual(width + 1);
-      for (const { panelBox, titleBox } of fieldsets) {
+      for (const { panelBox, titleBox, inset } of fieldsets) {
         expect(titleBox).not.toBeNull();
         expect(titleBox!.y - panelBox.y).toBeGreaterThanOrEqual(16);
-        expect(titleBox!.x - panelBox.x).toBeGreaterThanOrEqual(16);
-        expect(titleBox!.x + titleBox!.width).toBeLessThanOrEqual(panelBox.x + panelBox.width - 16);
+        expect(titleBox!.x - panelBox.x).toBeGreaterThanOrEqual(inset);
+        expect(titleBox!.x + titleBox!.width).toBeLessThanOrEqual(panelBox.x + panelBox.width - inset);
       }
       for (const bounds of controls) {
         expect(bounds.x).toBeGreaterThanOrEqual(0);
@@ -1963,14 +1974,16 @@ async function checkWorkspaceLayout(
         const account = await member.locator(".topbar-account").boundingBox();
         expect(brand!.x + brand!.width).toBeLessThan(account!.x);
         const navigation = member.getByRole("navigation", { name: "Основная навигация" });
-        await expect(navigation.getByRole("button")).toHaveCount(2);
-        const archive = member.locator(".sidebar-bottom").getByRole("button", { name: "Архив", exact: true });
+        const sections = navigation.getByRole("button");
+        await expect(sections).toHaveCount(3);
+        const sectionTops = await sections.evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().top));
+        expect(Math.max(...sectionTops) - Math.min(...sectionTops)).toBeLessThanOrEqual(1);
+        await expect(sections.first()).toHaveCSS("box-shadow", /0px -3px/);
         const accountToggle = member.getByLabel(/^Меню аккаунта ·/);
-        await expect(archive).toBeVisible();
         await accountToggle.click();
         const menu = member.getByRole("navigation", { name: "Меню аккаунта" });
         await expect(menu.getByRole("button")).toHaveCount(4);
-        for (const button of [...await navigation.getByRole("button").all(), archive, ...await menu.getByRole("button").all()]) {
+        for (const button of [...await sections.all(), ...await menu.getByRole("button").all()]) {
           const box = await button.boundingBox();
           expect(box!.x).toBeGreaterThanOrEqual(0);
           expect(box!.x + box!.width).toBeLessThanOrEqual(width);
@@ -2357,6 +2370,9 @@ test("office in Tbilisi and remote work in the EU use independent locations", as
     await openWorkspacePage(member, "Настройки поиска");
     await choosePlace(member, "Откуда могу работать удалённо", "ес", /^Европейский союз/);
     await choosePlace(member, "Где готов работать в офисе", "тбил", "Тбилиси, Грузия");
+    const officeLocation = await member.getByRole("combobox", { name: "Где готов работать в офисе" }).boundingBox();
+    const selectedOffice = await member.getByRole("button", { name: "Убрать Тбилиси, Грузия" }).boundingBox();
+    expect(officeLocation!.y - selectedOffice!.y - selectedOffice!.height).toBeGreaterThanOrEqual(8);
     await expect(member.getByRole("checkbox", { name: "В офисе", exact: true })).toBeChecked();
     const save = member.getByRole("button", { name: "Сохранить", exact: true });
     await save.click();
@@ -2738,6 +2754,83 @@ test("QA specialties expand into selectable search skills and persist after save
   }
 });
 
+test("overflowing vacancy names show the full text on hover, keyboard focus and tap", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "overflowing-vacancy-names");
+  const title = "Senior Staff Software Engineer for Global Reliability, Distributed Payments, Developer Productivity, Compliance Automation and Mobile Platform Architecture Research and Development";
+  const company = "International Infrastructure, Reliability, Observability, Customer Experience and Platform Engineering Research and Development Corporation for Central and Eastern European Distributed Systems Technologies";
+  const shortTitle = "QA Engineer";
+  const shortCompany = "QA Studio";
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const member = await context.newPage();
+    await accept(member, invitation.token);
+    const requestHeaders = await headers(member);
+    for (const listing of [
+      { title, company, request_id: "long-vacancy-names" },
+      { title: shortTitle, company: shortCompany, request_id: "short-vacancy-names" },
+    ]) {
+      const response = await member.request.post(`${origin}/api/manual-jobs`, {
+        headers: requestHeaders,
+        data: { ...listing, description: "Develop automated checks and help maintain a reliable release process." },
+      });
+      expect(response.status()).toBe(201);
+    }
+    await member.getByRole("button", { name: "Добавленные вручную", exact: true }).click();
+    const card = member.getByRole("article", { name: title, exact: true });
+    const titleLabel = card.getByRole("heading", { name: title, exact: true }).locator(".job-name-label");
+    const companyLabel = card.locator(".company-line .job-name-label");
+    const tooltip = card.locator(".job-name-tooltip");
+    for (const label of [titleLabel, companyLabel]) {
+      await expect(label).toHaveCSS("text-overflow", "ellipsis");
+      await expect(label).toHaveCSS("white-space", "nowrap");
+      await expect.poll(() => label.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+    }
+    await titleLabel.hover();
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toHaveText(title);
+    await member.mouse.move(0, 0);
+    await expect(tooltip).toBeHidden();
+
+    await companyLabel.focus();
+    await expect(tooltip).toHaveText(company);
+    await member.keyboard.press("Tab");
+    await expect(titleLabel).toBeFocused();
+    await expect(tooltip).toHaveText(title);
+    await member.keyboard.press("Escape");
+    await expect(tooltip).toBeHidden();
+    await expect(titleLabel).toBeFocused();
+
+    const shortCard = member.getByRole("article", { name: shortTitle, exact: true });
+    const shortLabel = shortCard.getByRole("heading", { name: shortTitle, exact: true }).locator(".job-name-label");
+    expect(await shortLabel.evaluate((element) => element.scrollWidth <= element.clientWidth && element.tabIndex === -1)).toBe(true);
+    await shortLabel.hover();
+    await expect(shortCard.locator(".job-name-tooltip")).toBeHidden();
+
+    const mobile = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+      storageState: await context.storageState(),
+    });
+    try {
+      const device = await mobile.newPage();
+      await device.goto(member.url());
+      const mobileCard = device.getByRole("article", { name: title, exact: true });
+      const mobileTooltip = mobileCard.locator(".job-name-tooltip");
+      await mobileCard.locator(".company-line .job-name-label").tap();
+      await expect(mobileTooltip).toBeVisible();
+      await expect(mobileTooltip).toHaveText(company);
+      await device.getByRole("heading", { name: "Добавленные вручную", exact: true }).tap();
+      await expect(mobileTooltip).toBeHidden();
+    } finally {
+      await mobile.close();
+    }
+  } finally {
+    await context.close();
+  }
+});
+
 test("a pasted vacancy shows score evidence after the CV is confirmed and supports a search draft", async ({ page, browser }) => {
   await signIn(page);
   const invitation = await invite(page, "cv-evidence-search");
@@ -2749,14 +2842,29 @@ test("a pasted vacancy shows score evidence after the CV is confirmed and suppor
     const dialog = member.getByRole("dialog", { name: "Добавить вакансию", exact: true });
     await dialog.getByLabel("Ссылка на вакансию", { exact: true }).fill("https://example.com/unavailable");
     await dialog.getByRole("button", { name: "Вставить текст вакансии", exact: true }).click();
+    const locations = "Germany, France, Italy, Spain, Portugal, Serbia";
     await dialog.getByLabel("Текст вакансии").fill([
-      "Название: Product Designer", "Компания: Evidence Studio", "Локация: Tbilisi",
+      "Название: Product Designer", "Компания: Evidence Studio", `Локация: ${locations}`,
       "Requirements:", "Figma", "4 years of experience", "English B2", "Nice to have:", "SQL",
     ].join("\n"));
     await dialog.getByRole("button", { name: "Извлечь данные из текста", exact: true }).click();
     await expect(dialog.getByLabel("Компания", { exact: true })).toHaveValue("Evidence Studio");
     await dialog.getByRole("button", { name: "Сохранить вакансию", exact: true }).click();
     const card = member.getByRole("article", { name: "Product Designer", exact: true });
+    const countries = card.locator(".job-location-disclosure > summary");
+    const fullLocation = card.getByText(locations, { exact: true });
+    await expect(countries.getByText("Все страны (6)", { exact: true })).toBeVisible();
+    await expect(fullLocation).toBeHidden();
+    await countries.press("Enter");
+    await expect(fullLocation).toBeVisible();
+    await countries.press("Space");
+    await expect(fullLocation).toBeHidden();
+    await expect(countries).toBeFocused();
+    const actions = card.locator(".job-actions > button");
+    await expect(actions).toHaveCount(2);
+    const [cvAction, coverAction] = await Promise.all([actions.nth(0).boundingBox(), actions.nth(1).boundingBox()]);
+    expect(Math.abs(cvAction!.y - coverAction!.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(cvAction!.height - coverAction!.height)).toBeLessThanOrEqual(1);
     const showScore = card.getByRole("button", { name: "Показать оценку по блокам" });
     const hideScore = card.getByRole("button", { name: "Скрыть оценку по блокам" });
     const scorePanel = card.getByRole("region", { name: "Оценка совпадения" });
@@ -2799,8 +2907,10 @@ test("a pasted vacancy shows score evidence after the CV is confirmed and suppor
     await expect(scorePanel.getByText("(10 + 10 + 10 + 10) ÷ 4 → 10 из 10", { exact: true })).toBeVisible();
     const rows = scorePanel.locator(".job-fit-block");
     await expect(rows).toHaveCount(4);
-    await expect(scorePanel.getByText("В вашем CV", { exact: true })).toHaveCount(4);
-    await expect(scorePanel.getByText("В вакансии", { exact: true })).toHaveCount(4);
+    await expect(scorePanel.locator(".job-fit-values dt").filter({ hasText: /^В вашем CV$/ })).toHaveCount(3);
+    await expect(scorePanel.locator(".job-fit-values dt").filter({ hasText: /^В вакансии$/ })).toHaveCount(3);
+    await expect(scorePanel.getByRole("columnheader", { name: "В вашем CV" })).toHaveCount(1);
+    await expect(scorePanel.getByRole("columnheader", { name: "В вакансии" })).toHaveCount(1);
     const evidence = [
       ["Роль", "Product Designer", "Product Designer"],
       ["Опыт работы", "5 years of experience.", "4 years of experience"],
@@ -2825,9 +2935,16 @@ test("a pasted vacancy shows score evidence after the CV is confirmed and suppor
         role.locator(".job-fit-evidence").nth(1).boundingBox(),
         role.locator(".job-fit-score").boundingBox(),
       ]);
-      expect(cvBox!.x + cvBox!.width).toBeLessThanOrEqual(vacancyBox!.x);
       expect(scoreBox!.width).toBe(scoreBox!.height);
-      expect(vacancyBox!.x + vacancyBox!.width).toBeLessThanOrEqual(scoreBox!.x);
+      if (viewport.width <= 620) {
+        expect(cvBox!.x).toBe(vacancyBox!.x);
+        expect(cvBox!.width).toBe(vacancyBox!.width);
+        expect(cvBox!.y + cvBox!.height).toBeLessThan(vacancyBox!.y);
+        expect(scoreBox!.y + scoreBox!.height).toBeLessThanOrEqual(cvBox!.y);
+      } else {
+        expect(cvBox!.x + cvBox!.width).toBeLessThanOrEqual(vacancyBox!.x);
+        expect(vacancyBox!.x + vacancyBox!.width).toBeLessThanOrEqual(scoreBox!.x);
+      }
       await expectLayoutIntegrity(member);
       await expectReadableColors(member);
     }
@@ -2844,7 +2961,18 @@ test("a pasted vacancy shows score evidence after the CV is confirmed and suppor
     await expect(download).toHaveCount(0);
     await useSaved.click();
     await expect(download).toBeVisible();
-    await expect(card.getByText(/Эталон: .* · сохранённое описание/)).toBeVisible();
+    const document = card.locator(".task-ready");
+    await expect(document.getByText(/^Эталон:/)).toBeVisible();
+    await expect(document.getByText("Сохранённое описание", { exact: true })).toBeVisible();
+    const taskActions = card.locator(".task-needs_input > .text-button");
+    const actionBoxes = await taskActions.evaluateAll((buttons) => buttons.map((button) => {
+      const { x, y, height } = button.getBoundingClientRect();
+      return { x, y, height };
+    }));
+    expect(actionBoxes).toHaveLength(3);
+    expect(actionBoxes.every((box) => box.x === actionBoxes[0].x && box.height >= 44)).toBe(true);
+    expect(actionBoxes[0].y + actionBoxes[0].height).toBeLessThanOrEqual(actionBoxes[1].y);
+    await expectLayoutIntegrity(member);
   } finally {
     await context.close();
   }
@@ -2888,7 +3016,9 @@ test("a Himalayas vacancy resolves its Ashby original before CV generation", asy
     const task = await created.json();
     const download = card.getByRole("link", { name: "Скачать PDF", exact: true });
     await expect(download).toBeVisible();
-    await expect(card.getByText(/Эталон: .* · описание из оригинала/)).toBeVisible();
+    const document = card.locator(".task-ready");
+    await expect(document.getByText(/^Эталон:/)).toBeVisible();
+    await expect(document.getByText("Описание из оригинала", { exact: true })).toBeVisible();
     await expect(card.getByRole("button", { name: "Создать по сохранённому описанию" })).toHaveCount(0);
     const fileReceived = member.waitForEvent("download");
     await download.click();

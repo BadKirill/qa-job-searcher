@@ -125,6 +125,7 @@ export type Job = {
   source?: string;
   russian_company?: boolean;
   location: string;
+  location_restrictions?: string[];
   url: string;
   description: string;
   salary: string | null;

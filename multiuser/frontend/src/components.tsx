@@ -179,28 +179,29 @@ export function TaskStatus({
               : t("Обновление поиска")}
         </span>
         <div className="task-meta">
+          <span className="task-label" aria-live="polite">
+            {isPending(task.status) && <span className="spinner" />}
+            {needsPosting ? t("Проверьте описание вакансии") : taskLabel(task.status, task.kind, locale)}
+          </span>
           {isDocument && (
             <time dateTime={task.created_at} title={t("Дата и время создания")}>
               {createdAt}
             </time>
           )}
-          <span className="task-label" aria-live="polite">
-            {isPending(task.status) && <span className="spinner" />}
-            {needsPosting ? t("Проверьте описание вакансии") : taskLabel(task.status, task.kind, locale)}
-          </span>
         </div>
       </div>
       {task.input_summary && (
-        <p className="task-inputs">
-          {t("Эталон:")} {task.input_summary.template_filename || "CV"}
-          {task.input_summary.confirmed_at &&
-            t(" · подтверждён {0}", formatCreatedAt(task.input_summary.confirmed_at, locale))}
-          {task.input_summary.job_title &&
-            t(" · Вакансия: {0}", task.input_summary.job_title)}
-          {task.input_summary.job_version && t(" · версия вакансии закреплена")}
-          {task.input_summary.document_source?.kind === "original" && t(" · описание из оригинала")}
-          {task.input_summary.document_source?.kind === "saved" && t(" · сохранённое описание")}
-        </p>
+        <div className="task-inputs">
+          <p>
+            {t("Эталон:")} {task.input_summary.template_filename || "CV"}
+            {task.input_summary.confirmed_at &&
+              t(" · подтверждён {0}", formatCreatedAt(task.input_summary.confirmed_at, locale))}
+          </p>
+          {task.input_summary.job_title && <p>{t("Вакансия: {0}", task.input_summary.job_title)}</p>}
+          {task.input_summary.job_version && <small>{t("Версия вакансии закреплена")}</small>}
+          {task.input_summary.document_source?.kind === "original" && <small>{t("Описание из оригинала")}</small>}
+          {task.input_summary.document_source?.kind === "saved" && <small>{t("Сохранённое описание")}</small>}
+        </div>
       )}
       {taskError && <p className="task-error">{t(taskError)}</p>}
       {onUseSaved && <button type="button" className="text-button" onClick={onUseSaved}>
