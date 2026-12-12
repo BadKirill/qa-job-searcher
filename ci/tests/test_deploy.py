@@ -100,7 +100,28 @@ def test_prepare_checks_hashes_scope_architecture_and_source(runtime, monkeypatc
         with pytest.raises(ValueError):
             deploy.prepare(COMMIT, expected)
     else:
-        assert deploy.prepare(COMMIT, expected).name == COMMIT
+        directory = deploy.prepare(COMMIT, expected)
+        assert directory.name == COMMIT
+        assert not (directory / "runtime-image.tar.gz").exists()
+        assert (directory / "release.json").is_file()
+
+
+def test_prepare_rejects_symlink_to_external_release_directory(runtime, tmp_path, monkeypatch):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    archive = outside / "runtime-image.tar.gz"
+    archive.write_bytes(b"keep")
+    releases = runtime / ".runtime/releases"
+    releases.mkdir()
+    (releases / COMMIT).symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(
+        deploy, "download", lambda *args: pytest.fail("Unexpected release download")
+    )
+
+    with pytest.raises(ValueError, match="symbolic link"):
+        deploy.prepare(COMMIT, "b" * 64)
+
+    assert archive.read_bytes() == b"keep"
 
 
 @pytest.mark.parametrize("failure", [None, "drain", "up", "health", "rollback", "schema"])
@@ -171,7 +192,9 @@ def test_activation_rollback_preserves_database_and_private_files(runtime, monke
 
 def test_backup_and_activation_sequence_under_shared_lock(runtime, monkeypatch):
     calls = []
-    monkeypatch.setattr(deploy, "prepare", lambda *args: runtime)
+    monkeypatch.setattr(deploy, "acquire_deploy_lock", lambda lock: calls.append("lock"))
+    monkeypatch.setattr(deploy, "cleanup_release_archives", lambda: calls.append("cleanup"))
+    monkeypatch.setattr(deploy, "prepare", lambda *args: calls.append("prepare") or runtime)
     monkeypatch.setattr(deploy, "dc", lambda *args: calls.append("validate"))
     monkeypatch.setattr(
         deploy,
@@ -180,10 +203,88 @@ def test_backup_and_activation_sequence_under_shared_lock(runtime, monkeypatch):
     )
     monkeypatch.setattr(deploy, "activate", lambda directory: calls.append("activate"))
     deploy.deploy(COMMIT, "b" * 64)
-    assert calls == ["validate", ("backup", "1"), "activate"]
+    assert calls == ["lock", "cleanup", "prepare", "validate", ("backup", "1"), "activate"]
     assert (runtime / ".runtime/deployed-commit").read_text().strip() == COMMIT
     monkeypatch.setattr("sys.argv", ["deploy", COMMIT, "b" * 64])
     deploy.main()
+
+
+def test_cleanup_removes_only_local_runtime_image_archives(runtime, capsys, monkeypatch):
+    state = runtime / ".runtime"
+    releases = state / "releases"
+    release = releases / COMMIT
+    release.mkdir(parents=True)
+    (release / "runtime-image.tar.gz").write_bytes(b"image")
+    (release / "release.json").write_text("manifest")
+    (releases / ("0" * 40)).touch()
+    other_archives = [
+        releases / "manual" / "runtime-image.tar.gz",
+        state / "previous-release" / "runtime-image.tar.gz",
+        state / "exports" / "runtime-image.tar.gz",
+    ]
+    for archive in other_archives:
+        archive.parent.mkdir()
+        archive.write_bytes(b"keep")
+    (releases / ("b" * 40)).symlink_to(other_archives[0].parent, target_is_directory=True)
+    linked_archive = releases / ("c" * 40) / "runtime-image.tar.gz"
+    linked_archive.parent.mkdir()
+    linked_archive.symlink_to(other_archives[1])
+    free_values = iter([0, 5, 5, 5])
+    monkeypatch.setattr(
+        deploy.shutil, "disk_usage", lambda path: SimpleNamespace(free=next(free_values))
+    )
+
+    deploy.cleanup_release_archives()
+    deploy.cleanup_release_archives()
+
+    assert not (release / "runtime-image.tar.gz").exists()
+    assert (release / "release.json").read_text() == "manifest"
+    assert all(archive.read_bytes() == b"keep" for archive in other_archives)
+    assert linked_archive.is_symlink()
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [event["archives_removed"] for event in events] == [1, 0]
+    assert all(event["event"] == "release_archive_cleanup" for event in events)
+    assert [(event["free_bytes_before"], event["free_bytes_after"]) for event in events] == [
+        (0, 5),
+        (5, 5),
+    ]
+
+
+def test_cleanup_reports_empty_release_cache(runtime, capsys):
+    deploy.cleanup_release_archives()
+    assert json.loads(capsys.readouterr().out)["archives_removed"] == 0
+
+
+@pytest.mark.parametrize("linked_directory", [".runtime", ".runtime/releases"])
+def test_cleanup_refuses_symlinked_cache_root(runtime, tmp_path, linked_directory):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    directory = runtime / linked_directory
+    if directory.exists():
+        directory.rename(tmp_path / "original")
+    directory.symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="symbolic links"):
+        deploy.cleanup_release_archives()
+
+
+def test_cleanup_failure_stops_delivery_before_preparation(runtime, monkeypatch):
+    def cleanup():
+        raise PermissionError("Release cache is not writable")
+
+    monkeypatch.setattr(deploy, "cleanup_release_archives", cleanup)
+    monkeypatch.setattr(deploy, "prepare", lambda *args: pytest.fail("Unexpected release download"))
+    with pytest.raises(PermissionError, match="Release cache is not writable"):
+        deploy.deploy(COMMIT, "b" * 64)
+
+
+@pytest.mark.parametrize("commit, checksum", [("invalid", "b" * 64), (COMMIT, "invalid")])
+def test_invalid_deploy_does_not_clean_release_cache(runtime, monkeypatch, commit, checksum):
+    monkeypatch.setattr(
+        deploy, "cleanup_release_archives", lambda: pytest.fail("Unexpected cleanup")
+    )
+    with pytest.raises(ValueError, match="Invalid release identifier"):
+        deploy.deploy(commit, checksum)
 
 
 def test_command_arguments(runtime, monkeypatch):

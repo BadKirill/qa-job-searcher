@@ -2,9 +2,9 @@
   {
     "rule_id": "py/overly-permissive-file",
     "filename": "ci/deploy.py",
-    "line": 239,
+    "line": 242,
     "files": {
-      "ci/deploy.py": "fe18e63861802203147da1462d1e52b570ccb56108c5c82c3a6f589a4ab07217",
+      "ci/deploy.py": "5ea0cdfa40653d9d2559d692c3bbb92facbe8a80b115d377e5abba9385ae1474",
       "infra/aws/Caddyfile": "bda29066994c19fba89a5c7aee92782aef9cf7236ba625d202e709e6981477a0",
       "ci/image_identity.py": "b56ae29da1f83352f103c30338bbc518f239722e7ed6cceb1be5042559b37d58"
     },
