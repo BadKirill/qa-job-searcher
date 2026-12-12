@@ -18,6 +18,7 @@ import { collect, numberIssue, textIssue, useIssues, zoneIssue } from "./formVal
 import { SearchSources, type SourceType } from "./SearchSources";
 import type { Fact } from "./types";
 import { criteriaFromCv } from "./cvEvidence";
+import "./search-settings.css";
 
 export type SearchSpec = {
   remote_place_ids?: string[] | null;
@@ -817,7 +818,7 @@ export function SearchSettings({
                   )}
                 </div>
               </details>
-              <details className="settings-presets" open={cvPreview} onToggle={(event) => setCvPreview(event.currentTarget.open)}>
+              <details className="settings-presets cv-criteria-disclosure" open={cvPreview} onToggle={(event) => setCvPreview(event.currentTarget.open)}>
                 <summary>{t("Заполнить из CV")}</summary>
                 <CvCriteriaPreview facts={cvFacts} templates={presets} draftSkills={terms.skill_keywords ?? ""} onProfile={onProfile}
                   onApply={(values) => {
@@ -832,8 +833,8 @@ export function SearchSettings({
                     revealRoles();
                   }} />
               </details>
-              <fieldset className="settings-presets" disabled={busy}>
-                <legend>{t("Шаблоны поиска")}</legend>
+              <fieldset className="settings-presets" aria-labelledby={`${historyId}-presets`} disabled={busy}>
+                <h2 className="criteria-section-title" id={`${historyId}-presets`}>{t("Шаблоны поиска")}</h2>
                 <p>{t("Шаблон подставляет названия ролей, запросы, направления, навыки и инструменты в текущий черновик. Чтобы записать изменения, нажмите «Сохранить» внизу.")}</p>
                 <SettingsSelect label={t("Шаблон поиска")} hint={t("выберите профессию или направление")}
                   {...issues.props("preset")} value={preset} onChange={(event) => { setPresetChoice(event.target.value); issues.clear("preset"); }}>
@@ -877,8 +878,8 @@ export function SearchSettings({
                     && ["text", "number", "time"].includes(event.target.type)) event.preventDefault();
                 }}
                 onSubmit={(event) => { event.preventDefault(); void saveProfile(); }}>
-                <fieldset className="criteria-fields" disabled={busy}>
-                  <legend>{t("Критерии поиска")}</legend>
+                <fieldset className="criteria-fields" aria-labelledby={`${historyId}-fields`} disabled={busy}>
+                  <h2 className="criteria-section-title" id={`${historyId}-fields`}>{t("Критерии поиска")}</h2>
                   <p>{t("В редакторе ·")} {edited?.name ?? t("Новый вариант")}</p>
                   {criteriaNotice?.area === "cv" && <p role="status">{criteriaNotice.message}</p>}
                   {fields.filter(([field]) =>
@@ -896,8 +897,8 @@ export function SearchSettings({
                         value={terms.source_queries ?? ""}
                         onChange={(event) => { setTerms({ ...terms, source_queries: event.target.value }); issues.clear("source_queries"); }} />
                     </details>
-                    <fieldset>
-                      <legend>{t("География вакансии и рабочие часы")}</legend>
+                    <fieldset className="criteria-location-group" aria-labelledby={`${historyId}-geography`}>
+                      <h3 className="criteria-section-title" id={`${historyId}-geography`}>{t("География вакансии и рабочие часы")}</h3>
                       {geographicFields.map(([field, label, kinds]) => (
                         <PlacePicker key={`${field}-${placeRevision}`} label={label} kinds={kinds} values={form[field] ?? []}
                           field={field} issue={fieldErrors[field]}
@@ -958,8 +959,8 @@ export function SearchSettings({
                       </details>
                     </fieldset>
                   </div>
-                  <fieldset className="criteria-workplace" {...issues.props("workplace_types")} tabIndex={-1}>
-                    <legend>{t("Формат работы по локациям")}</legend>
+                  <fieldset className="criteria-workplace criteria-location-group" aria-labelledby={`${historyId}-workplace`} {...issues.props("workplace_types")} tabIndex={-1}>
+                    <h3 className="criteria-section-title" id={`${historyId}-workplace`}>{t("Формат работы по локациям")}</h3>
                     {issues.message("workplace_types")}
                     <p className="muted">{t("Укажите места для нужных форматов. Выбор места включает формат. Например, удалённо из ЕС, а в офисе в Тбилиси.")}</p>
                     <div className="workplace-options">

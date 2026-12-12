@@ -4,6 +4,7 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN --mount=type=secret,id=proxy_ca sh -c 'if [ -f /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; npm ci'
 COPY frontend ./
 COPY tests/fixtures/search-baseline.json /tests/fixtures/search-baseline.json
+COPY src/qa_job_bot/country_names.json /src/qa_job_bot/country_names.json
 COPY src/qa_job_bot/qa_search_skills.json /src/qa_job_bot/qa_search_skills.json
 COPY src/qa_job_bot/profession_search_skills.json /src/qa_job_bot/profession_search_skills.json
 RUN npm run build

@@ -159,7 +159,7 @@ export async function expectLayoutIntegrity(page: Page) {
     }
     const titlePairs = [
       [".setup-guide", ":scope > div > h2"],
-      [".search-settings fieldset", ":scope > legend"],
+      [".search-settings fieldset", ":scope > :is(.criteria-section-title, legend)"],
       [".account-settings form", ":scope > h2"],
       [".runtime-settings form", ":scope > h2"],
       [".facts-editor", ":scope > header h2"],
@@ -198,7 +198,8 @@ export async function expectLayoutIntegrity(page: Page) {
     for (const form of document.querySelectorAll<HTMLElement>(".account-settings form, .runtime-settings form, .search-settings fieldset")) {
       if (!visible(form)) continue;
       const style = getComputedStyle(form);
-      if (parseFloat(style.paddingLeft) < 16 || Math.abs(parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)) > 1) {
+      const section = form.matches(".criteria-location-group") && style.borderLeftWidth === "0px";
+      if ((!section && parseFloat(style.paddingLeft) < 16) || Math.abs(parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)) > 1) {
         fail("form-padding", form, `${style.paddingLeft} / ${style.paddingRight}`);
       }
       const fields = Array.from(form.querySelectorAll<HTMLElement>(":scope > label"))
