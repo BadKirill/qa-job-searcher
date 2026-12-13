@@ -225,8 +225,13 @@ def ready_at_edge():
                 connection.request("GET", "/api/session")
                 if connection.getresponse().status == 200:
                     return
-        except (OSError, http.client.HTTPException):
-            pass
+        except (OSError, http.client.HTTPException) as error:
+            print(
+                json.dumps(
+                    {"event": "public_https_readiness_error", "error_type": type(error).__name__}
+                ),
+                flush=True,
+            )
         if attempt < 2:
             time.sleep(2)
     raise RuntimeError("Public HTTPS readiness failed")
