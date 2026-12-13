@@ -78,7 +78,9 @@ export function makeTask(overrides: Partial<Task> = {}): Task {
 }
 
 export class TestEvents {
+  static CLOSED = 2;
   static latest: TestEvents;
+  readyState = 1;
   onopen: (() => void) | null = null;
   onerror: (() => void) | null = null;
   onmessage: (() => void) | null = null;

@@ -122,26 +122,32 @@ export function Workspace({
   useRefreshEffect(loadWorkspace, revision);
   useEffect(() => {
     let active = true;
-    const events = new EventSource("/api/events");
-    events.onopen = () => {
-      if (!active) return;
-      setConnected(true);
-    };
-    events.onerror = () => {
-      if (active) setConnected(false);
-    };
     const change = () => {
       if (active) reload();
     };
-    events.onmessage = change;
-    events.addEventListener("change", change);
-    events.addEventListener("session-ended", () => {
-      if (active) window.dispatchEvent(new Event("session-expired"));
-    });
-    events.addEventListener("maintenance", () => {
-      if (active) window.dispatchEvent(new Event("maintenance-started"));
-    });
-    const timer = window.setInterval(change, 30000);
+    function connect() {
+      const stream = new EventSource("/api/events");
+      stream.onopen = () => {
+        if (active) setConnected(true);
+      };
+      stream.onerror = () => {
+        if (active) setConnected(false);
+      };
+      stream.onmessage = change;
+      stream.addEventListener("change", change);
+      stream.addEventListener("session-ended", () => {
+        if (active) window.dispatchEvent(new Event("session-expired"));
+      });
+      stream.addEventListener("maintenance", () => {
+        if (active) window.dispatchEvent(new Event("maintenance-started"));
+      });
+      return stream;
+    }
+    let events = connect();
+    const timer = window.setInterval(() => {
+      change();
+      if (events.readyState === EventSource.CLOSED) events = connect();
+    }, 30000);
     return () => {
       active = false;
       events.close();

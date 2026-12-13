@@ -5,9 +5,9 @@ import time
 from contextlib import suppress
 from pathlib import Path
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
 from uuid import uuid4
 
+import httpx
 from sqlalchemy import Float, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
@@ -154,6 +154,18 @@ def check_service(database, path):
         return False
 
 
+def check_api() -> bool:
+    address = os.environ.get("HEALTH_URL", "http://127.0.0.1:8000/health/ready")
+    origin = os.getenv("WEB_ORIGINS", address).split(",")[0].strip()
+    transport = httpx.HTTPTransport(uds=os.getenv("WEB_UNIX_SOCKET"), trust_env=False)
+    try:
+        with httpx.Client(transport=transport, trust_env=False, timeout=5) as client:
+            response = client.get(address, headers={"Host": urlsplit(origin).netloc})
+        return response.status_code == 200
+    except (httpx.HTTPError, httpx.InvalidURL):
+        return False
+
+
 def main():
     import argparse
 
@@ -161,15 +173,7 @@ def main():
     parser.add_argument("target", choices=("api", "service"))
     arguments = parser.parse_args()
     if arguments.target == "api":
-        try:
-            address = os.environ.get("HEALTH_URL", "http://127.0.0.1:8000/health/ready")
-            origin = os.getenv("WEB_ORIGINS", address).split(",")[0].strip()
-            with urlopen(
-                Request(address, headers={"Host": urlsplit(origin).netloc}), timeout=5
-            ) as response:
-                healthy = response.status == 200
-        except Exception:
-            healthy = False
+        healthy = check_api()
     else:
         database = Database.from_env()
         try:

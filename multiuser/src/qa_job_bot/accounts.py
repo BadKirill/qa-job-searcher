@@ -5,6 +5,7 @@ import secrets
 import time
 import unicodedata
 from dataclasses import asdict, dataclass
+from threading import BoundedSemaphore
 from uuid import uuid4
 
 from sqlalchemy import delete, func, select, text, update
@@ -13,6 +14,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.concurrency import run_in_threadpool
 
 from qa_job_bot import pg_schema as s
+from qa_job_bot.auth_capacity import LOGIN_ACTIVE_LIMIT, login_busy
 from qa_job_bot.form_validation import field_error
 from qa_job_bot.pg_database import REVISION
 from qa_job_bot.pg_store import PostgresStore
@@ -20,7 +22,13 @@ from qa_job_bot.web_security import password_hash, token_hash
 from qa_job_bot.web_store import StoreError
 
 SESSION_TTL = 86400
+INVITATION_TTL = 172800
+PASSWORD_RESET_TTL = 3600
 WINDOW = 900
+SOURCE_LIMIT = 60
+LOGIN_LIMIT = 10
+LOGIN_LIMIT_UNDER_PRESSURE = 2
+LOGIN_CHECK_SLOTS = BoundedSemaphore(LOGIN_ACTIVE_LIMIT)
 DUMMY_HASH = password_hash("synthetic-invalid-password", "0" * 32)
 AUTH_ERROR = "Неверный логин или пароль."
 TOKEN_ERROR = "Ссылка недействительна или срок её действия истёк."
@@ -105,29 +113,36 @@ class Accounts:
             return self.bootstrap_user(connection) is not None
 
     def rate_limit(self, operation, identity, ip):
-        now = time.time()
-        key, address = token_hash(operation + ":" + identity), token_hash(ip)
+        attempts = s.auth_attempts
+        key = token_hash(f"{operation}:{identity}")
+        address = token_hash(f"source:{operation}:{ip}")
+        same_identity = attempts.c.key_hash == key
+        same_source = attempts.c.ip_hash == address
         with self.database.transaction() as connection:
             connection.execute(text("SELECT pg_advisory_xact_lock(1853392744)"))
-            connection.execute(
-                delete(s.auth_attempts).where(s.auth_attempts.c.created_at <= now - WINDOW)
+            now = time.time()
+            connection.execute(delete(attempts).where(attempts.c.created_at <= now - WINDOW))
+            source_count, identity_count, pair_count = connection.execute(
+                select(
+                    func.count().filter(same_source),
+                    func.count().filter(same_identity),
+                    func.count().filter(same_source & same_identity),
+                ).where(same_source | same_identity)
+            ).one()
+            pair_limit = (
+                LOGIN_LIMIT_UNDER_PRESSURE
+                if operation == "login" and identity_count >= LOGIN_LIMIT
+                else LOGIN_LIMIT
             )
-            account_count = connection.execute(
-                select(func.count())
-                .select_from(s.auth_attempts)
-                .where(s.auth_attempts.c.key_hash == key)
+            if source_count >= SOURCE_LIMIT or pair_count >= pair_limit:
+                raise StoreError(
+                    "Слишком много попыток с вашего подключения. Попробуйте позже.", 429
+                )
+            return connection.execute(
+                attempts.insert()
+                .values(key_hash=key, ip_hash=address, created_at=now)
+                .returning(attempts.c.id)
             ).scalar_one()
-            ip_count = connection.execute(
-                select(func.count())
-                .select_from(s.auth_attempts)
-                .where(s.auth_attempts.c.ip_hash == address)
-            ).scalar_one()
-            if account_count >= 10 or ip_count >= 60:
-                raise StoreError("Слишком много попыток. Повторите через 15 минут.", 429)
-            connection.execute(
-                s.auth_attempts.insert().values(key_hash=key, ip_hash=address, created_at=now)
-            )
-        return key
 
     def issue_session(self, connection, user):
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
@@ -184,15 +199,20 @@ class Accounts:
 
     def login(self, login, password, ip):
         login = normalize_login(login)
-        key = self.rate_limit("login", login, ip)
-        with self.database.transaction() as connection:
-            user = (
-                connection.execute(select(s.users).where(s.users.c.login == login))
-                .mappings()
-                .first()
-            )
-        saved = user["password_hash"] if user else None
-        valid = check_password(password, saved)
+        if not LOGIN_CHECK_SLOTS.acquire(blocking=False):
+            raise login_busy()
+        try:
+            attempt = self.rate_limit("login", login, ip)
+            with self.database.transaction() as connection:
+                user = (
+                    connection.execute(select(s.users).where(s.users.c.login == login))
+                    .mappings()
+                    .first()
+                )
+            saved = user["password_hash"] if user else None
+            valid = check_password(password, saved)
+        finally:
+            LOGIN_CHECK_SLOTS.release()
         if not valid or user is None or user["disabled"]:
             raise field_error("password", AUTH_ERROR, 401, code="invalid_credentials")
         with self.database.transaction() as connection:
@@ -206,7 +226,7 @@ class Accounts:
             if current["disabled"] or current["password_hash"] != saved:
                 raise field_error("password", AUTH_ERROR, 401, code="invalid_credentials")
             result = self.issue_session(connection, current)
-            connection.execute(delete(s.auth_attempts).where(s.auth_attempts.c.key_hash == key))
+            connection.execute(delete(s.auth_attempts).where(s.auth_attempts.c.id == attempt))
         return result
 
     def session(self, token):
@@ -301,7 +321,8 @@ class Accounts:
                 ).mappings()
             ]
 
-    def mint_token(self, connection, table, user_id, ttl, created_by):
+    @staticmethod
+    def mint_token(connection, table, user_id, ttl, created_by):
         now, raw = time.time(), secrets.token_urlsafe(32)
         connection.execute(
             update(table)
@@ -320,6 +341,25 @@ class Accounts:
         )
         return {"id": identifier, "token": raw, "expires_at": now + ttl, "user_id": user_id}
 
+    @classmethod
+    def issue_operator_reset(cls, database, login):
+        if database.revision() != REVISION:
+            raise StoreError("Схема базы данных не готова для восстановления.", 503)
+        with database.transaction() as connection:
+            user_id = connection.execute(
+                select(s.users.c.id)
+                .where(
+                    s.users.c.login == normalize_login(login),
+                    s.users.c.role == "admin",
+                    s.users.c.disabled.is_(False),
+                    s.users.c.password_hash.is_not(None),
+                )
+                .with_for_update()
+            ).scalar_one_or_none()
+            if user_id is None:
+                raise StoreError("Активный администратор с таким логином не найден.", 404)
+            return cls.mint_token(connection, s.password_resets, user_id, PASSWORD_RESET_TTL, None)
+
     def invite(self, actor, login, display_name):
         from qa_job_bot.pilot import guard_admission, lock
 
@@ -333,7 +373,7 @@ class Accounts:
                 connection.execute(
                     s.users.insert().values(id=user_id, login=login, display_name=display_name)
                 )
-                return self.mint_token(connection, s.invitations, user_id, 172800, actor.id)
+                return self.mint_token(connection, s.invitations, user_id, INVITATION_TTL, actor.id)
         except IntegrityError:
             raise field_error("login", "Этот логин уже занят.", 409) from None
 
@@ -350,9 +390,8 @@ class Accounts:
                 raise StoreError("Аккаунт не найден.", 404)
             if target["disabled"] or (kind == "invite") != (target["password_hash"] is None):
                 raise StoreError("Аккаунт не подходит для этой операции.", 409)
-            return self.mint_token(
-                connection, table, user_id, 172800 if kind == "invite" else 3600, actor.id
-            )
+            ttl = INVITATION_TTL if kind == "invite" else PASSWORD_RESET_TTL
+            return self.mint_token(connection, table, user_id, ttl, actor.id)
 
     def invitations(self, actor):
         with self.database.transaction() as connection:
@@ -425,12 +464,12 @@ class Accounts:
                 )
 
     def redeem(self, kind, token, password, ip):
-        self.rate_limit("redeem", token_hash(token), ip)
-        hashed = password_hash(password)
+        digest = token_hash(token)
+        self.rate_limit(kind, digest, ip)
         table = s.invitations if kind == "invite" else s.password_resets
         with self.database.transaction() as connection:
             initial = connection.execute(
-                select(table.c.user_id).where(table.c.token_hash == token_hash(token))
+                select(table.c.user_id).where(table.c.token_hash == digest)
             ).first()
             if initial is None:
                 raise field_error("token", TOKEN_ERROR, 403)
@@ -443,7 +482,7 @@ class Accounts:
             )
             row = (
                 connection.execute(
-                    select(table).where(table.c.token_hash == token_hash(token)).with_for_update()
+                    select(table).where(table.c.token_hash == digest).with_for_update()
                 )
                 .mappings()
                 .one()
@@ -456,6 +495,7 @@ class Accounts:
                 or (kind == "invite") != (user["password_hash"] is None)
             ):
                 raise field_error("token", TOKEN_ERROR, 403)
+            hashed = password_hash(password)
             connection.execute(
                 update(table).where(table.c.id == row["id"]).values(used_at=time.time())
             )
@@ -471,8 +511,7 @@ class Accounts:
                 )
             if kind == "invite":
                 self.start_onboarding(connection, user["id"])
-                return self.issue_session(connection, user)
-            return None
+            return self.issue_session(connection, user)
 
 
 def session_revision(accounts, token, user_id):

@@ -1,7 +1,7 @@
 import { useLocale } from "./locale";
 import { useEffect, useId, useState } from "react";
 import { errorMessage, request, withCredentialChange } from "./api";
-import { Brand, Icon, Notice } from "./components";
+import { Brand, Icon, Notice, PublicInformationLinks } from "./components";
 import { collect, textIssue, unreadableAccessLink, useIssues } from "./formValidation";
 import type { Session } from "./types";
 
@@ -114,7 +114,7 @@ export function Login({
             {link.kind === "invite"
               ? t("Задайте пароль для своего личного кабинета.")
               : link.kind === "reset"
-                ? t("Задайте новый пароль. Затем войдите со своим логином.")
+                ? t("Задайте новый пароль, чтобы восстановить доступ и войти в кабинет.")
                 : session.setup_required
                   ? t("Задайте пароль, чтобы вакансии, резюме и документы были доступны только вам.")
                   : t("Войдите, чтобы продолжить поиск.")}
@@ -211,11 +211,12 @@ export function Login({
             session.account_mode &&
             !session.setup_required && (
               <p className="muted small">
-                {t("Для регистрации или восстановления пароля попросите администратора выдать одноразовую ссылку.")}
+                {t("Нужен доступ или новый пароль? Попросите администратора выдать одноразовую ссылку. Она работает и при ограничении входа по паролю.")}
               </p>
             )
           )}
         </form>
+        <PublicInformationLinks />
       </div>
     </main>
   );

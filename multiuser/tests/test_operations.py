@@ -2,10 +2,10 @@ import asyncio
 import json
 import sys
 import time
-from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -182,13 +182,15 @@ def test_health_cli_service_has_a_machine_readable_exit_status(
 def test_health_cli_api_does_not_print_server_details(monkeypatch, status, capsys):
     monkeypatch.setattr(sys, "argv", ["health", "api"])
 
-    @contextmanager
-    def response(*args, **kwargs):
+    def response(self, url, *, headers):
+        assert headers == {"Host": "127.0.0.1:8000"}
         if status is None:
-            raise OSError("private server details")
-        yield SimpleNamespace(status=status)
+            raise httpx.ConnectError("private server details")
+        return httpx.Response(status)
 
-    monkeypatch.setattr(module, "urlopen", response)
+    monkeypatch.delenv("HEALTH_URL", raising=False)
+    monkeypatch.delenv("WEB_ORIGINS", raising=False)
+    monkeypatch.setattr(httpx.Client, "get", response)
     with pytest.raises(SystemExit) as result:
         module.main()
     assert result.value.code == (0 if status == 200 else 1)

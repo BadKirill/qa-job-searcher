@@ -1,15 +1,33 @@
 import hashlib
 import json
 import re
+import unicodedata
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 Text = Annotated[str, Field(min_length=1, max_length=6000, strict=True)]
 Identifier = Annotated[str, Field(min_length=1, max_length=120, strict=True)]
+EMPLOYMENT_FIELDS = frozenset({"entry", "role"})
+CALENDAR_YEAR = r"(?:19|20)\d{2}"
+EMPLOYMENT_TIME = re.compile(
+    rf"\b(?:since|from|until|through|between|before|after|in|в|с|до|по)\s+{CALENDAR_YEAR}\b|"
+    rf"\b{CALENDAR_YEAR}\s*(?:[-–—]\s*(?:{CALENDAR_YEAR}|present|now)\b|-[01]\d\b)|"
+    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
+    rf"aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+{CALENDAR_YEAR}\b|"
+    r"(?<!\w)(?:\d+(?:[.,]\d+)?\+?|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|"
+    r"thirty|forty|fifty|several|multiple)\s*[-–]?\s*"
+    r"(?:years?|yrs?|months?|mos?|лет|год(?:а|ов)?|месяц(?:а|ев)?|рок(?:и|ів)?|місяц(?:і|ів)?)\b",
+    re.IGNORECASE,
+)
 
 
 class PolicyViolation(ValueError):
+    pass
+
+
+class ConfirmedEvidenceRequired(PolicyViolation):
     pass
 
 
@@ -92,19 +110,64 @@ def _protected_entity_words(text: str) -> set[str]:
     }
 
 
-def _check_named_claims(paragraph: dict, evidence: str) -> None:
+def _evidence_text(text: str) -> str:
+    text = unicodedata.normalize("NFC", text).translate(str.maketrans("–—−", "---"))
+    return " ".join(text.split()).casefold()
+
+
+def _evidence_sentences(text: str) -> list[str]:
+    return re.split(r"(?<=[.!?])\s+", text.strip())
+
+
+def _check_protected_claims(paragraph: dict, facts: list[dict]) -> None:
     text = paragraph["text"]
-    cited_words = {word.casefold() for word in re.findall(r"[\w+#.-]+", evidence)}
-    protected_name = paragraph.get("kind") in {"entry", "role"}
-    if protected_name and not _protected_entity_words(text) <= cited_words:
-        raise PolicyViolation("Employment or role name is not supported by cited facts")
-    for claim in re.finditer(
+    kind = paragraph.get("kind", "body")
+    if kind in EMPLOYMENT_FIELDS:
+        structured = [fact for fact in facts if fact.get("kind") in EMPLOYMENT_FIELDS]
+        sources = (
+            [fact["text"] for fact in structured if fact["kind"] == kind]
+            if structured
+            else [fact["text"] for fact in facts]
+        )
+        if not any(_evidence_text(text) == _evidence_text(source) for source in sources):
+            raise ConfirmedEvidenceRequired(
+                "Employment or role line must use one matching confirmed candidate fact."
+            )
+        return
+    timed_sentences = {
+        _evidence_text(sentence).lstrip("•- ")
+        for sentence in _evidence_sentences(text)
+        if EMPLOYMENT_TIME.search(sentence)
+    }
+    if not timed_sentences:
+        return
+    confirmed_sentences = {
+        _evidence_text(span).lstrip("•- ")
+        for fact in facts
+        for line in (fact["text"], *fact["text"].splitlines())
+        for span in _evidence_sentences(line)
+    }
+    if not timed_sentences <= confirmed_sentences:
+        raise ConfirmedEvidenceRequired(
+            "Employment dates and duration must retain their confirmed wording and context."
+        )
+
+
+def _check_named_claims(paragraph: dict, facts: list[dict]) -> None:
+    employer = re.compile(
         r"\bat\s+([A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9&._-]*"
-        r"(?:\s+[A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9&._-]*){0,3})",
-        text,
-    ):
-        if not _protected_entity_words(claim.group(1)) <= cited_words:
-            raise PolicyViolation("Employer name is not supported by cited facts")
+        r"(?:\s+[A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9&._-]*){0,3})"
+    )
+    for sentence in _evidence_sentences(paragraph["text"]):
+        for claim in employer.finditer(sentence):
+            name = claim.group(1).rstrip(".")
+            if _protected_entity_words(name) and not any(
+                re.search(
+                    rf"(?<!\w){re.escape(_evidence_text(name))}(?!\w)", _evidence_text(fact["text"])
+                )
+                for fact in facts
+            ):
+                raise ConfirmedEvidenceRequired("Employer name is not supported by a cited fact")
 
 
 def _check_cover_letter_header(draft: dict, normalized_title: str) -> None:
@@ -134,7 +197,7 @@ def validate_draft(draft: dict, context: dict) -> dict:
     facts = template.get("facts", [])
     if not facts or any(fact.get("confirmed") is False for fact in facts):
         raise PolicyViolation("Confirmed candidate facts are required")
-    fact_map = {fact["id"]: fact["text"] for fact in facts}
+    fact_map = {fact["id"]: fact for fact in facts}
     if len(fact_map) != len(facts):
         raise PolicyViolation("Duplicate fact identifiers")
     language = "en" if context.get("kind") == "cv" else context.get("language", "en")
@@ -169,8 +232,10 @@ def validate_draft(draft: dict, context: dict) -> dict:
             ids = paragraph["fact_ids"]
             if len(set(ids)) != len(ids) or not set(ids).issubset(fact_map):
                 raise PolicyViolation("Missing, duplicate or fabricated evidence references")
-            evidence = " ".join(fact_map[fact_id] for fact_id in ids)
-            _check_named_claims(paragraph, evidence)
+            cited = [fact_map[fact_id] for fact_id in ids]
+            evidence = " ".join(fact["text"] for fact in cited)
+            _check_protected_claims(paragraph, cited)
+            _check_named_claims(paragraph, cited)
             numeric = r"(?<![\w])\d+(?:[.,]\d+)?(?![\w])"
             if not set(re.findall(numeric, paragraph["text"])) <= set(
                 re.findall(numeric, evidence)

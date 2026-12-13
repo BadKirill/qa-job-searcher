@@ -14,16 +14,19 @@ from uuid import uuid4
 import uvicorn
 from fastapi import Body, Depends, FastAPI, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.concurrency import run_in_threadpool
 
 from qa_job_bot.account_routes import register_account_routes
 from qa_job_bot.accounts import Accounts, account_changes
+from qa_job_bot.auth_capacity import LoginAdmission
+from qa_job_bot.auth_proxy import auth_client_ip, validate_auth_socket
 from qa_job_bot.cv_match import assess_cv_match, prepare_cv_match
 from qa_job_bot.document_files import MAX_UPLOAD_BYTES, DocumentFileError, parse_template
 from qa_job_bot.document_policy import content_hash
+from qa_job_bot.event_stream import EventConnections, EventStream
 from qa_job_bot.form_validation import error_fields, field_error, validation_issue
 from qa_job_bot.maintenance import active as maintenance_active
 from qa_job_bot.matching import LEGACY_WEAK_MATCH_REASON
@@ -222,6 +225,8 @@ def create_app(
     settings: WebSettings | None = None,
     store: WebStore | PostgresStore | None = None,
     database: Database | None = None,
+    *,
+    trusted_auth_proxy: bool = False,
 ) -> FastAPI:
     settings = settings or WebSettings.from_env()
     if store is not None and database is not None:
@@ -256,6 +261,9 @@ def create_app(
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.store, app.state.security, app.state.settings = store, security, settings
     app.state.database, app.state.accounts = database, accounts
+    app.state.trusted_auth_proxy = trusted_auth_proxy
+    event_connections = EventConnections()
+    login_admission = LoginAdmission()
 
     @app.get("/health/live")
     def liveness():
@@ -440,23 +448,23 @@ def create_app(
             issued = accounts.setup(
                 data.token.strip(),
                 data.password,
-                request.client.host if request.client else "unknown",
+                auth_client_ip(request),
             )
             return session_response(request, issued)
         security.setup(data.token.strip(), data.password)
         return session_response(request)
 
     @app.post("/api/login")
-    def login(data: Login, request: Request):
+    async def login(data: Login, request: Request):
         if accounts:
             if not data.login.strip():
                 raise field_error("login", "Введите логин.")
-            issued = accounts.login(
-                data.login, data.password, request.client.host if request.client else "unknown"
-            )
-            return session_response(request, issued)
-        security.login(data.password, request.client.host if request.client else "unknown")
-        return session_response(request)
+            address = auth_client_ip(request)
+            async with login_admission.slot():
+                issued = await run_in_threadpool(accounts.login, data.login, data.password, address)
+            return await run_in_threadpool(session_response, request, issued)
+        await run_in_threadpool(security.login, data.password, auth_client_ip(request))
+        return await run_in_threadpool(session_response, request)
 
     @app.post("/api/logout")
     def logout(request: Request):
@@ -826,17 +834,19 @@ def create_app(
 
     @app.get("/api/events")
     async def events(request: Request, store: ScopedStore):
-        return StreamingResponse(
-            account_changes(request, accounts, request.cookies[COOKIE], store.user_id)
-            if accounts
-            else changes(request, security, request.cookies[COOKIE]),
-            media_type="text/event-stream",
-            headers={"X-Accel-Buffering": "no"},
-        )
+        token = request.cookies[COOKIE]
+        if accounts:
+            return EventStream(
+                account_changes(request, accounts, token, store.user_id),
+                event_connections,
+                store.user_id,
+            )
+        return EventStream(changes(request, security, token), event_connections, "owner")
 
     @app.get("/{path:path}")
     def frontend(path: str):
-        target = (settings.frontend_dir / (path or "index.html")).resolve()
+        public_page = f"{path}.html" if path in {"privacy", "terms", "security"} else path
+        target = (settings.frontend_dir / (public_page or "index.html")).resolve()
         if target.is_relative_to(settings.frontend_dir.resolve()) and target.is_file():
             return FileResponse(target)
         return JSONResponse({"detail": "Страница не найдена."}, status_code=404)
@@ -845,6 +855,16 @@ def create_app(
 
 
 def main() -> None:
+    auth_socket = os.getenv("WEB_UNIX_SOCKET")
+    if auth_socket:
+        validate_auth_socket(auth_socket)
+        uvicorn.run(
+            create_app(trusted_auth_proxy=True),
+            uds=auth_socket,
+            proxy_headers=False,
+            access_log=False,
+        )
+        return
     uvicorn.run(
         create_app(),
         host=os.getenv("WEB_HOST", "127.0.0.1"),

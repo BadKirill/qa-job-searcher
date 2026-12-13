@@ -16,6 +16,7 @@ from qa_job_bot.agent_result import response_metadata
 from qa_job_bot.config import Settings, load_boards, load_profile, load_telegram_channels
 from qa_job_bot.document_files import DocumentFileError, parse_template, render_documents
 from qa_job_bot.document_policy import (
+    ConfirmedEvidenceRequired,
     PolicyViolation,
     bind_visual_review,
     content_hash,
@@ -346,6 +347,15 @@ class Worker:
                 draft = validate_draft(generated, context)
             except PolicyViolation as error:
                 if attempt == 2:
+                    if isinstance(error, ConfirmedEvidenceRequired):
+                        self.transition(
+                            task,
+                            "needs_input",
+                            error="Сверьте работодателя, роль, даты и стаж в эталоне CV. "
+                            "Подтвердите точную формулировку в профиле "
+                            "на языке документа и запустите подготовку заново.",
+                        )
+                        return
                     raise
                 context["revision_feedback"] = [str(error)]
                 continue

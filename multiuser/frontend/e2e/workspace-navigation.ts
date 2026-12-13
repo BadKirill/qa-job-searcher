@@ -8,7 +8,7 @@ export async function chooseRussianGuestLocale(page: Page) {
 
 export async function clickWithRussianAccountLocale(page: Page, submit: Locator) {
   const signedIn = page.waitForResponse((response) =>
-    response.request().method() === "POST" && /\/api\/(login|setup|invitations\/accept)$/.test(response.url()),
+    response.request().method() === "POST" && /\/api\/(login|setup|invitations\/accept|password-resets\/accept)$/.test(response.url()),
   );
   await submit.click();
   const session = await signedIn;

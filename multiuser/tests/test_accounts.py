@@ -1,5 +1,7 @@
 import asyncio
 import json
+import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
@@ -10,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 
+from qa_job_bot import account_recovery
 from qa_job_bot import accounts as module
 from qa_job_bot import pg_schema as s
 from qa_job_bot.accounts import (
@@ -122,20 +125,36 @@ def test_invalid_invitation_identity_is_rejected(login, name):
     assert error.value.status == 422
 
 
-def test_account_and_ip_rate_limits_include_unknown_users_and_expire(accounts, monkeypatch):
+def test_login_pressure_tightens_each_source_without_locking_all_sources(accounts):
+    setup(accounts)
+    for index in range(module.LOGIN_LIMIT):
+        accounts.rate_limit("login", "admin", f"client-{index}")
+    for _ in range(module.LOGIN_LIMIT_UNDER_PRESSURE):
+        accounts.rate_limit("login", "admin", "limited-client")
+    with pytest.raises(StoreError) as error:
+        accounts.login("  ＡDMIN  ", PASSWORD, "limited-client")
+    assert error.value.status == 429
+    assert accounts.login("  ＡDMIN  ", PASSWORD, "separate-client")["user"]["login"] == "admin"
+    with pytest.raises(StoreError) as error:
+        accounts.login("admin", PASSWORD, "limited-client")
+    assert error.value.status == 429
+
+
+def test_account_and_source_rate_limits_include_unknown_users_and_expire(accounts, monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(module.time, "time", lambda: clock[0])
-    for index in range(10):
-        accounts.rate_limit("login", "missing", f"ip-{index}")
+    for _ in range(module.LOGIN_LIMIT):
+        accounts.rate_limit("login", "missing", "limited-client")
     with pytest.raises(StoreError) as error:
-        accounts.rate_limit("login", "missing", "another-ip")
+        accounts.rate_limit("login", "missing", "limited-client")
     assert error.value.status == 429
-    for index in range(60):
+    accounts.rate_limit("login", "missing", "separate-client")
+    for index in range(module.SOURCE_LIMIT):
         accounts.rate_limit("login", f"other-{index}", "shared-ip")
     with pytest.raises(StoreError) as error:
         accounts.rate_limit("login", "new-identity", "shared-ip")
     assert error.value.status == 429
-    clock[0] += 900
+    clock[0] += module.WINDOW
     accounts.rate_limit("login", "missing", "shared-ip")
     with accounts.database.engine.connect() as connection:
         rows = connection.execute(select(s.auth_attempts)).mappings().all()
@@ -144,6 +163,29 @@ def test_account_and_ip_rate_limits_include_unknown_users_and_expire(accounts, m
             and rows[0]["ip_hash"] != "shared-ip"
             and rows[0]["key_hash"] != "missing"
         )
+
+
+def test_login_verification_capacity_does_not_consume_attempts(accounts, monkeypatch):
+    setup(accounts)
+    slots = module.BoundedSemaphore(1)
+    monkeypatch.setattr(module, "LOGIN_CHECK_SLOTS", slots)
+    with slots, pytest.raises(StoreError) as error:
+        accounts.login("admin", PASSWORD, "client")
+    assert error.value.status == 503
+    with accounts.database.transaction() as connection:
+        count = connection.execute(select(func.count()).select_from(s.auth_attempts)).scalar_one()
+        assert count == 1
+    assert accounts.login("admin", PASSWORD, "client")["user"]["login"] == "admin"
+
+
+def test_invalid_recovery_token_is_rejected_before_password_hashing(accounts, monkeypatch):
+    def cannot_hash(password):
+        pytest.fail("An invalid access token cannot reach password hashing")
+
+    monkeypatch.setattr(module, "password_hash", cannot_hash)
+    with pytest.raises(StoreError) as error:
+        accounts.redeem("reset", "unknown-token", PASSWORD, "client")
+    assert error.value.status == 403
 
 
 def test_invitation_acceptance_is_atomic_under_concurrent_replay(accounts):
@@ -199,7 +241,8 @@ def test_password_changes_and_resets_revoke_sessions_and_old_links(accounts):
     with pytest.raises(StoreError):
         accounts.redeem("reset", reset["token"], PASSWORD, "ip")
     reset = accounts.issue_access(admin, user.id, "reset")
-    assert accounts.redeem("reset", reset["token"], PASSWORD, "ip") is None
+    recovered = accounts.redeem("reset", reset["token"], PASSWORD, "ip")
+    assert accounts.session(recovered["token"])["user"] == user
     assert accounts.session(issued["token"]) is None
     with pytest.raises(StoreError):
         accounts.redeem("reset", reset["token"], PASSWORD, "ip")
@@ -377,19 +420,125 @@ def test_api_login_me_rotation_password_revoke_and_csrf(api_world):
     assert "SameSite=strict" in logged.headers["set-cookie"]
     other.headers["x-csrf-token"] = logged.json()["csrf_token"]
     reset = admin.post(f"/api/admin/users/{member_id}/password-resets").json()
-    assert (
-        other.post(
-            "/api/password-resets/accept", json={"token": reset["token"], "password": PASSWORD}
-        ).status_code
-        == 200
+    old_cookie = other.cookies.get("qa_session")
+    recovered = other.post(
+        "/api/password-resets/accept", json={"token": reset["token"], "password": PASSWORD}
     )
-    assert other.get("/api/me").status_code == 401
+    assert recovered.status_code == 200
+    assert recovered.json()["authenticated"] is True
+    assert other.get("/api/me").json()["id"] == member_id
+    assert other.cookies.get("qa_session") != old_cookie
+    assert app.state.accounts.session(old_cookie) is None
     assert (
         other.post(
             "/api/password-resets/accept", json={"token": reset["token"], "password": PASSWORD}
         ).status_code
         == 403
     )
+
+
+def test_password_recovery_stays_available_when_login_source_is_throttled(api_world, monkeypatch):
+    admin, other, _, _, member_id = api_world
+    monkeypatch.setattr(module, "SOURCE_LIMIT", 2)
+    reset = admin.post(f"/api/admin/users/{member_id}/password-resets").json()
+    data = {"login": "member", "password": "wrong"}
+    for _ in range(2):
+        assert other.post("/api/login", json=data).status_code == 401
+    assert other.post("/api/login", json={**data, "password": PASSWORD}).status_code == 429
+    recovered = other.post(
+        "/api/password-resets/accept", json={"token": reset["token"], "password": NEW_PASSWORD}
+    )
+    assert recovered.status_code == 200
+    assert recovered.json()["user"]["id"] == member_id
+    assert other.get("/api/me").json()["id"] == member_id
+
+
+@pytest.mark.parametrize("input_tty,output_tty", [(False, True), (True, False)])
+def test_operator_recovery_requires_an_interactive_terminal(
+    monkeypatch, capsys, input_tty, output_tty
+):
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: input_tty)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: output_tty)
+    monkeypatch.setattr(account_recovery.Database, "from_env", lambda: pytest.fail("DB access"))
+    assert account_recovery.main(["--login", "admin"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "приватном интерактивном терминале" in captured.err
+
+
+def test_operator_recovery_does_not_print_database_errors(monkeypatch, capsys):
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    assert account_recovery.main(["--login", "admin"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.strip() == "Не удалось открыть базу данных для восстановления."
+
+
+def test_operator_cannot_issue_recovery_for_ineligible_accounts(accounts):
+    with pytest.raises(StoreError) as error:
+        Accounts.issue_operator_reset(accounts.database, "admin")
+    assert error.value.status == 404
+    admin, _ = setup(accounts)
+    user, _ = member(accounts, admin)
+    with accounts.database.transaction() as connection:
+        connection.execute(update(s.users).where(s.users.c.id == admin.id).values(disabled=True))
+    for login in ("admin", user.login, "missing"):
+        with pytest.raises(StoreError) as error:
+            Accounts.issue_operator_reset(accounts.database, login)
+        assert error.value.status == 404
+    with accounts.database.transaction() as connection:
+        assert connection.execute(select(s.password_resets)).first() is None
+
+
+def test_operator_recovery_requires_the_current_schema(accounts, monkeypatch):
+    monkeypatch.setattr(accounts.database, "revision", lambda: None)
+    with pytest.raises(StoreError) as error:
+        Accounts.issue_operator_reset(accounts.database, "admin")
+    assert error.value.status == 503
+
+
+def test_signed_out_owner_recovers_with_private_operator_link(accounts, monkeypatch, capsys):
+    admin, initial = setup(accounts)
+    old_reset = accounts.issue_access(admin, admin.id, "reset")
+    database = accounts.database
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("DATABASE_URL", database.engine.url.render_as_string(hide_password=False))
+    monkeypatch.setenv("DATABASE_SCHEMA", database.schema)
+    app = create_app(
+        WebSettings(accounts.settings.data_dir, ("http://testserver",)), database=database
+    )
+    with TestClient(app, headers={"origin": "http://testserver"}) as client:
+        assert client.get("/api/session").json()["authenticated"] is False
+        assert account_recovery.main(["--login", "missing"]) == 1
+        rejected = capsys.readouterr()
+        assert rejected.out == ""
+        assert rejected.err.strip() == "Активный администратор с таким логином не найден."
+        assert account_recovery.main(["--login", "  ＡDMIN  "]) == 0
+        captured = capsys.readouterr()
+        assert captured.err == ""
+        assert captured.out.startswith("/#reset=")
+        token = captured.out.strip().split("=", 1)[1]
+        with database.transaction() as connection:
+            reset = (
+                connection.execute(
+                    select(s.password_resets).where(s.password_resets.c.revoked_at.is_(None))
+                )
+                .mappings()
+                .one()
+            )
+        assert reset["token_hash"] == token_hash(token)
+        assert reset["created_by_id"] is None
+        assert reset["expires_at"] == pytest.approx(time.time() + module.PASSWORD_RESET_TTL, abs=5)
+        payload = {"token": old_reset["token"], "password": NEW_PASSWORD}
+        assert client.post("/api/password-resets/accept", json=payload).status_code == 403
+        payload["token"] = token
+        assert client.post("/api/password-resets/accept", json=payload).status_code == 200
+        assert client.get("/api/me").json()["id"] == admin.id
+        assert client.post("/api/password-resets/accept", json=payload).status_code == 403
+        assert accounts.session(initial["token"]) is None
 
 
 def test_admin_api_no_secrets_reissue_revoke_disable_and_forgery(api_world):

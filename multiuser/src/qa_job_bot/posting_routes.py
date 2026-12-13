@@ -1,10 +1,13 @@
+import asyncio
 import re
+from threading import BoundedSemaphore
 from typing import Annotated
 from urllib.parse import urlunsplit
 
 import httpx
 from fastapi import Request
 from pydantic import Field
+from starlette.concurrency import run_in_threadpool
 
 from qa_job_bot.account_routes import InterfaceLocale
 from qa_job_bot.form_validation import field_error
@@ -13,6 +16,7 @@ from qa_job_bot.openai_transport import OpenAITransportError, RateLimited
 from qa_job_bot.posting_details import (
     MAX_DESCRIPTION,
     MIN_DESCRIPTION,
+    check_result,
     description_text,
     fetch_public_posting,
 )
@@ -23,6 +27,9 @@ from qa_job_bot.search_models import StrictInput
 from qa_job_bot.source_http import SourceClient
 from qa_job_bot.source_links import https_parts, posting_link
 from qa_job_bot.web_store import StoreError
+
+POSTING_PREVIEW_TIMEOUT = 6
+POSTING_PREVIEW_SLOTS = 4
 
 
 class PostingPreview(StrictInput):
@@ -175,6 +182,8 @@ def source_factory(request):
 
 
 def register_posting_routes(app):
+    preview_slots = BoundedSemaphore(POSTING_PREVIEW_SLOTS)
+
     @app.post("/api/manual-jobs/preview")
     async def preview_job(data: PostingPreview, request: Request, store: PersonalStore):
         url = data.url.strip()
@@ -186,10 +195,20 @@ def register_posting_routes(app):
                 https_parts(url)
             except ValueError as error:
                 raise field_error("url", str(error)) from None
-        store.reserve_posting_preview()
         if text:
+            await run_in_threadpool(store.reserve_posting_preview)
             return {"posting": None, "job": {**pasted_posting(text), "url": url}}
-        result = await fetch_public_posting(url, source_factory(request))
+        if not preview_slots.acquire(blocking=False):
+            result = check_result("unconfirmed", "Проверка ссылок временно занята.", url)
+            return {"posting": result.public_status(), "job": result.job}
+        try:
+            await run_in_threadpool(store.reserve_posting_preview)
+            async with asyncio.timeout(POSTING_PREVIEW_TIMEOUT):
+                result = await fetch_public_posting(url, source_factory(request))
+        except TimeoutError:
+            result = check_result("unconfirmed", "Страница объявления слишком долго отвечала.", url)
+        finally:
+            preview_slots.release()
         return {"posting": result.public_status(), "job": result.job}
 
     @app.post("/api/manual-jobs", status_code=201)

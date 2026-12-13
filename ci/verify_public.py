@@ -15,7 +15,15 @@ def check(host, path, expected):
 
 
 def main():
-    checks = [("/", 200), ("/api/session", 200)]
+    public_pages = (
+        "/",
+        "/api/session",
+        "/privacy",
+        "/terms",
+        "/security",
+        "/.well-known/security.txt",
+    )
+    checks = [(path, 200) for path in public_pages]
     checks += [
         (path, 401)
         for path in (

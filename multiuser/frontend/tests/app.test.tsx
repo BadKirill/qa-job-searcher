@@ -235,6 +235,35 @@ it("reports event disconnection and resynchronizes on reconnect, messages and fa
   vi.useRealTimers();
 });
 
+it("reopens a closed event stream on the polling tick and stops reconnecting on unmount", async () => {
+  server();
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const { unmount } = render(<App />);
+  try {
+    await screen.findByText(/11 вакансий/);
+    const initial = TestEvents.latest;
+    act(() => initial.onerror?.());
+    act(() => vi.advanceTimersByTime(30000));
+    expect(TestEvents.latest).toBe(initial);
+    expect(screen.getByText(/Связь с обновлениями потеряна/)).toBeVisible();
+
+    initial.readyState = TestEvents.CLOSED;
+    act(() => vi.advanceTimersByTime(30000));
+    const connected = TestEvents.latest;
+    expect(connected).not.toBe(initial);
+    act(() => connected.onopen?.());
+    expect(screen.queryByText(/Связь с обновлениями потеряна/)).not.toBeInTheDocument();
+
+    connected.readyState = TestEvents.CLOSED;
+    unmount();
+    act(() => vi.advanceTimersByTime(30000));
+    expect(connected.close).toHaveBeenCalledOnce();
+    expect(TestEvents.latest).toBe(connected);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("shows profile failures, retries and supports logout failure then success", async () => {
   const backend = server();
   backend.failures.push({

@@ -1,21 +1,48 @@
+{
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+			}
+		}
+	}
+	servers {
+		strict_sni_host on
+	}
+}
+
+(getcareer_origin_auth) {
+	tls {
+		client_auth {
+			mode require_and_verify
+			trust_pool file /etc/caddy/getcareer-origin-ca.pem
+		}
+	}
+}
+
 getcareer.app {
-    encode zstd gzip
-    header {
-        Strict-Transport-Security "max-age=31536000; includeSubDomains"
-        -Server
-    }
-    @internal path /health/* /docs /docs/* /redoc /openapi.json /metrics /debug /debug/* /.env /.git* /api/setup
-    respond @internal 404
-    reverse_proxy 127.0.0.1:8000 {
-        flush_interval -1
-    }
+	import getcareer_origin_auth
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	@internal path /health/* /docs /docs/* /redoc /openapi.json /metrics /debug /debug/* /.env /.git* /api/setup
+	respond @internal 404
+	reverse_proxy unix//var/lib/getcareer-proxy/api.sock {
+		header_up Host {http.request.hostport}
+		header_up X-GetCareer-Client-IP {http.request.header.CF-Connecting-IP}
+	}
 }
 
 www.getcareer.app {
-    redir https://getcareer.app{uri} permanent
+	import getcareer_origin_auth
+	redir https://getcareer.app{uri} permanent
 }
 
 api.getcareer.app {
-    header -Server
-    respond 404
+	import getcareer_origin_auth
+	header -Server
+	respond 404
 }

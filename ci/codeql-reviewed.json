@@ -2,13 +2,13 @@
   {
     "rule_id": "py/overly-permissive-file",
     "filename": "ci/deploy.py",
-    "line": 250,
+    "line": 252,
     "files": {
-      "ci/deploy.py": "ae21c5b0cc336e1f3bdd265c2b1720c525b740bb77eca381d7ea9fcc3b5e8b4b",
-      "infra/aws/Caddyfile": "bda29066994c19fba89a5c7aee92782aef9cf7236ba625d202e709e6981477a0",
+      "ci/deploy.py": "a910fa7e88f80a0f274705413c42cfa7224b181ac17be307416b66401aa2e995",
+      "infra/aws/Caddyfile": "a7866d4ab8063eaa98df601bff78ebb68c74c00b2d12e4a0af57b03ba26f4372",
       "ci/image_identity.py": "b56ae29da1f83352f103c30338bbc518f239722e7ed6cceb1be5042559b37d58"
     },
     "expires": "2027-02-01",
-    "reason": "Caddy must read its public routing configuration as an unprivileged service. The file is root:caddy 0640, never writable by caddy or readable by others. The exact reviewed Caddyfile contains only public hostname/routing/header rules, no keys, credentials or private data. Both complete file hashes and the exact finding location must match."
+    "reason": "Caddy must read its public routing configuration as an unprivileged service. The file is root:caddy 0640, never writable by caddy or readable by others. The exact reviewed Caddyfile contains public hostname, routing, header, log filtering and TLS client verification rules with a path to the public CA. It contains no keys, credentials or private data. All complete file hashes and the exact finding location must match."
   }
 ]
