@@ -1,0 +1,5 @@
+Contact: https://github.com/BadKirill/qa-job-searcher/security/advisories/new
+Expires: 2027-06-13T00:00:00Z
+Preferred-Languages: ru, en
+Canonical: https://getcareer.app/.well-known/security.txt
+Policy: https://getcareer.app/security

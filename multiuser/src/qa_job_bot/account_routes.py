@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from qa_job_bot.accounts import CurrentUser
+from qa_job_bot.auth_proxy import auth_client_ip
 from qa_job_bot.preferences_routes import PersonalStore
 from qa_job_bot.web_store import StoreError
 
@@ -102,23 +103,13 @@ def register_account_routes(app, accounts, session_response, cookie):
 
     @app.post("/api/invitations/accept")
     def accept(data: TokenPassword, request: Request):
-        issued = accounts.redeem(
-            "invite",
-            data.token,
-            data.password,
-            request.client.host if request.client else "unknown",
-        )
+        issued = accounts.redeem("invite", data.token, data.password, auth_client_ip(request))
         return session_response(request, issued)
 
     @app.post("/api/password-resets/accept")
     def reset(data: TokenPassword, request: Request):
-        accounts.redeem(
-            "reset", data.token, data.password, request.client.host if request.client else "unknown"
-        )
-        accounts.logout(request.cookies.get(cookie, ""))
-        response = JSONResponse({"authenticated": False})
-        response.delete_cookie(cookie)
-        return response
+        issued = accounts.redeem("reset", data.token, data.password, auth_client_ip(request))
+        return session_response(request, issued)
 
     @app.get("/api/admin/users")
     def users(user: User):

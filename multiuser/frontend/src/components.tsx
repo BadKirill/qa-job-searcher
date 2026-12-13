@@ -14,6 +14,18 @@ export function Brand() {
   );
 }
 
+export function PublicInformationLinks() {
+  const { locale, t } = useLocale();
+  const suffix = locale === "ru" ? "-ru.html" : "";
+  return (
+    <nav className="public-page-links small" aria-label={t("О сервисе")}>
+      <a href={`/privacy${suffix}`}>{t("Конфиденциальность")}</a>
+      <a href={`/terms${suffix}`}>{t("Условия пилота")}</a>
+      <a href={`/security${suffix}`}>{t("Безопасность")}</a>
+    </nav>
+  );
+}
+
 export function formatCreatedAt(value: string, locale: Locale = "ru") {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return translate(locale, "Время создания неизвестно");

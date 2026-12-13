@@ -10,6 +10,17 @@
     "api": {
       "image": "job-searcher-runtime:aws",
       "pull_policy": "never",
+      "environment": {
+        "WEB_UNIX_SOCKET": "/var/lib/getcareer-proxy/api.sock"
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/var/lib/getcareer-proxy",
+          "target": "/var/lib/getcareer-proxy",
+          "bind": {"create_host_path": false}
+        }
+      ],
       "healthcheck": {
         "timeout": "30s",
         "interval": "60s"

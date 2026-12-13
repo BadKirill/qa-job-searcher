@@ -3,6 +3,7 @@ import copy
 import pytest
 
 from qa_job_bot.document_policy import (
+    ConfirmedEvidenceRequired,
     PolicyViolation,
     bind_visual_review,
     canonical_text,
@@ -97,6 +98,22 @@ def test_employer_name_cannot_be_substituted_with_valid_fact_id():
     assert validate_draft(document, source)["sections"][0]["paragraphs"][0]["text"] == (
         "Alex worked at Acme as QA Engineer."
     )
+
+
+def test_employer_check_stops_at_sentence_boundary_and_software_version_is_not_a_date():
+    source = context()
+    source["template"]["facts"] = [
+        {"id": "employer", "text": "Alex worked at Acme."},
+        {"id": "tool", "text": "Tools used include SQL Server 2022."},
+    ]
+    document = draft()
+    document["sections"][0]["paragraphs"] = [
+        {
+            "text": "I worked at Acme. SQL Server 2022 was among my tools.",
+            "fact_ids": ["employer", "tool"],
+        }
+    ]
+    assert validate_draft(document, source) == document
 
 
 def test_role_line_and_confirmed_identity_are_immutable():
@@ -291,7 +308,9 @@ def test_paragraph_roles_are_validated_and_legacy_hashes_preserved():
     paragraph["kind"] = "body"
     assert content_hash(validate_draft(document, context())) == content_hash(draft())
     paragraph["kind"] = "entry"
-    assert validate_draft(document, context())["sections"][0]["paragraphs"][0]["kind"] == "entry"
+    source = context()
+    source["template"]["facts"][0]["text"] = paragraph["text"]
+    assert validate_draft(document, source)["sections"][0]["paragraphs"][0]["kind"] == "entry"
     paragraph["kind"] = "script"
     with pytest.raises(PolicyViolation):
         validate_draft(document, context())
@@ -313,3 +332,44 @@ def test_long_experience_section_keeps_all_entries_with_bounded_size():
     document["sections"][0]["paragraphs"].append(copy.deepcopy(paragraph))
     with pytest.raises(PolicyViolation, match="structure"):
         validate_draft(document, context())
+
+
+def test_employment_heading_uses_one_fact_of_the_right_kind():
+    source = context()
+    source["template"]["facts"] = [
+        {"id": "employer", "kind": "entry", "text": "Acme · 2020–2023"},
+        {"id": "other", "kind": "entry", "text": "Globex · 2023–2025"},
+        {"id": "role", "kind": "role", "text": "QA Engineer"},
+    ]
+    document = draft()
+    paragraph = {"text": "Acme  ·  2020-2023", "fact_ids": ["employer"], "kind": "entry"}
+    document["sections"][0]["paragraphs"] = [paragraph]
+    assert validate_draft(document, source)["sections"][0]["paragraphs"] == [paragraph]
+    paragraph.update(text="Acme · 2023–2025", fact_ids=["employer", "other"])
+    with pytest.raises(ConfirmedEvidenceRequired, match="one matching"):
+        validate_draft(document, source)
+    paragraph.update(text="QA Engineer", fact_ids=["role"])
+    with pytest.raises(ConfirmedEvidenceRequired, match="one matching"):
+        validate_draft(document, source)
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "I developed APIs for 3 years.",
+        "I tested APIs for more than three years.",
+        "I tested APIs through 2020.",
+    ],
+)
+def test_duration_and_date_stay_with_their_confirmed_activity(claim):
+    source = context()
+    source["template"]["facts"][0]["text"] = (
+        "I tested APIs for 3 years. I took a security course in 2020."
+    )
+    document = draft()
+    paragraph = document["sections"][0]["paragraphs"][0]
+    paragraph["text"] = "• I tested APIs for 3 years."
+    assert validate_draft(document, source) == document
+    paragraph["text"] = claim
+    with pytest.raises(ConfirmedEvidenceRequired, match="confirmed wording"):
+        validate_draft(document, source)

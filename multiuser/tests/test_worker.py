@@ -430,7 +430,9 @@ async def test_local_draft_rejection_is_regenerated_before_review(worker: Worker
     assert worker.store.task(task["id"])["status"] == "ready"
     assert worker.gateway.generate.await_count == 2
     assert worker.gateway.review.await_count == 1
-    assert contexts[1]["revision_feedback"] == ["Document contains unsupported numbers or dates"]
+    assert contexts[1]["revision_feedback"] == [
+        "Employment dates and duration must retain their confirmed wording and context."
+    ]
 
 
 async def test_unconfirmed_employer_never_reaches_reviewer_or_download(worker: Worker) -> None:
@@ -443,7 +445,8 @@ async def test_unconfirmed_employer_never_reaches_reviewer_or_download(worker: W
     worker.gateway.generate.side_effect = None
     await worker.once()
     result = worker.store.task(task["id"])
-    assert result["status"] == "blocked"
+    assert result["status"] == "needs_input"
+    assert "Подтвердите точную формулировку в профиле" in result["error"]
     assert result["artifacts"] == []
     assert worker.gateway.generate.await_count == 3
     worker.gateway.review.assert_not_awaited()

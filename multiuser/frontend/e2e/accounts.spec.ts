@@ -10,6 +10,58 @@ import { expectLayoutIntegrity, expectSearchResultsOrder, expectStableControls, 
 const origin = "http://127.0.0.1:8014";
 const password = "accounts-synthetic-password";
 
+test("privacy, pilot terms and security contact are available before sign-in", async ({ page }) => {
+  await page.goto(origin);
+  await page.getByRole("link", { name: "Privacy" }).click();
+  await expect(page.getByRole("heading", { name: "Privacy", exact: true })).toBeVisible();
+  await expect(page.getByText(/OpenAI receives the summary text. This also applies to manually entered postings/)).toBeVisible();
+  await page.getByRole("link", { name: "Русский" }).click();
+  await expect(page.getByRole("heading", { name: "Конфиденциальность", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "English" }).click();
+  await page.getByRole("link", { name: "Pilot terms" }).click();
+  await expect(page.getByRole("heading", { name: "Pilot terms", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Security", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Report a vulnerability" })).toBeVisible();
+  const contact = await page.getByRole("link", { name: "private report on GitHub" }).getAttribute("href");
+  expect(contact).toContain("/security/advisories/new");
+  const policy = await page.request.get(`${origin}/.well-known/security.txt`);
+  expect(policy.status()).toBe(200);
+  expect(policy.headers()["content-type"]).toMatch(/^text\/plain\b/);
+  expect(await policy.text()).toContain(`Contact: ${contact}`);
+  expect(await (await page.request.get(`${origin}/api/session`)).json()).toMatchObject({ authenticated: false });
+});
+
+test("an extra workspace tab restores live updates after an earlier tab closes", async ({ page, context }) => {
+  const eventsUrl = `${origin}/api/events`;
+  await signIn(page);
+  const first = page.waitForResponse(eventsUrl);
+  await page.reload();
+  expect((await first).status()).toBe(200);
+
+  const tabs = await Promise.all(Array.from({ length: 3 }, () => context.newPage()));
+  await Promise.all(tabs.map(async (tab) => {
+    const ready = tab.waitForResponse(eventsUrl);
+    await tab.goto(origin);
+    expect((await ready).status()).toBe(200);
+  }));
+
+  const extra = await context.newPage();
+  await extra.clock.install();
+  const full = extra.waitForResponse(eventsUrl);
+  await extra.goto(origin);
+  expect((await full).status()).toBe(429);
+  const status = extra.getByText(/Связь с обновлениями потеряна/);
+  await expect(status).toBeVisible();
+
+  await tabs[0].close();
+  await expect(async () => {
+    const resumed = extra.waitForResponse(eventsUrl, { timeout: 3000 });
+    await extra.clock.fastForward(30000);
+    expect((await resumed).status()).toBe(200);
+  }).toPass({ timeout: 10000 });
+  await expect(status).toHaveCount(0);
+});
+
 test("administrator inspects live operational counts while members cannot open diagnostics", async ({
   page,
   browser,
@@ -767,12 +819,8 @@ test("password changes, reset links and administrator disable terminate live ses
     };
     await second.goto(`${origin}/#reset=${access.token}`);
     await second.getByLabel("Пароль", { exact: true }).fill(password);
-    await second
-      .getByRole("button", { name: "Сохранить новый пароль" })
-      .click();
-    await expect(
-      second.getByRole("button", { name: "Войти", exact: true }),
-    ).toBeVisible();
+    await clickWithRussianAccountLocale(second, second.getByRole("button", { name: "Сохранить новый пароль" }));
+    await expect(second.getByLabel("Текущий пользователь")).toHaveText("browser-recovery");
     await expect(member.getByLabel("Логин", { exact: true })).toBeVisible();
     await signIn(member, "browser-recovery");
     const disabled = await page.request.patch(
@@ -1730,12 +1778,9 @@ test("access links leave URLs before slow startup, can be cancelled and recover 
     await member
       .getByLabel("Пароль", { exact: true })
       .fill(password + "-recovered");
-    await member
-      .getByRole("button", { name: "Сохранить новый пароль", exact: true })
-      .click();
-    await expect(
-      member.getByText("Пароль обновлён. Войдите с новым паролем."),
-    ).toBeVisible();
+    await clickWithRussianAccountLocale(member, member.getByRole("button", { name: "Сохранить новый пароль", exact: true }));
+    await expect(member.getByLabel("Текущий пользователь")).toHaveText("stage8-access");
+    await openWorkspacePage(member, "Выйти из аккаунта");
     await member.getByLabel("Логин", { exact: true }).fill("stage8-access");
     await member.getByLabel("Пароль", { exact: true }).fill(password);
     await member.getByRole("button", { name: "Войти", exact: true }).click();

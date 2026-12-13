@@ -353,6 +353,25 @@ test("conflicting template activation preserves the newest confirmed version", a
   await other.close();
 });
 
+test("unconfirmed employment duration requires a confirmed fact before download", async ({ page }) => {
+  await signIn(page);
+  await openWorkspacePage(page, "Эталон CV");
+  await page.getByLabel("Файл эталонного CV").setInputFiles(cvPath);
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Сохранить эталон", exact: true }).click();
+  await expect(page.getByText("Эталон сохранён.", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Вакансии", exact: false }).click();
+  const card = page.getByRole("article", { name: "Senior QA Engineer 08", exact: true });
+  await card.getByRole("button", { name: "Сделать CV", exact: true }).click();
+  await expect(card.getByText("Нужны данные", { exact: true })).toBeVisible();
+  await expect(card.getByText(/Подтвердите точную формулировку в профиле/)).toBeVisible();
+  await expect(card.getByRole("link", { name: /Скачать|Просмотреть PDF/ })).toHaveCount(0);
+  const tasks = await (await page.request.get("/api/tasks")).json();
+  const task = tasks.items.find((item: { status: string }) => item.status === "needs_input");
+  expect(task.artifacts).toEqual([]);
+  expect((await page.request.get(`/api/tasks/${task.id}/document-preview`)).status()).toBe(404);
+});
+
 test("cancellation survives a late worker response and refresh preserves state", async ({
   page,
 }) => {

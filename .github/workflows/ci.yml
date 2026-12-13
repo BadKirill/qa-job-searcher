@@ -175,7 +175,9 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
   deploy:
     name: Deploy production
-    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    if: >-
+      github.ref == 'refs/heads/master' && github.event_name != 'pull_request' &&
+      vars.GETCAREER_ORIGIN_CUTOVER_READY == 'true'
     needs: [gate]
     runs-on: ubuntu-24.04
     timeout-minutes: 35

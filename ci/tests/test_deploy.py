@@ -124,7 +124,7 @@ def test_prepare_rejects_symlink_to_external_release_directory(runtime, tmp_path
     assert archive.read_bytes() == b"keep"
 
 
-@pytest.mark.parametrize("failure", [None, "drain", "up", "health", "rollback", "schema"])
+@pytest.mark.parametrize("failure", [None, "drain", "up", "health", "edge", "rollback", "schema"])
 def test_activation_rollback_preserves_database_and_private_files(runtime, monkeypatch, failure):
     release = runtime / ".runtime/candidate"
     release.mkdir()
@@ -160,6 +160,13 @@ def test_activation_rollback_preserves_database_and_private_files(runtime, monke
 
     monkeypatch.setattr(deploy, "wait_until_healthy", wait)
     monkeypatch.setattr(deploy, "ready", lambda: calls.append(("readiness",)))
+
+    def public_readiness():
+        calls.append(("edge",))
+        if failure == "edge" and calls.count(("edge",)) == 1:
+            raise RuntimeError("public HTTPS failed for candidate")
+
+    monkeypatch.setattr(deploy, "ready_at_edge", public_readiness)
     revisions = iter(["0007", "0008" if failure == "schema" else "0007"])
     monkeypatch.setattr(deploy, "revision", lambda: next(revisions))
     if failure:
@@ -180,11 +187,15 @@ def test_activation_rollback_preserves_database_and_private_files(runtime, monke
                 assert "activate runtime failed" in str(error.value.__context__)
                 assert ("readiness",) not in calls
             else:
-                assert calls[-1] == ("readiness",)
+                assert calls[-2:] == [("readiness",), ("edge",)]
+                if failure == "edge":
+                    assert calls.count(("edge",)) == 2
+                    assert "public HTTPS failed for candidate" in str(error.value)
     else:
         deploy.activate(release)
         assert (runtime / "compose.aws.json").read_text().startswith("new-")
-        assert ("health", "activate") in calls and calls[-1] == ("readiness",)
+        assert ("health", "activate") in calls
+        assert calls[-2:] == [("readiness",), ("edge",)]
     assert (runtime / ".runtime/runtime.env").read_text() == "WEB_ORIGINS=https://getcareer.app\n"
     assert all("restore" not in args and "--volumes" not in args for args in calls)
     assert all("--wait" not in args for args in calls)
@@ -416,22 +427,56 @@ def test_shared_deploy_lock_waits_without_releasing_the_backup_lock(
     assert elapsed == (3 if release_lock else 5)
 
 
-@pytest.mark.parametrize("status", [200, 503])
-def test_internal_readiness_uses_exact_allowed_host(runtime, monkeypatch, status):
+@pytest.mark.parametrize("healthy", [True, False])
+def test_internal_readiness_uses_the_runtime_health_command(monkeypatch, healthy):
     calls = []
-    connection = SimpleNamespace(
-        request=lambda *args, **kwargs: calls.append((args, kwargs)),
-        getresponse=lambda: SimpleNamespace(status=status),
-        close=lambda: calls.append("closed"),
-    )
-    monkeypatch.setattr(deploy.http.client, "HTTPConnection", lambda *args, **kwargs: connection)
-    if status == 200:
+
+    def dc(*arguments, **options):
+        calls.append((arguments, options))
+        if not healthy:
+            raise subprocess.CalledProcessError(1, arguments)
+
+    monkeypatch.setattr(deploy, "dc", dc)
+    if healthy:
         deploy.ready()
     else:
-        with pytest.raises(RuntimeError):
+        with pytest.raises(subprocess.CalledProcessError):
             deploy.ready()
-    assert calls[0][1]["headers"] == {"Host": "getcareer.app"}
-    assert calls[-1] == "closed"
+    assert calls == [
+        (("exec", "-T", "api", "python", "-m", "qa_job_bot.operations", "api"), {"timeout": 20})
+    ]
+
+
+@pytest.mark.parametrize("statuses", [[200], [None, 502, 200], [502, 503, 525]])
+def test_edge_readiness_retries_origin_failures(monkeypatch, statuses):
+    requests, closed, delays = [], [], []
+    pending = iter(statuses)
+
+    def connect(host, *, timeout):
+        assert (host, timeout) == ("getcareer.app", 5)
+        status = next(pending)
+
+        def receive():
+            if status is None:
+                raise OSError("edge unavailable")
+            return SimpleNamespace(status=status)
+
+        return SimpleNamespace(
+            request=lambda *args: requests.append(args),
+            getresponse=receive,
+            close=lambda: closed.append(status),
+        )
+
+    monkeypatch.setattr(deploy.http.client, "HTTPSConnection", connect)
+    monkeypatch.setattr(deploy.time, "sleep", delays.append)
+    if statuses[-1] == 200:
+        deploy.ready_at_edge()
+    else:
+        with pytest.raises(RuntimeError, match="Public HTTPS readiness failed"):
+            deploy.ready_at_edge()
+    assert requests == [("GET", "/api/session")] * len(statuses)
+    assert closed == statuses
+    assert delays == [2] * (len(statuses) - 1)
 
 
 def test_configuration_replacement_limits_read_access(runtime, monkeypatch):

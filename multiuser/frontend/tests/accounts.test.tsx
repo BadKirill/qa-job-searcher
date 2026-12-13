@@ -132,6 +132,7 @@ it("requires a login in shared mode and sends it with the password", async () =>
   const backend = accountServer();
   const onLogin = vi.fn();
   render(<Login session={session} onLogin={onLogin} />);
+  expect(screen.getByText(/Она работает и при ограничении входа по паролю/)).toBeVisible();
   await userEvent.type(
     screen.getByLabelText("Логин", { exact: true }),
     "member",
@@ -394,13 +395,14 @@ it("opens new recovery links during same-page navigation and replaces previous t
   vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
     if (url === "/api/password-resets/accept") {
       submitted.push(JSON.parse(options.body as string));
-      return new Response(
-        JSON.stringify({
-          authenticated: false,
-          setup_required: false,
-          account_mode: true,
-        }),
-      );
+      backend.state.session = {
+        authenticated: true,
+        setup_required: false,
+        account_mode: true,
+        csrf_token: "recovery-csrf",
+        user,
+      };
+      return new Response(JSON.stringify(backend.state.session));
     }
     return original(url, options);
   });
@@ -423,7 +425,8 @@ it("opens new recovery links during same-page navigation and replaces previous t
     screen.getByRole("button", { name: "Сохранить новый пароль" }),
   );
   expect(submitted).toEqual([{ token: "new-token", password }]);
-  expect(await screen.findByLabelText("Логин", { exact: true })).toBeVisible();
+  await screen.findByLabelText("Account menu · Member");
+  expect(screen.getByLabelText("Signed-in user")).toHaveTextContent("Member");
   expect(window.location.hash).toBe("");
 });
 

@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 import time
-import urllib.parse
+from contextlib import closing
 from pathlib import Path
 
 if __package__:
@@ -215,20 +215,26 @@ def wait_until_healthy(phase, compose, timeout=300):
 
 
 def ready():
-    origins = next(
-        line.partition("=")[2]
-        for line in (ROOT / ".runtime/runtime.env").read_text().splitlines()
-        if line.startswith("WEB_ORIGINS=")
-    )
-    host = urllib.parse.urlparse(origins.split(",")[0]).netloc
-    connection = http.client.HTTPConnection("127.0.0.1", 8000, timeout=20)
-    try:
-        connection.request("GET", "/health/ready", headers={"Host": host})
-        response = connection.getresponse()
-        if response.status != 200:
-            raise RuntimeError("Production readiness failed")
-    finally:
-        connection.close()
+    dc("exec", "-T", "api", "python", "-m", "qa_job_bot.operations", "api", timeout=20)
+
+
+def ready_at_edge():
+    for attempt in range(3):
+        try:
+            with closing(http.client.HTTPSConnection("getcareer.app", timeout=5)) as connection:
+                connection.request("GET", "/api/session")
+                if connection.getresponse().status == 200:
+                    return
+        except (OSError, http.client.HTTPException) as error:
+            print(
+                json.dumps(
+                    {"event": "public_https_readiness_error", "error_type": type(error).__name__}
+                ),
+                flush=True,
+            )
+        if attempt < 2:
+            time.sleep(2)
+    raise RuntimeError("Public HTTPS readiness failed")
 
 
 def start_runtime(phase):
@@ -237,6 +243,7 @@ def start_runtime(phase):
     wait_until_healthy(phase, lambda *args: dc(*args, capture_output=True, timeout=20).stdout)
     ready()
     run(["systemctl", "reload", "caddy"])
+    ready_at_edge()
 
 
 def replace(source, destination):

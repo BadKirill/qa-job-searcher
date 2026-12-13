@@ -248,16 +248,12 @@ async def test_mutating_gateway_input_cannot_change_confirmed_facts(pg_store, tm
             return await super().generate(ctx)
 
         async def review(self, ctx, draft):
-            assert ctx["template"]["facts"][0]["text"] == "Alex Example builds Python services."
-            return {
-                "verdict": "revise",
-                "issues": ["Unsupported assertions"],
-                "draft_hash": content_hash(draft),
-                "checked_fact_ids": [],
-            }
+            pytest.fail("The document must be rejected before review")
 
     await Worker(pg_store, WebSettings(tmp_path), gateway=Gateway()).once()
-    assert pg_store.task(task["id"])["status"] == "blocked"
+    result = pg_store.task(task["id"])
+    assert result["status"] == "needs_input"
+    assert result["artifacts"] == []
     assert (
         pg_store.profile()["active"]["facts"][0]["text"] == "Alex Example builds Python services."
     )

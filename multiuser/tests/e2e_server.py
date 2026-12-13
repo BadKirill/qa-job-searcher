@@ -109,6 +109,8 @@ class FixtureGateway:
                 if fact.get("kind") in {"contact", "role"}
             ]
             draft["sections"].insert(0, {"heading": "", "paragraphs": header})
+        if context["job"].get("title") == "Senior QA Engineer 08":
+            draft["sections"][0]["paragraphs"][0]["text"] = "I tested APIs for seventeen years."
         return draft
 
     async def review(self, context, draft):

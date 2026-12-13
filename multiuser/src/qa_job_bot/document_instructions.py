@@ -70,7 +70,13 @@ strict title/language/sections schema. Each paragraph needs fact_ids covering ev
 candidate assertion it contains, including translations and paraphrases. For a neutral
 greeting, application sentence, closing or signature, cite the confirmed identity fact;
 this does not turn vacancy requirements into candidate evidence. Use kind body, bullet,
-entry, role or contact. Keep bullets complete, including their visible bullet marker,
+entry, role or contact. Copy each entry or role line from one confirmed candidate fact
+of the matching kind when provided in the document language, without combining pieces
+from different employment facts. Copy sentences containing employment dates or time in
+a role as confirmed in the document language, or omit the dates or duration from your
+paraphrase. A role translation needs a confirmed rendering. Keep other language and
+vacancy targeting requirements for the surrounding text. Keep bullets complete,
+including their visible bullet marker,
 never turn wrapped lines into separate paragraphs. Never repeat the CV title in its body.
 Never infer causal impact, metrics, motivation or a quality such as maintainability from
 facts that do not support it. Use numbers and dates only when present in cited facts.

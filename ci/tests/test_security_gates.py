@@ -76,6 +76,8 @@ def test_public_matrix_includes_private_api_and_admin_routes(monkeypatch):
     assert ("getcareer.app", "/api/admin/users", 401) in calls
     assert ("getcareer.app", "/api/setup", 404) in calls
     assert ("getcareer.app", "/api/session", 200) in calls
+    for path in ("/privacy", "/terms", "/security", "/.well-known/security.txt"):
+        assert ("getcareer.app", path, 200) in calls
 
 
 @pytest.mark.parametrize("reference", [{"ruleId": "unsafe"}, {"rule": {"id": "unsafe"}}])
