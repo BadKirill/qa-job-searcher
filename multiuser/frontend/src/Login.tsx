@@ -192,6 +192,7 @@ export function Login({
                     : t("Войти")}
             <Icon name="arrow" />
           </button>
+          <PublicInformationLinks inline />
           {link.kind ? (
             <button
               type="button"
@@ -216,7 +217,6 @@ export function Login({
             )
           )}
         </form>
-        <PublicInformationLinks />
       </div>
     </main>
   );

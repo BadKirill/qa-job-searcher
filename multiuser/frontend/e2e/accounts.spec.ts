@@ -10,9 +10,34 @@ import { expectLayoutIntegrity, expectSearchResultsOrder, expectStableControls, 
 const origin = "http://127.0.0.1:8014";
 const password = "accounts-synthetic-password";
 
-test("privacy, pilot terms and security contact are available before sign-in", async ({ page }) => {
+test("privacy, pilot terms and security contact are available before sign-in", async ({ page, browser }) => {
+  const initial = await (await page.request.get(`${origin}/api/session`)).json();
+  if (initial.setup_required) {
+    const bootstrap = await browser.newPage();
+    try {
+      await signIn(bootstrap);
+    } finally {
+      await bootstrap.close();
+    }
+  }
+
+  await page.setViewportSize({ width: 375, height: 844 });
   await page.goto(origin);
-  await page.getByRole("link", { name: "Privacy" }).click();
+  const submit = page.getByRole("button", { name: "Sign in", exact: true });
+  const information = submit.locator("xpath=following-sibling::*[1]");
+  await expect(information).toHaveClass(/\blogin-public-info\b/);
+  await expect(information).toHaveText("Please review our privacy policy, pilot terms and security information.");
+  await expect(information.getByRole("link")).toHaveCount(3);
+  const privacy = information.getByRole("link", { name: "privacy policy", exact: true });
+  await expect(privacy).toHaveAttribute("href", "/privacy");
+  await expect(information.getByRole("link", { name: "pilot terms", exact: true })).toHaveAttribute("href", "/terms");
+  await expect(information.getByRole("link", { name: "security information", exact: true })).toHaveAttribute("href", "/security");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  await submit.focus();
+  await page.keyboard.press("Tab");
+  await expect(privacy).toBeFocused();
+  await privacy.click();
   await expect(page.getByRole("heading", { name: "Privacy", exact: true })).toBeVisible();
   await expect(page.getByText(/OpenAI receives the summary text. This also applies to manually entered postings/)).toBeVisible();
   await page.getByRole("link", { name: "Русский" }).click();
@@ -29,6 +54,43 @@ test("privacy, pilot terms and security contact are available before sign-in", a
   expect(policy.headers()["content-type"]).toMatch(/^text\/plain\b/);
   expect(await policy.text()).toContain(`Contact: ${contact}`);
   expect(await (await page.request.get(`${origin}/api/session`)).json()).toMatchObject({ authenticated: false });
+
+  await chooseRussianGuestLocale(page);
+  await page.goto(origin);
+  const russianSubmit = page.getByRole("button", { name: "Войти", exact: true });
+  const russianInformation = russianSubmit.locator("xpath=following-sibling::*[1]");
+  await expect(russianInformation).toHaveClass(/\blogin-public-info\b/);
+  await expect(russianInformation).toHaveText("Пожалуйста, ознакомьтесь с политикой конфиденциальности, условиями пилота и информацией о безопасности.");
+  await expect(russianInformation.getByRole("link")).toHaveCount(3);
+  await expect(russianInformation.getByRole("link", { name: "политикой конфиденциальности", exact: true })).toHaveAttribute("href", "/privacy-ru.html");
+  await expect(russianInformation.getByRole("link", { name: "условиями пилота", exact: true })).toHaveAttribute("href", "/terms-ru.html");
+  await expect(russianInformation.getByRole("link", { name: "информацией о безопасности", exact: true })).toHaveAttribute("href", "/security-ru.html");
+});
+
+test("public information links appear once in the shared authenticated footer", async ({ page }) => {
+  await signIn(page);
+  const footer = page.locator(".main-footer");
+  const links = [
+    ["Конфиденциальность", "/privacy-ru.html"],
+    ["Условия пилота", "/terms-ru.html"],
+    ["Безопасность", "/security-ru.html"],
+  ];
+  const footerNavigation = footer.getByRole("navigation", { name: "О сервисе" });
+  await expect(footer.getByText("getCareer", { exact: true })).toBeVisible();
+  await expect(footerNavigation).toBeVisible();
+  await expect(footerNavigation.getByRole("link")).toHaveCount(links.length);
+  for (const [name, href] of links) {
+    await expect(footerNavigation.getByRole("link", { name, exact: true })).toHaveAttribute("href", href);
+  }
+
+  await openWorkspacePage(page, "Аккаунт и доступ");
+  await expect(page.getByRole("heading", { name: "Аккаунт и доступ" })).toBeVisible();
+  await expect(footer.getByText("getCareer", { exact: true })).toBeVisible();
+  await expect(footerNavigation).toBeVisible();
+  for (const [name, href] of links) {
+    await expect(footerNavigation.getByRole("link", { name, exact: true })).toHaveAttribute("href", href);
+    await expect(page.getByRole("link", { name, exact: true })).toHaveCount(1);
+  }
 });
 
 test("an extra workspace tab restores live updates after an earlier tab closes", async ({ page, context }) => {

@@ -14,14 +14,27 @@ export function Brand() {
   );
 }
 
-export function PublicInformationLinks() {
+export function PublicInformationLinks({ inline = false }: { inline?: boolean }) {
   const { locale, t } = useLocale();
   const suffix = locale === "ru" ? "-ru.html" : "";
+  function link(path: string, label: string) {
+    return <a href={`${path}${suffix}`}>{t(label)}</a>;
+  }
+  if (inline) {
+    return (
+      <p className="login-public-info muted small">
+        {t("Пожалуйста, ознакомьтесь с")}{" "}
+        {link("/privacy", "политикой конфиденциальности")}{", "}
+        {link("/terms", "условиями пилота")}{" "}{t("и")}{" "}
+        {link("/security", "информацией о безопасности")}{"."}
+      </p>
+    );
+  }
   return (
     <nav className="public-page-links small" aria-label={t("О сервисе")}>
-      <a href={`/privacy${suffix}`}>{t("Конфиденциальность")}</a>
-      <a href={`/terms${suffix}`}>{t("Условия пилота")}</a>
-      <a href={`/security${suffix}`}>{t("Безопасность")}</a>
+      {link("/privacy", "Конфиденциальность")}
+      {link("/terms", "Условия пилота")}
+      {link("/security", "Безопасность")}
     </nav>
   );
 }
