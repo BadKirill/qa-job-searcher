@@ -63,7 +63,7 @@ async function ready(page: Page, identifier: string) {
   return (await page.request.get(`/api/tasks/${identifier}`)).json();
 }
 
-test("maintenance, verified import and two-account pilot preserve history and refuse destructive rollback", async ({
+test("maintenance, verified import and closed pilot preserve history and refuse destructive rollback", async ({
   page,
   browser,
 }) => {
@@ -378,11 +378,20 @@ test("maintenance, verified import and two-account pilot preserve history and re
     await page.getByRole("button", { name: "Создать приглашение" }).click();
     const access = page.getByLabel("Одноразовая ссылка");
     await expect(access).toHaveValue(/\/#invite=.+/);
+    const betaLink = await access.inputValue();
+    await page.getByRole("button", { name: "Обновить состояние пилота" }).click();
+    await expect(page.getByText("Зарезервировано мест: 3 из 3.")).toBeVisible();
+    expect(
+      (await mutate(page, "/api/admin/invitations", {
+        login: "premature-fourth",
+        display_name: "Fourth",
+      })).status(),
+    ).toBe(409);
     const betaContext = await browser.newContext({ baseURL: origin });
     try {
       const beta = await betaContext.newPage();
       await chooseRussianGuestLocale(beta);
-      await beta.goto(await access.inputValue());
+      await beta.goto(betaLink);
       await beta.getByLabel("Пароль", { exact: true }).fill(password);
       await clickWithRussianAccountLocale(beta, beta.getByRole("button", {
         name: "Принять приглашение", exact: true,
@@ -395,11 +404,51 @@ test("maintenance, verified import and two-account pilot preserve history and re
       await betaContext.close();
     }
     await page.getByRole("button", { name: "Обновить состояние пилота" }).click();
-    await expect(page.getByText("Зарезервировано мест: 3 из 3.")).toBeVisible();
-    expect((await mutate(page, "/api/admin/invitations", {
-      login: "premature-fourth",
-      display_name: "Fourth",
-    })).status()).toBe(409);
+    await expect(page.getByText("Зарезервировано мест: 3 из 4.")).toBeVisible();
+    await page.getByLabel("Логин нового пользователя").fill("pilot-fourth");
+    await page.getByLabel("Имя пользователя").fill("Pilot Fourth Tester");
+    await page.getByRole("button", { name: "Создать приглашение" }).click();
+    await expect(access).not.toHaveValue(betaLink);
+    await expect(access).toHaveValue(/\/#invite=.+/);
+    const originalFourthLink = await access.inputValue();
+    const fourthMember = page.getByRole("listitem").filter({
+      hasText: "Pilot Fourth Tester · pilot-fourth",
+    });
+    await expect(fourthMember.getByText("Ожидает приглашения")).toBeVisible();
+    await page.getByRole("button", { name: "Обновить состояние пилота" }).click();
+    await expect(page.getByText("Зарезервировано мест: 4 из 4.")).toBeVisible();
+    expect(
+      (await mutate(page, "/api/admin/invitations", {
+        login: "premature-fifth",
+        display_name: "Fifth",
+      })).status(),
+    ).toBe(409);
+    await fourthMember.getByRole("button", { name: "Новое приглашение" }).click();
+    await expect(access).not.toHaveValue(originalFourthLink);
+    await expect(access).toHaveValue(/\/#invite=.+/);
+    const fourthContext = await browser.newContext({ baseURL: origin });
+    try {
+      const fourth = await fourthContext.newPage();
+      await chooseRussianGuestLocale(fourth);
+      await fourth.goto(originalFourthLink);
+      const accept = fourth.getByRole("button", { name: "Принять приглашение", exact: true });
+      await fourth.getByLabel("Пароль", { exact: true }).fill(password);
+      await accept.click();
+      await expect(fourth.getByRole("alert")).toHaveText(/Ссылка недействительна/);
+      await fourth.goto(await access.inputValue());
+      await fourth.getByLabel("Пароль", { exact: true }).fill(password);
+      await clickWithRussianAccountLocale(fourth, accept);
+      await skipWorkspaceTour(fourth);
+      await expect(fourth.getByLabel("Текущий пользователь")).toHaveText("Pilot Fourth Tester");
+    } finally {
+      await fourthContext.close();
+    }
+    expect(
+      (await mutate(page, "/api/admin/invitations", {
+        login: "premature-fifth",
+        display_name: "Fifth",
+      })).status(),
+    ).toBe(409);
     const checks = [
       "owner_history",
       "search_professions",
@@ -432,13 +481,13 @@ test("maintenance, verified import and two-account pilot preserve history and re
       .getByRole("button", { name: "Обновить состояние пилота" })
       .click();
     await expect(
-      page.getByText("Зарезервировано мест: 3 из 20."),
+      page.getByText("Зарезервировано мест: 4 из 20."),
     ).toBeVisible();
     expect(
       (
         await mutate(page, "/api/admin/invitations", {
-          login: "allowed-fourth",
-          display_name: "Fourth",
+          login: "allowed-fifth",
+          display_name: "Fifth",
         })
       ).status(),
     ).toBe(201);
