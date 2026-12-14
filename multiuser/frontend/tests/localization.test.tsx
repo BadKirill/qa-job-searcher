@@ -28,6 +28,14 @@ it("keeps untranslated data intact and formats dynamic validation in the selecte
   expect(translate("en", "Введите целое число от 1 до 10.")).toBe("Enter a whole number between 1 and 10.");
   expect(translate("ru", "Введите целое число от 1 до 10.")).toBe("Введите целое число от 1 до 10.");
   expect(translate("en", "роль: qa engineer")).toBe("Role: qa engineer");
+  expect(translate(
+    "en",
+    "Третье место закреплено за бета-тестером. Владелец может пригласить ещё одного после активации трёх аккаунтов.",
+  )).toBe("The third place is reserved for a beta tester. The owner can invite another beta tester once all three accounts are active.");
+  expect(translate(
+    "en",
+    "Четвёртое место закреплено за бета-тестером. Для расширения нужна проверка двух основных аккаунтов.",
+  )).toBe("The fourth place is reserved for a beta tester. Verify the two primary accounts to invite more people.");
   expect(translate("en", "Именованная компания")).toBe("Именованная компания");
   expect(translate("en", "toString")).toBe("toString");
   expect(formatCreatedAt("invalid", "en")).toBe("Creation time unknown");

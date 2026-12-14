@@ -4,6 +4,7 @@ import { App } from "../src/App";
 import { Account } from "../src/Account";
 import { PilotStatus } from "../src/PilotStatus";
 import { request } from "../src/api";
+import { LocaleContext, translate } from "../src/locale";
 import { server, TestEvents } from "./fixtures";
 
 it("shows maintenance before login and resumes the existing session after an operator reopens service", async () => {
@@ -95,7 +96,13 @@ it("does not let an older bootstrap response replace the maintenance screen", as
   ).toBeInTheDocument();
 });
 
-it.each([["not_started", null], ["pair", 2], ["pair", 3], ["cohort", 20]])(
+it.each([
+  ["not_started", null],
+  ["pair", 2],
+  ["pair", 3],
+  ["pair", 4],
+  ["cohort", 20],
+])(
   "shows the pilot phase %s with limit %s without offering a verification shortcut",
   async (phase, limit) => {
     vi.stubGlobal(
@@ -121,7 +128,7 @@ it.each([["not_started", null], ["pair", 2], ["pair", 3], ["cohort", 20]])(
       expect(
         screen.getByText(
           phase === "pair"
-            ? /Проверяются первые/
+            ? /Четвёртое место открывается после активации первого бета-тестера/
             : /Проверка двух аккаунтов завершена/,
         ),
       ).toBeInTheDocument();
@@ -129,6 +136,29 @@ it.each([["not_started", null], ["pair", 2], ["pair", 3], ["cohort", 20]])(
     expect(screen.getAllByRole("button")).toHaveLength(1);
   },
 );
+
+it("shows the fourth pilot place and its activation and verification rules in English", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        phase: "pair",
+        limit: 4,
+        reserved: 3,
+        pair_verified: false,
+      })),
+    ),
+  );
+  render(
+    <LocaleContext.Provider value={{ locale: "en", t: translate.bind(null, "en") }}>
+      <PilotStatus />
+    </LocaleContext.Provider>,
+  );
+  await screen.findByText("Places reserved: 3 of 4.");
+  expect(
+    screen.getByText(/The fourth place opens once the first beta tester activates their account/),
+  ).toHaveTextContent("Further invitations require verifying the two primary accounts.");
+});
 
 it("reports a denied pilot read and refreshes after retry", async () => {
   vi.stubGlobal(
@@ -166,6 +196,7 @@ it.each([
   {},
   { phase: "unexpected", limit: 20, reserved: 2, pair_verified: true },
   { phase: "pair", limit: 2, reserved: -1, pair_verified: false },
+  { phase: "pair", limit: 5, reserved: 4, pair_verified: false },
   { phase: "pair", limit: 20, reserved: 2, pair_verified: false },
   { phase: "cohort", limit: 20, reserved: 2, pair_verified: false },
   { phase: "cohort", limit: 2, reserved: 2, pair_verified: true },

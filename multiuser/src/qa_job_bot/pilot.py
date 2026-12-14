@@ -21,6 +21,7 @@ CHECKS = (
     "documents",
     "access_isolation",
 )
+BETA_SEATS = ("beta_user_id", "second_beta_user_id")
 
 
 def lock(connection):
@@ -42,13 +43,15 @@ def save(connection, state):
     )
 
 
-def enabled_users(excluding=None):
-    return select(s.users).where(
-        s.users.c.disabled.is_(False), s.users.c.id.is_distinct_from(excluding)
-    )
+def beta_user_ids(state):
+    return tuple(state[seat] for seat in BETA_SEATS if state.get(seat))
 
 
-def reserved(connection, *, excluding=None, activated=False):
+def enabled_users(excluding=()):
+    return select(s.users).where(s.users.c.disabled.is_(False), s.users.c.id.not_in(excluding))
+
+
+def reserved(connection, *, excluding=(), activated=False):
     query = enabled_users(excluding).with_only_columns(func.count(), maintain_column_froms=True)
     if activated:
         query = query.where(s.users.c.password_hash.is_not(None))
@@ -63,18 +66,25 @@ def guard_admission(connection, state, user_id, *, invited_by=None):
         if reserved(connection) >= limit:
             raise StoreError("Все 20 мест закрытого пилота заняты.", 409)
         return
-    beta_user_id = state.get("beta_user_id")
-    if user_id == beta_user_id or reserved(connection, excluding=beta_user_id) < limit:
+    beta_ids = beta_user_ids(state)
+    if user_id in beta_ids or reserved(connection, excluding=beta_ids) < limit:
         return
-    if beta_user_id:
+    assigned = len(beta_ids)
+    if assigned == len(BETA_SEATS):
         raise StoreError(
-            "Третье место закреплено за бета-тестером. "
+            "Четвёртое место закреплено за бета-тестером. "
             "Для расширения нужна проверка двух основных аккаунтов.",
             409,
         )
-    if invited_by == state["owner_id"] and reserved(connection, activated=True) == limit:
-        save(connection, {**state, "beta_user_id": user_id})
+    if invited_by == state["owner_id"] and reserved(connection, activated=True) == limit + assigned:
+        save(connection, {**state, BETA_SEATS[assigned]: user_id})
         return
+    if assigned:
+        raise StoreError(
+            "Третье место закреплено за бета-тестером. "
+            "Владелец может пригласить ещё одного после активации трёх аккаунтов.",
+            409,
+        )
     raise StoreError(
         "Сначала завершите проверку владельца и второго участника. "
         "Пригласить одного бета-тестера владелец может после активации обоих аккаунтов.",
@@ -96,10 +106,11 @@ class Pilot:
             )
             count = reserved(connection)
             limit = state.get("limit")
-            if state.get("phase") == "pair" and (
-                state.get("beta_user_id") or reserved(connection, activated=True) == limit
-            ):
-                limit = 3
+            if state.get("phase") == "pair":
+                assigned = len(beta_user_ids(state))
+                limit += assigned
+                if assigned < len(BETA_SEATS) and reserved(connection, activated=True) == limit:
+                    limit += 1
         return {
             "phase": state.get("phase", "not_started"),
             "limit": limit,
@@ -155,9 +166,7 @@ class Pilot:
                 if state.get("phase") != "cohort" or state.get("evidence_hash") != digest:
                     raise StoreError("Сначала включите проверку двух аккаунтов.", 409)
             else:
-                users = (
-                    connection.execute(enabled_users(state.get("beta_user_id"))).mappings().all()
-                )
+                users = connection.execute(enabled_users(beta_user_ids(state))).mappings().all()
                 ids = {row["id"] for row in users if row["password_hash"] is not None}
                 imported = connection.execute(
                     select(s.import_runs.c.source_hash).where(

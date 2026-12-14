@@ -93,7 +93,7 @@ def test_pair_capacity_is_atomic_for_concurrent_invites_and_includes_pending_acc
     assert pilot.status()["reserved"] == 2
 
 
-def test_one_beta_seat_is_reserved_atomically_for_a_new_account(world):
+def test_beta_seats_are_reserved_atomically_after_the_preceding_accounts_activate(world):
     report = evidence(world)
     pilot, accounts, owner = world
     assert pilot.status() == {"phase": "pair", "limit": 3, "reserved": 2, "pair_verified": False}
@@ -104,7 +104,7 @@ def test_one_beta_seat_is_reserved_atomically_for_a_new_account(world):
         try:
             return accounts.invite(owner, f"beta-{index}", "Synthetic Beta Tester")
         except StoreError as error:
-            assert error.status == 409 and "Третье место закреплено" in str(error)
+            assert error.status == 409
             return None
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -119,12 +119,26 @@ def test_one_beta_seat_is_reserved_atomically_for_a_new_account(world):
     accounts.set_disabled(owner, beta_id, False)
     renewed = accounts.issue_access(owner, beta_id, "invite")
     accounts.redeem("invite", renewed["token"], "test-password-123", "local-test")
-    with pytest.raises(StoreError, match="Отчёт не соответствует"):
-        pilot.expand({**report, "tester_id": beta_id})
+    assert pilot.status() == {"phase": "pair", "limit": 4, "reserved": 3, "pair_verified": False}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        invitations = [value for value in pool.map(invite, range(4, 8)) if value]
+    assert len(invitations) == 1
+    fourth_id = invitations[0]["user_id"]
+    assert pilot.status() == {"phase": "pair", "limit": 4, "reserved": 4, "pair_verified": False}
+    accounts.set_disabled(owner, fourth_id, True)
+    assert pilot.status() == {"phase": "pair", "limit": 4, "reserved": 3, "pair_verified": False}
+    with pytest.raises(StoreError, match="Четвёртое место закреплено"):
+        accounts.invite(owner, "fifth", "Synthetic Fifth")
+    accounts.set_disabled(owner, fourth_id, False)
+    renewed = accounts.issue_access(owner, fourth_id, "invite")
+    accounts.redeem("invite", renewed["token"], "test-password-123", "local-test")
+    for tester_id in (beta_id, fourth_id):
+        with pytest.raises(StoreError, match="Отчёт не соответствует"):
+            pilot.expand({**report, "tester_id": tester_id})
     assert pilot.expand(report) == {
         "phase": "cohort",
         "limit": 20,
-        "reserved": 3,
+        "reserved": 4,
         "pair_verified": True,
     }
 
@@ -235,6 +249,15 @@ def test_pilot_api_is_admin_only_and_never_returns_owner_or_import_identifiers(a
         "/api/admin/invitations", json={"login": "fourth", "display_name": "Fourth"}
     )
     assert denied.status_code == 403
+    app.state.accounts.redeem("invite", response.json()["token"], "test-password-123", "local-test")
+    fourth = admin.post(
+        "/api/admin/invitations", json={"login": "fourth", "display_name": "Fourth"}
+    )
+    assert fourth.status_code == 201
+    status = admin.get("/api/admin/pilot")
+    assert status.json() == {"phase": "pair", "limit": 4, "reserved": 4, "pair_verified": False}
+    assert fourth.json()["user_id"] not in status.text
+    assert fourth.json()["token"] not in status.text
 
 
 @pytest.mark.parametrize("command", ["status", "begin", "expand", "invalid"])
