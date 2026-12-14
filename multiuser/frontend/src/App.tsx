@@ -2,7 +2,7 @@ import { LocaleContext, defaultLocale, readGuestLocale, translate, useLocale, wr
 import { LanguageSwitch } from "./LanguageSwitch";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { errorMessage, request, setCsrfToken, credentialsReady } from "./api";
-import { Brand, Icon, Loading, Notice } from "./components";
+import { Brand, Icon, Loading, Notice, PublicInformationLinks } from "./components";
 import { SearchSettings } from "./SearchSettings";
 import { Account } from "./Account";
 import { Jobs } from "./Jobs";
@@ -334,6 +334,7 @@ export function Workspace({
           )}
           <footer className="main-footer">
             <span>getCareer</span>
+            <PublicInformationLinks />
           </footer>
         </main>
       </div>

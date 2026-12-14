@@ -1165,8 +1165,9 @@ small {
   margin-top: 45px;
   padding: 20px 0;
   display: flex;
-  justify-content: space-between;
-  gap: 20px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1rem;
   letter-spacing: 0.5px;
 }
 .main-footer > span:first-child {
@@ -1612,11 +1613,13 @@ small {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem 1rem;
-  margin-top: 1rem;
+  letter-spacing: normal;
 }
 
+.login-public-info a,
 .public-page-links a {
   color: inherit;
+  text-decoration: underline;
   text-underline-offset: 0.18em;
 }
 

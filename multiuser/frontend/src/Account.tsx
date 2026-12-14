@@ -7,7 +7,7 @@ import {
   setCsrfToken,
   withCredentialChange,
 } from "./api";
-import { Loading, Notice, PublicInformationLinks } from "./components";
+import { Loading, Notice } from "./components";
 import type { AccountUser, Session } from "./types";
 import { RuntimeSettings } from "./RuntimeSettings";
 import { PilotStatus } from "./PilotStatus";
@@ -469,7 +469,6 @@ export function Account({
             ))}
         </>
       )}
-      <PublicInformationLinks />
     </section>
   );
 }
