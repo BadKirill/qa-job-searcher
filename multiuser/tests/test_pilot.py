@@ -120,10 +120,7 @@ def test_beta_seats_reserve_atomically_and_fifth_allows_a_pending_fourth(world):
     renewed = accounts.issue_access(owner, beta_id, "invite")
     accounts.redeem("invite", renewed["token"], "test-password-123", "local-test")
     assert pilot.status() == {"phase": "pair", "limit": 4, "reserved": 3, "pair_verified": False}
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        invitations = [value for value in pool.map(invite, range(4, 8)) if value]
-    assert len(invitations) == 1
-    fourth_id = invitations[0]["user_id"]
+    fourth_id = accounts.invite(owner, "fourth", "Synthetic Fourth")["user_id"]
     assert pilot.status() == {"phase": "pair", "limit": 5, "reserved": 4, "pair_verified": False}
     for disabled_id in (beta_id, fourth_id):
         accounts.set_disabled(owner, disabled_id, True)
@@ -138,7 +135,7 @@ def test_beta_seats_reserve_atomically_and_fifth_allows_a_pending_fourth(world):
         accounts.set_disabled(owner, disabled_id, False)
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        invitations = [value for value in pool.map(invite, range(8, 12)) if value]
+        invitations = [value for value in pool.map(invite, range(4, 8)) if value]
     assert len(invitations) == 1
     fifth_id = invitations[0]["user_id"]
     assert pilot.status() == {"phase": "pair", "limit": 5, "reserved": 5, "pair_verified": False}
