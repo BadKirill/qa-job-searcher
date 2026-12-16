@@ -93,7 +93,7 @@ def test_pair_capacity_is_atomic_for_concurrent_invites_and_includes_pending_acc
     assert pilot.status()["reserved"] == 2
 
 
-def test_beta_seats_are_reserved_atomically_after_the_preceding_accounts_activate(world):
+def test_beta_seats_reserve_atomically_and_fifth_allows_a_pending_fourth(world):
     report = evidence(world)
     pilot, accounts, owner = world
     assert pilot.status() == {"phase": "pair", "limit": 3, "reserved": 2, "pair_verified": False}
@@ -124,21 +124,39 @@ def test_beta_seats_are_reserved_atomically_after_the_preceding_accounts_activat
         invitations = [value for value in pool.map(invite, range(4, 8)) if value]
     assert len(invitations) == 1
     fourth_id = invitations[0]["user_id"]
-    assert pilot.status() == {"phase": "pair", "limit": 4, "reserved": 4, "pair_verified": False}
-    accounts.set_disabled(owner, fourth_id, True)
-    assert pilot.status() == {"phase": "pair", "limit": 4, "reserved": 3, "pair_verified": False}
-    with pytest.raises(StoreError, match="Четвёртое место закреплено"):
-        accounts.invite(owner, "fifth", "Synthetic Fifth")
-    accounts.set_disabled(owner, fourth_id, False)
-    renewed = accounts.issue_access(owner, fourth_id, "invite")
-    accounts.redeem("invite", renewed["token"], "test-password-123", "local-test")
-    for tester_id in (beta_id, fourth_id):
+    assert pilot.status() == {"phase": "pair", "limit": 5, "reserved": 4, "pair_verified": False}
+    for disabled_id in (beta_id, fourth_id):
+        accounts.set_disabled(owner, disabled_id, True)
+        assert pilot.status() == {
+            "phase": "pair",
+            "limit": 4,
+            "reserved": 3,
+            "pair_verified": False,
+        }
+        with pytest.raises(StoreError, match="Четвёртое место закреплено"):
+            accounts.invite(owner, "fifth", "Synthetic Fifth")
+        accounts.set_disabled(owner, disabled_id, False)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        invitations = [value for value in pool.map(invite, range(8, 12)) if value]
+    assert len(invitations) == 1
+    fifth_id = invitations[0]["user_id"]
+    assert pilot.status() == {"phase": "pair", "limit": 5, "reserved": 5, "pair_verified": False}
+    accounts.set_disabled(owner, fifth_id, True)
+    assert pilot.status() == {"phase": "pair", "limit": 5, "reserved": 4, "pair_verified": False}
+    with pytest.raises(StoreError, match="Все пять мест"):
+        accounts.invite(owner, "sixth", "Synthetic Sixth")
+    accounts.set_disabled(owner, fifth_id, False)
+    for tester_id in (fourth_id, fifth_id):
+        renewed = accounts.issue_access(owner, tester_id, "invite")
+        accounts.redeem("invite", renewed["token"], "test-password-123", "local-test")
+    for tester_id in (beta_id, fourth_id, fifth_id):
         with pytest.raises(StoreError, match="Отчёт не соответствует"):
             pilot.expand({**report, "tester_id": tester_id})
     assert pilot.expand(report) == {
         "phase": "cohort",
         "limit": 20,
-        "reserved": 4,
+        "reserved": 5,
         "pair_verified": True,
     }
 
@@ -255,9 +273,17 @@ def test_pilot_api_is_admin_only_and_never_returns_owner_or_import_identifiers(a
     )
     assert fourth.status_code == 201
     status = admin.get("/api/admin/pilot")
-    assert status.json() == {"phase": "pair", "limit": 4, "reserved": 4, "pair_verified": False}
+    assert status.json() == {"phase": "pair", "limit": 5, "reserved": 4, "pair_verified": False}
     assert fourth.json()["user_id"] not in status.text
     assert fourth.json()["token"] not in status.text
+    fifth = admin.post("/api/admin/invitations", json={"login": "fifth", "display_name": "Fifth"})
+    assert fifth.status_code == 201
+    status = admin.get("/api/admin/pilot")
+    assert status.json() == {"phase": "pair", "limit": 5, "reserved": 5, "pair_verified": False}
+    assert fifth.json()["user_id"] not in status.text
+    assert fifth.json()["token"] not in status.text
+    sixth = admin.post("/api/admin/invitations", json={"login": "sixth", "display_name": "Sixth"})
+    assert sixth.status_code == 409
 
 
 @pytest.mark.parametrize("command", ["status", "begin", "expand", "invalid"])

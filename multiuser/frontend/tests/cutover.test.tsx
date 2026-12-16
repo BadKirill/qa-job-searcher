@@ -101,6 +101,7 @@ it.each([
   ["pair", 2],
   ["pair", 3],
   ["pair", 4],
+  ["pair", 5],
   ["cohort", 20],
 ])(
   "shows the pilot phase %s with limit %s without offering a verification shortcut",
@@ -128,7 +129,7 @@ it.each([
       expect(
         screen.getByText(
           phase === "pair"
-            ? /Четвёртое место открывается после активации первого бета-тестера/
+            ? /Пятое место открывается, когда первые три аккаунта активны, а четвёртое место закреплено за включённым аккаунтом/
             : /Проверка двух аккаунтов завершена/,
         ),
       ).toBeInTheDocument();
@@ -137,14 +138,14 @@ it.each([
   },
 );
 
-it("shows the fourth pilot place and its activation and verification rules in English", async () => {
+it("shows the fifth pilot place and its activation and verification rules in English", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue(
       new Response(JSON.stringify({
         phase: "pair",
-        limit: 4,
-        reserved: 3,
+        limit: 5,
+        reserved: 4,
         pair_verified: false,
       })),
     ),
@@ -154,9 +155,9 @@ it("shows the fourth pilot place and its activation and verification rules in En
       <PilotStatus />
     </LocaleContext.Provider>,
   );
-  await screen.findByText("Places reserved: 3 of 4.");
+  await screen.findByText("Places reserved: 4 of 5.");
   expect(
-    screen.getByText(/The fourth place opens once the first beta tester activates their account/),
+    screen.getByText(/The fifth place opens when the first three accounts are active and the fourth place is reserved for an enabled account/),
   ).toHaveTextContent("Further invitations require verifying the two primary accounts.");
 });
 
@@ -196,7 +197,7 @@ it.each([
   {},
   { phase: "unexpected", limit: 20, reserved: 2, pair_verified: true },
   { phase: "pair", limit: 2, reserved: -1, pair_verified: false },
-  { phase: "pair", limit: 5, reserved: 4, pair_verified: false },
+  { phase: "pair", limit: 6, reserved: 5, pair_verified: false },
   { phase: "pair", limit: 20, reserved: 2, pair_verified: false },
   { phase: "cohort", limit: 20, reserved: 2, pair_verified: false },
   { phase: "cohort", limit: 2, reserved: 2, pair_verified: true },
