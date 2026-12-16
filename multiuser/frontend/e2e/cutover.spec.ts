@@ -416,16 +416,41 @@ test("maintenance, verified import and closed pilot preserve history and refuse 
     });
     await expect(fourthMember.getByText("Ожидает приглашения")).toBeVisible();
     await page.getByRole("button", { name: "Обновить состояние пилота" }).click();
-    await expect(page.getByText("Зарезервировано мест: 4 из 4.")).toBeVisible();
-    expect(
-      (await mutate(page, "/api/admin/invitations", {
-        login: "premature-fifth",
-        display_name: "Fifth",
-      })).status(),
-    ).toBe(409);
-    await fourthMember.getByRole("button", { name: "Новое приглашение" }).click();
+    await expect(page.getByText("Зарезервировано мест: 4 из 5.")).toBeVisible();
+    await page.getByLabel("Логин нового пользователя").fill("pilot-fifth");
+    await page.getByLabel("Имя пользователя").fill("Pilot Fifth Tester");
+    await page.getByRole("button", { name: "Создать приглашение" }).click();
     await expect(access).not.toHaveValue(originalFourthLink);
     await expect(access).toHaveValue(/\/#invite=.+/);
+    const fifthLink = await access.inputValue();
+    const fifthMember = page.getByRole("listitem").filter({
+      hasText: "Pilot Fifth Tester · pilot-fifth",
+    });
+    await expect(fifthMember.getByText("Ожидает приглашения")).toBeVisible();
+    await page.getByRole("button", { name: "Обновить состояние пилота" }).click();
+    await expect(page.getByText("Зарезервировано мест: 5 из 5.")).toBeVisible();
+    const sixthAccount = { login: "pilot-sixth", display_name: "Pilot Sixth Tester" };
+    const sixthWhileFifthIsPending = await mutate(page, "/api/admin/invitations", sixthAccount);
+    expect(sixthWhileFifthIsPending.status()).toBe(409);
+    const fifthContext = await browser.newContext({ baseURL: origin });
+    try {
+      const fifth = await fifthContext.newPage();
+      await chooseRussianGuestLocale(fifth);
+      await fifth.goto(fifthLink);
+      await fifth.getByLabel("Пароль", { exact: true }).fill(password);
+      await clickWithRussianAccountLocale(fifth, fifth.getByRole("button", {
+        name: "Принять приглашение", exact: true,
+      }));
+      await skipWorkspaceTour(fifth);
+      await expect(fifth.getByLabel("Текущий пользователь")).toHaveText("Pilot Fifth Tester");
+    } finally {
+      await fifthContext.close();
+    }
+    await fourthMember.getByRole("button", { name: "Новое приглашение" }).click();
+    await expect(access).not.toHaveValue(fifthLink);
+    await expect(access).toHaveValue(/\/#invite=.+/);
+    const renewedFourthLink = await access.inputValue();
+    expect(renewedFourthLink).not.toBe(originalFourthLink);
     const fourthContext = await browser.newContext({ baseURL: origin });
     try {
       const fourth = await fourthContext.newPage();
@@ -435,7 +460,7 @@ test("maintenance, verified import and closed pilot preserve history and refuse 
       await fourth.getByLabel("Пароль", { exact: true }).fill(password);
       await accept.click();
       await expect(fourth.getByRole("alert")).toHaveText(/Ссылка недействительна/);
-      await fourth.goto(await access.inputValue());
+      await fourth.goto(renewedFourthLink);
       await fourth.getByLabel("Пароль", { exact: true }).fill(password);
       await clickWithRussianAccountLocale(fourth, accept);
       await skipWorkspaceTour(fourth);
@@ -443,12 +468,8 @@ test("maintenance, verified import and closed pilot preserve history and refuse 
     } finally {
       await fourthContext.close();
     }
-    expect(
-      (await mutate(page, "/api/admin/invitations", {
-        login: "premature-fifth",
-        display_name: "Fifth",
-      })).status(),
-    ).toBe(409);
+    const sixthBeforeExpansion = await mutate(page, "/api/admin/invitations", sixthAccount);
+    expect(sixthBeforeExpansion.status()).toBe(409);
     const checks = [
       "owner_history",
       "search_professions",
@@ -481,16 +502,10 @@ test("maintenance, verified import and closed pilot preserve history and refuse 
       .getByRole("button", { name: "Обновить состояние пилота" })
       .click();
     await expect(
-      page.getByText("Зарезервировано мест: 4 из 20."),
+      page.getByText("Зарезервировано мест: 5 из 20."),
     ).toBeVisible();
-    expect(
-      (
-        await mutate(page, "/api/admin/invitations", {
-          login: "allowed-fifth",
-          display_name: "Fifth",
-        })
-      ).status(),
-    ).toBe(201);
+    const sixthAfterExpansion = await mutate(page, "/api/admin/invitations", sixthAccount);
+    expect(sixthAfterExpansion.status()).toBe(201);
     const sourceDigest = execFileSync(
       python,
       [

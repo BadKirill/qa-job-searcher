@@ -21,7 +21,7 @@ CHECKS = (
     "documents",
     "access_isolation",
 )
-BETA_SEATS = ("beta_user_id", "second_beta_user_id")
+BETA_SEATS = ("beta_user_id", "second_beta_user_id", "third_beta_user_id")
 
 
 def lock(connection):
@@ -58,6 +58,22 @@ def reserved(connection, *, excluding=(), activated=False):
     return connection.execute(query).scalar_one()
 
 
+def next_beta_seat_available(connection, limit, beta_ids):
+    assigned = len(beta_ids)
+    if assigned < 2:
+        return reserved(connection, activated=True) == limit + assigned
+    if assigned == 2:
+        fourth_id = beta_ids[1]
+        fourth_disabled = connection.execute(
+            select(s.users.c.disabled).where(s.users.c.id == fourth_id)
+        ).scalar_one_or_none()
+        return (
+            fourth_disabled is False
+            and reserved(connection, excluding=(fourth_id,), activated=True) == limit + 1
+        )
+    return False
+
+
 def guard_admission(connection, state, user_id, *, invited_by=None):
     limit = state.get("limit")
     if limit is None:
@@ -72,13 +88,20 @@ def guard_admission(connection, state, user_id, *, invited_by=None):
     assigned = len(beta_ids)
     if assigned == len(BETA_SEATS):
         raise StoreError(
-            "Четвёртое место закреплено за бета-тестером. "
+            "Все пять мест закрытого пилота зарезервированы. "
             "Для расширения нужна проверка двух основных аккаунтов.",
             409,
         )
-    if invited_by == state["owner_id"] and reserved(connection, activated=True) == limit + assigned:
+    if invited_by == state["owner_id"] and next_beta_seat_available(connection, limit, beta_ids):
         save(connection, {**state, BETA_SEATS[assigned]: user_id})
         return
+    if assigned == 2:
+        raise StoreError(
+            "Четвёртое место закреплено за бета-тестером. "
+            "Владелец может пригласить ещё одного, когда первые три аккаунта активны "
+            "и четвёртый включён.",
+            409,
+        )
     if assigned:
         raise StoreError(
             "Третье место закреплено за бета-тестером. "
@@ -107,10 +130,10 @@ class Pilot:
             count = reserved(connection)
             limit = state.get("limit")
             if state.get("phase") == "pair":
-                assigned = len(beta_user_ids(state))
-                limit += assigned
-                if assigned < len(BETA_SEATS) and reserved(connection, activated=True) == limit:
+                beta_ids = beta_user_ids(state)
+                if next_beta_seat_available(connection, limit, beta_ids):
                     limit += 1
+                limit += len(beta_ids)
         return {
             "phase": state.get("phase", "not_started"),
             "limit": limit,
