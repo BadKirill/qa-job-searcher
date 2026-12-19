@@ -281,3 +281,23 @@ Guard остановил prepare до backup/переключения. Для v2
 cfn-guard 3.3.0 с IAM rules registry commit
 `7f7340c26ae5d5e8874651dbffeb12e0e9f505b6`: 6 applicable PASS, 2 not applicable,
 0 violations. Это отдельная проверка правил IAM, не аттестация всех сервисов AWS.
+
+## Базовый образ ARM64 · 19 декабря 2026
+
+Сканирование ARM64 заблокировало выпуск из-за BusyBox и SQLite в Alpine 3.24.
+Индекс Alpine для ARM64 содержал BusyBox `1.37.0-r32` и SQLite `3.54.1-r0`.
+Ubuntu 24.04 LTS не включает BusyBox в базовый образ. Canonical классифицирует
+SQLite в Ubuntu 24.04 как незатронутый CVE-2026-119586.
+[Индекс Alpine](https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/) ·
+[Оценка Canonical](https://ubuntu.com/security/CVE-2026-119586)
+
+Runtime собирается на Ubuntu 24.04 LTS и обновляет системные пакеты на этапе сборки.
+Python 3.12 устанавливает зависимости из действующего lock-файла в `/opt/venv`.
+PostgreSQL 17 client поступает из официального PGDG для Noble. APT доверяет
+закреплённому ключу только для этого источника. Семейство DejaVu устанавливается
+целиком, включая начертания для Unicode PDF.
+[Репозиторий PostgreSQL для Ubuntu](https://www.postgresql.org/download/linux/ubuntu/)
+
+Для выпуска обязательны полные проверки обеих версий приложения, Docker-репетиция
+backup/restore, тесты рендеринга внутри ARM64-образа и сканирование Trivy уровней
+HIGH и CRITICAL.
