@@ -509,6 +509,7 @@ def cleanup_release_images(commit):
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             status = type(error).__name__
     free_after = shutil.disk_usage(ROOT).free
+    reserve_reached = free_after >= RELEASE_DISK_RESERVE
     print(
         json.dumps(
             {
@@ -518,11 +519,16 @@ def cleanup_release_images(commit):
                 "minimum_free_bytes": RELEASE_DISK_RESERVE,
                 "free_bytes_before": free_before,
                 "free_bytes_after": free_after,
-                "reserve_reached": free_after >= RELEASE_DISK_RESERVE,
+                "reserve_reached": reserve_reached,
             }
         ),
         flush=True,
     )
+    if not reserve_reached:
+        raise RuntimeError(
+            f"Insufficient deployment disk space after cleanup: "
+            f"{free_after} bytes free, {RELEASE_DISK_RESERVE} required"
+        )
 
 
 def deploy(commit, expected):

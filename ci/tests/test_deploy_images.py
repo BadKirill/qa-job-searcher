@@ -331,7 +331,7 @@ def test_cleanup_does_not_verify_a_candidate_without_remaining_time(monkeypatch,
 
 
 @pytest.mark.parametrize("mode", ["enough_space", "reclaimed", "unavailable"])
-def test_image_cleanup_logs_measured_headroom_and_preserves_deployment(monkeypatch, capsys, mode):
+def test_image_cleanup_logs_measured_headroom_and_enforces_reserve(monkeypatch, capsys, mode):
     reserve = deploy.RELEASE_DISK_RESERVE
     before = reserve if mode == "enough_space" else reserve - 1
     after = before if mode == "unavailable" else reserve
@@ -347,7 +347,11 @@ def test_image_cleanup_logs_measured_headroom_and_preserves_deployment(monkeypat
         return [tag(OLD)]
 
     monkeypatch.setattr(deploy, "reclaim_release_images", reclaim)
-    deploy.cleanup_release_images(INCOMING)
+    if mode == "unavailable":
+        with pytest.raises(RuntimeError, match="Insufficient deployment disk space"):
+            deploy.cleanup_release_images(INCOMING)
+    else:
+        deploy.cleanup_release_images(INCOMING)
 
     report = json.loads(capsys.readouterr().out)
     assert report["event"] == "release_image_cleanup"

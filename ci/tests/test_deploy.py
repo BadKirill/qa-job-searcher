@@ -300,6 +300,25 @@ def test_cleanup_failure_stops_delivery_before_preparation(runtime, monkeypatch)
         deploy.deploy(COMMIT, "b" * 64)
 
 
+def test_insufficient_disk_space_stops_delivery_before_preparation(runtime, monkeypatch):
+    free = 1_036_460_032
+    previous_commit = "c" * 40
+    deployed = runtime / ".runtime/deployed-commit"
+    deployed.write_text(previous_commit + "\n")
+    monkeypatch.setattr(deploy.shutil, "disk_usage", lambda path: SimpleNamespace(free=free))
+    monkeypatch.setattr(deploy, "reclaim_release_images", lambda *args: [])
+    monkeypatch.setattr(deploy, "prepare", lambda *args: pytest.fail("Unexpected preparation"))
+    monkeypatch.setattr(deploy, "run", lambda *args, **kwargs: pytest.fail("Unexpected backup"))
+
+    with pytest.raises(
+        RuntimeError, match=f"{free} bytes free, {deploy.RELEASE_DISK_RESERVE} required"
+    ):
+        deploy.deploy(COMMIT, "b" * 64)
+
+    assert deployed.read_text().strip() == previous_commit
+    assert not (runtime / ".runtime/releases" / COMMIT).exists()
+
+
 @pytest.mark.parametrize("commit, checksum", [("invalid", "b" * 64), (COMMIT, "invalid")])
 def test_invalid_deploy_does_not_clean_release_cache(runtime, monkeypatch, commit, checksum):
     monkeypatch.setattr(
