@@ -21,7 +21,7 @@ dependencies = [
   "pdfplumber==0.11.11",
   "pypdfium2>=5,<6",
   "pillow>=13,<14",
-  "cryptography>=50,<51",
+  "cryptography>=50,<52",
   "langdetect==1.0.9",
   "SQLAlchemy==2.1.10",
   "psycopg[binary]==3.3.10",
