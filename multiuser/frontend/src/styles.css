@@ -670,11 +670,13 @@ small {
   from { opacity: 0.55; }
   to { opacity: 1; }
 }
-@media (max-width: 620px) {
+@container (max-width: 640px) {
   .job-skeleton .job-skeleton-fit-button {
     grid-column: 1 / -1;
     width: 100%;
   }
+}
+@media (max-width: 620px) {
   .job-skeleton-actions {
     flex-wrap: wrap;
   }
@@ -992,24 +994,28 @@ small {
   gap: 16px;
   margin-block-start: 12px;
 }
-.document-tasks:has(.document-preview) {
-  align-items: start;
-}
 .task-status {
   --state-color: var(--muted);
   --state-surface: var(--surface-subtle);
-  container-type: inline-size;
   min-width: 0;
   overflow-wrap: anywhere;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+  line-height: 1.55;
+}
+.task-main {
+  container-type: inline-size;
   border: 1px solid var(--border);
   border-radius: 14px;
   padding: 18px 20px 12px;
-  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
 }
-.task-status > * {
+.task-main > * {
   min-width: 0;
   max-width: 100%;
 }
@@ -1085,7 +1091,7 @@ small {
   color: var(--state-color);
 }
 .task-use-saved,
-.task-status > .text-button {
+.task-main > .text-button {
   align-self: flex-start;
 }
 .task-actions,
@@ -1168,23 +1174,27 @@ small {
     justify-content: center;
   }
 }
+.task-main:has(+ .document-preview) {
+  border-radius: 14px 14px 0 0;
+  border-block-end-color: transparent;
+}
 .document-preview {
+  align-self: start;
   max-height: 420px;
   overflow: auto;
-  margin-top: 10px;
-  padding: 12px;
+  padding: 16px 20px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--paper);
+  border-radius: 0 0 14px 14px;
+  background: var(--surface-subtle);
   overflow-wrap: anywhere;
 }
 .document-preview h4 {
   margin-bottom: 10px;
-  font-size: 13px;
+  font-size: 15px;
 }
 .document-preview h5 {
   margin: 12px 0 5px;
-  font-size: 11px;
+  font-size: 14px;
 }
 .preview-paragraph {
   margin: 8px 0;
@@ -1194,9 +1204,9 @@ small {
   white-space: pre-wrap;
 }
 .preview-paragraph details {
-  margin-top: 4px;
+  margin-top: 8px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 13px;
 }
 .preview-paragraph summary {
   cursor: pointer;
@@ -3762,6 +3772,7 @@ textarea::placeholder {
   padding-block-start: 8px;
 }
 .job-details-content {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 20px;
@@ -4285,6 +4296,11 @@ h1, h2, h3 {
     min-height: 44px;
     font-size: 13px;
   }
+  .task-main {
+    padding: 14px 14px 8px;
+  }
+}
+@container (max-width: 640px) {
   .posting-summary {
     padding-inline: 14px;
   }
@@ -4300,9 +4316,6 @@ h1, h2, h3 {
   }
   .posting-check .button {
     width: 100%;
-  }
-  .task-status {
-    padding: 14px 14px 8px;
   }
 }
 

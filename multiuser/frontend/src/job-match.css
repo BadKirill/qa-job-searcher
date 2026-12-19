@@ -1,4 +1,5 @@
 .job-fit {
+  container-type: inline-size;
   margin-block-start: 16px;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -263,7 +264,7 @@
   margin-block-start: 12px;
 }
 
-@media (max-width: 620px) {
+@container (max-width: 640px) {
   .job-fit-summary {
     grid-template-columns: auto minmax(0, 1fr);
     align-items: start;

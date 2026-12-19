@@ -2532,7 +2532,7 @@ test("automatic ATS checks enrich a fragment and hide a confirmed closure", asyn
     const open = member.getByRole("article", { name: "Platform Specialist · Open" });
     await expect(open.locator(".job-actions .button").first()).toBeVisible();
     await expectStableControls(open.locator(".job-actions .button"), async () => {
-    await open.getByText("Подробнее о вакансии", { exact: true }).click();
+      await open.getByText("Подробнее о вакансии", { exact: true }).click();
       await expect(open.locator(".posting-check")).toBeVisible();
     }, "Проверка оригинала в карточке");
     await expect(open.getByRole("list", { name: "Кратко о вакансии" })).toContainText("fintech");
@@ -2543,7 +2543,7 @@ test("automatic ATS checks enrich a fragment and hide a confirmed closure", asyn
     const postingCheck = open.locator(".posting-check");
     const vacancyLink = open.getByRole("link", { name: "Перейти на страницу вакансии" });
     const viewport = member.viewportSize()!;
-    for (const width of [viewport.width, 320]) {
+    for (const width of [viewport.width, 621, 320]) {
       await member.setViewportSize({ width, height: viewport.height });
       const highlights = open.getByRole("list", { name: "Кратко о вакансии" });
       const rows = await highlights.getByRole("listitem").evaluateAll((items) =>
@@ -3051,8 +3051,8 @@ test("a pasted vacancy shows score evidence after the CV is confirmed and suppor
       await expect(badge).toHaveAttribute("data-band", "excellent");
       await expect(badge).toHaveCSS("border-top-left-radius", "50%");
     }
-    for (const viewport of [{ width: 320, height: 760 }, { width: 390, height: 844 }, { width: 1440, height: 1050 }]) {
-      await member.setViewportSize(viewport);
+    for (const width of [320, 390, 621, 801, 1440]) {
+      await member.setViewportSize({ width, height: 900 });
       const role = rows.filter({ has: member.getByRole("heading", { name: "Роль", exact: true }) });
       const [cvBox, vacancyBox, scoreBox] = await Promise.all([
         role.locator(".job-fit-evidence").nth(0).boundingBox(),
@@ -3066,12 +3066,17 @@ test("a pasted vacancy shows score evidence after the CV is confirmed and suppor
       expect(scoreBox!.y + scoreBox!.height + 12).toBeLessThanOrEqual(cvBox!.y);
       const accent = await card.locator(".job-actions .primary").evaluate((button) => getComputedStyle(button).backgroundColor);
       await expect(role.locator(".job-fit-score circle[stroke-dasharray]")).toHaveCSS("stroke", accent);
-      if (viewport.width <= 620) {
+      const status = (await card.locator(".job-fit-status").boundingBox())!;
+      const toggle = (await hideScore.boundingBox())!;
+      expect(status.width).toBeGreaterThanOrEqual(150);
+      if (width <= 801) {
+        expect(status.y + status.height + 8).toBeLessThanOrEqual(toggle.y);
         expect(cvBox!.x).toBe(vacancyBox!.x);
         expect(cvBox!.width).toBe(vacancyBox!.width);
         expect(cvBox!.y + cvBox!.height).toBeLessThan(vacancyBox!.y);
         expect(scoreBox!.y + scoreBox!.height).toBeLessThanOrEqual(cvBox!.y);
       } else {
+        expect(status.x + status.width + 8).toBeLessThanOrEqual(toggle.x);
         expect(cvBox!.x + cvBox!.width).toBeLessThanOrEqual(vacancyBox!.x);
         expect(cvBox!.y).toBe(vacancyBox!.y);
         expect(cvBox!.width).toBeCloseTo(vacancyBox!.width, 0);
@@ -3125,6 +3130,18 @@ test("a pasted vacancy shows score evidence after the CV is confirmed and suppor
       await expectLayoutIntegrity(member);
       await expectReadableColors(member);
     }
+    const preview = document.getByRole("button", { name: "Содержание и подтверждённые факты" });
+    const panel = document.getByRole("region", { name: "Проверенное содержание документа" });
+    const controls = card.locator(".document-tasks button, .download-link");
+    await expectStableControls(controls, async () => {
+      await preview.click();
+      await expect(panel.locator("details").first()).toBeVisible();
+      expect((await panel.boundingBox())!.height).toBeGreaterThan(100);
+    }, "Открытие содержания рядом с другим документом");
+    await expectStableControls(controls, async () => {
+      await preview.click();
+      await expect(panel).toBeHidden();
+    }, "Закрытие содержания рядом с другим документом");
   } finally {
     await context.close();
   }

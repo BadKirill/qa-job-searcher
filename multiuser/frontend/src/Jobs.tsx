@@ -981,10 +981,12 @@ export function Jobs({
               <span className="job-skeleton-meta" />
               <div className="job-skeleton-actions"><span /><span /><span /></div>
               <span className="job-skeleton-footer" />
-              <div className="job-fit job-fit-summary">
-                <span className="job-skeleton-fit-badge" />
-                <span className="job-skeleton-fit-label" />
-                <span className="job-skeleton-fit-button" />
+              <div className="job-fit">
+                <div className="job-fit-summary">
+                  <span className="job-skeleton-fit-badge" />
+                  <span className="job-skeleton-fit-label" />
+                  <span className="job-skeleton-fit-button" />
+                </div>
               </div>
             </div>)}
           </div>
