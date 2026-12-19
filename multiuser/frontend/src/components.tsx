@@ -1,5 +1,5 @@
 import { translate, useLocale, type Locale } from "./locale";
-import { useId, useState, type ReactNode } from "react";
+import { Fragment, useId, useState, type ReactNode } from "react";
 import { errorMessage, isPending, request, taskLabel } from "./api";
 import type { DocumentPreview, Task } from "./types";
 import { useRevealOn } from "./revealElement";
@@ -56,6 +56,11 @@ const paths = {
   applied: "M4 12l5 5L20 6",
   archive: "M3 4h18v4H3z M5 8v12h14V8 M9 12h6",
   profile: "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21v-2a8 8 0 0 1 16 0v2",
+  chevron: "m6 9 6 6 6-6",
+  globe: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M2 12h20 M12 2c-6 5-6 15 0 20 6-5 6-15 0-20Z",
+  clock: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 6v6l4 2",
+  download: "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
+  preview: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
   arrow: "M7 17 17 7 M7 7h10v10",
   refresh: "M20 11a8 8 0 1 0-2 7 M20 4v7h-7",
   file: "M14 3H5v18h14V8z M14 3v5h5 M8 12h8 M8 16h6",
@@ -172,6 +177,9 @@ export function TaskStatus({
     ? "Не удалось подтвердить оригинал вакансии."
     : task.error;
   const createdAt = formatCreatedAt(task.created_at, locale);
+  const title = task.kind === "cv" ? "CV" : task.kind === "cover_letter"
+    ? t("Сопроводительное письмо") : t("Обновление поиска");
+  const status = needsPosting ? t("Проверьте описание вакансии") : taskLabel(task.status, task.kind, locale);
   async function togglePreview() {
     if (previewOpen) {
       setPreviewOpen(false);
@@ -194,26 +202,21 @@ export function TaskStatus({
     }
   }
   return (
-    <div className={`task-status task-${task.status}`}>
+    <div className={`task-status task-${task.status}`} role="group" aria-label={`${title} · ${status} · ${createdAt}`}>
       <div ref={taskHeading} className="task-heading">
-        <span>
-          {task.kind === "cv"
-            ? "CV"
-            : task.kind === "cover_letter"
-              ? t("Сопроводительное письмо")
-              : t("Обновление поиска")}
-        </span>
-        <div className="task-meta">
-          <span className="task-label" aria-live="polite">
-            {isPending(task.status) && <span className="spinner" />}
-            {needsPosting ? t("Проверьте описание вакансии") : taskLabel(task.status, task.kind, locale)}
-          </span>
+        <div>
+          <strong>{title}</strong>
           {isDocument && (
             <time dateTime={task.created_at} title={t("Дата и время создания")}>
               {createdAt}
             </time>
           )}
         </div>
+        <span className="task-label" aria-live="polite">
+          {isPending(task.status) && <span className="spinner" />}
+          {task.status === "ready" && <Icon name="check" size={15} />}
+          {status}
+        </span>
       </div>
       {task.input_summary && (
         <div className="task-inputs">
@@ -223,13 +226,15 @@ export function TaskStatus({
               t(" · подтверждён {0}", formatCreatedAt(task.input_summary.confirmed_at, locale))}
           </p>
           {task.input_summary.job_title && <p>{t("Вакансия: {0}", task.input_summary.job_title)}</p>}
-          {task.input_summary.job_version && <small>{t("Версия вакансии закреплена")}</small>}
-          {task.input_summary.document_source?.kind === "original" && <small>{t("Описание из оригинала")}</small>}
-          {task.input_summary.document_source?.kind === "saved" && <small>{t("Сохранённое описание")}</small>}
+          <div className="task-sources">
+            {task.input_summary.job_version && <small>{t("Версия вакансии закреплена")}</small>}
+            {task.input_summary.document_source?.kind === "original" && <small>{t("Описание из оригинала")}</small>}
+            {task.input_summary.document_source?.kind === "saved" && <small>{t("Сохранённое описание")}</small>}
+          </div>
         </div>
       )}
       {taskError && <p className="task-error">{t(taskError)}</p>}
-      {onUseSaved && <button type="button" className="text-button" onClick={onUseSaved}>
+      {onUseSaved && <button type="button" className="button secondary task-use-saved" onClick={onUseSaved}>
         {t("Создать по сохранённому описанию")}
       </button>}
       {onCancel && isPending(task.status) && (
@@ -237,17 +242,18 @@ export function TaskStatus({
           {t("Отменить создание")}
         </button>
       )}
-      {task.status === "ready" && (
+      {task.status === "ready" && orderedArtifacts.length > 0 && (
         <div className="download-row">
           {orderedArtifacts.map((artifact) => (
-            <span className="artifact-links" key={artifact.id}>
+            <Fragment key={artifact.id}>
               {artifact.format === "pdf" && (
                 <a
                   href={`/api/artifacts/${encodeURIComponent(artifact.id)}/preview`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="download-link"
+                  className="download-link preview-link"
                 >
+                  <Icon name="preview" size={16} />
                   {t("Просмотреть PDF")}
                 </a>
               )}
@@ -256,72 +262,74 @@ export function TaskStatus({
                 className="download-link"
                 download={artifact.filename}
               >
-                <Icon name="file" size={15} />
+                <Icon name="download" size={16} />
                 {t("Скачать")} {artifact.format.toUpperCase()}
               </a>
-            </span>
+            </Fragment>
           ))}
         </div>
       )}
-      {task.status === "ready" && task.preview_available && (
-        <button
-          type="button"
-          className="text-button"
-          aria-expanded={previewOpen}
-          aria-controls={previewId}
-          onClick={() => void togglePreview()}
-        >
-          {t("Содержание и подтверждённые факты")}
-        </button>
-      )}
-      {onDiscuss &&
-        ["needs_input", "blocked", "failed", "ready"].includes(task.status) && (
-          <button className="text-button" onClick={onDiscuss}>
-            {task.status === "ready"
-              ? t("Обсудить и доработать")
-              : t("Обсудить с агентом")}{" "}
-            <span aria-hidden="true">↗</span>
-          </button>
-        )}
-      {onDelete &&
-        isDocument &&
-        !isPending(task.status) &&
-        (confirmingDelete ? (
-          <div
-            className="task-delete-confirmation"
-            role="group"
-            aria-label={t("Подтверждение удаления")}
-          >
-            <span>{t("Документ и его файлы будут удалены.")}</span>
-            <div>
-              <button
-                type="button"
-                className="text-button task-delete-button"
-                disabled={deleting}
-                onClick={onDelete}
-              >
-                {deleting ? t("Удаляем…") : t("Удалить документ")}
-              </button>
-              <button
-                ref={cancelDelete}
-                type="button"
-                className="text-button"
-                disabled={deleting}
-                onClick={() => setConfirmingDelete(false)}
-              >
-                {t("Отмена")}
-              </button>
-            </div>
-          </div>
-        ) : (
+      <div className="task-actions">
+        {task.status === "ready" && task.preview_available && (
           <button
             type="button"
-            className="text-button task-delete-button"
-            onClick={() => setConfirmingDelete(true)}
+            className="text-button"
+            aria-expanded={previewOpen}
+            aria-controls={previewId}
+            onClick={() => void togglePreview()}
           >
-            {t("Удалить")}
+            {t("Содержание и подтверждённые факты")}
           </button>
-        ))}
+        )}
+        {onDiscuss &&
+          ["needs_input", "blocked", "failed", "ready"].includes(task.status) && (
+            <button className="text-button" onClick={onDiscuss}>
+              {task.status === "ready"
+                ? t("Обсудить и доработать")
+                : t("Обсудить с агентом")}{" "}
+              <span aria-hidden="true">↗</span>
+            </button>
+          )}
+        {onDelete &&
+          isDocument &&
+          !isPending(task.status) &&
+          (confirmingDelete ? (
+            <div
+              className="task-delete-confirmation"
+              role="group"
+              aria-label={t("Подтверждение удаления")}
+            >
+              <span>{t("Документ и его файлы будут удалены.")}</span>
+              <div>
+                <button
+                  type="button"
+                  className="text-button task-delete-button"
+                  disabled={deleting}
+                  onClick={onDelete}
+                >
+                  {deleting ? t("Удаляем…") : t("Удалить документ")}
+                </button>
+                <button
+                  ref={cancelDelete}
+                  type="button"
+                  className="text-button"
+                  disabled={deleting}
+                  onClick={() => setConfirmingDelete(false)}
+                >
+                  {t("Отмена")}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="text-button task-delete-button"
+              onClick={() => setConfirmingDelete(true)}
+            >
+              {t("Удалить")}
+            </button>
+          ))}
+      </div>
       {task.status === "ready" && task.preview_available && previewOpen && (
         <div
           id={previewId}

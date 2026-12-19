@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Chat } from "../src/Chat";
 import { TaskStatus } from "../src/components";
@@ -164,4 +164,29 @@ it("preserves the ordinary status and message when generation needs candidate de
   expect(screen.getByText("Нужны данные")).toBeInTheDocument();
   expect(screen.getByText("Подтвердите стаж работы.")).toBeInTheDocument();
   expect(screen.queryByText("Проверьте описание вакансии")).not.toBeInTheDocument();
+});
+
+it("keeps each version's actions with its status and prevents downloads from a pending review", async () => {
+  const artifact = { id: "verified", format: "pdf", filename: "CV.pdf" };
+  const tasks = [
+    makeTask({ id: "approved", status: "ready", preview_available: true, artifacts: [artifact] }),
+    makeTask({
+      id: "waiting", status: "needs_input", result: { posting_confirmation: true },
+      artifacts: [{ ...artifact, id: "unverified" }],
+    }),
+  ];
+  const job = makeJob("job-1", { description: "Develop and maintain automated tests for a web application." });
+  render(<JobCard job={job} personal tasks={tasks} hasTemplate revision={0} onProfile={vi.fn()} onState={vi.fn()} onTask={vi.fn()} />);
+  const documents = within(screen.getByRole("region", { name: "Документы" }));
+  const ready = within(documents.getByRole("group", { name: /^CV · Готово ·/ }));
+  const waiting = within(documents.getByRole("group", { name: /^CV · Проверьте описание вакансии ·/ }));
+  expect(ready.getByText("Готово")).toBeVisible();
+  expect(ready.getByRole("link", { name: "Скачать PDF" })).toHaveAttribute("href", "/api/artifacts/verified/download");
+  expect(ready.queryByRole("button", { name: "Создать по сохранённому описанию" })).not.toBeInTheDocument();
+  expect(waiting.getByText("Проверьте описание вакансии")).toBeVisible();
+  expect(waiting.queryByRole("link")).not.toBeInTheDocument();
+  expect(waiting.getByRole("button", { name: "Создать по сохранённому описанию" })).toBeVisible();
+  await userEvent.click(waiting.getByRole("button", { name: "Удалить" }));
+  expect(waiting.getByRole("group", { name: "Подтверждение удаления" })).toBeVisible();
+  expect(ready.queryByRole("group", { name: "Подтверждение удаления" })).not.toBeInTheDocument();
 });

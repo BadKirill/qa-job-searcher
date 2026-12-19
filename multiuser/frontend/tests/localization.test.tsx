@@ -155,6 +155,11 @@ it("translates the open summary, retries failures and ignores a response from an
   const description = "О компании: " + original;
   const job = makeJob("localization", {
     description,
+    match_reasons: ["Подходит по географии", "предпочтительная локация"],
+    posting: {
+      status: "unconfirmed", evidence: "Поиск оригинала занят. Повторите позже.",
+      checked_at: "2026-12-10", url: "https://example.test/job",
+    },
     summary_version: "a".repeat(64),
     summary: [{ field: "company_focus", value: original, evidence: description, url: "https://example.test/job" }],
     language_evidence: [{ kind: "required", languages: ["en", "ru"], evidence: "English and Russian", alternatives: [["en"], ["ru"]] }],
@@ -173,6 +178,9 @@ it("translates the open summary, retries failures and ignores a response from an
   await waitFor(() => expect(requests).toHaveLength(1));
   expect(requests[0].body).toEqual({ locale: "en", version: job.summary_version, snapshot_id: "snapshot" });
   expect(screen.getByText("Translating job highlights…")).toBeVisible();
+  expect(screen.getByText("Preferred location")).toBeVisible();
+  expect(screen.getByText("Location matches")).toBeVisible();
+  expect(screen.getByText(/The original listing check is busy/)).toBeVisible();
   await act(async () => requests[0].resolve(response({}, 503)));
   expect(screen.getByRole("list", { name: "Job at a glance" })).toHaveTextContent(original);
   await userEvent.click(screen.getByRole("button", { name: "Retry translation" }));
