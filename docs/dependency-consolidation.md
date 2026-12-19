@@ -52,3 +52,15 @@ dependency/secret/IaC/image scans и проверки документов в AR
 синхронизированы оба Python lock-файла. Версия pypdfium2 5.15.2 использует
 опубликованный wheel для musllinux aarch64 в ARM64-образе. Параметры OIDC,
 сборки, проверок и выката проверяются действующим CI.
+
+## Обновления 19 декабря 2026
+
+| Исходные PR | Изменения |
+| --- | --- |
+| #78, #80 | Vite 8.4.2, Playwright 1.66.0, user-event 14.6.15 и Node typings 26.6.12 в обоих frontend. TypeScript ESLint 8.75.0 в CI. |
+| #79 | Новые закреплённые SHA для CodeQL init и analyze. |
+| #81 | Ruff 0.17.7 в CI, SQLAlchemy 2.1.10 и psycopg 3.3.10 в платформе. |
+| #82, #83 | Диапазон cryptography `>=50,<52` в обоих приложениях. |
+
+CI и runtime устанавливают зависимости из lock-файлов. В обоих Python locks
+cryptography закреплена на 50.0.0. Переход на major 51 требует отдельной проверки.
