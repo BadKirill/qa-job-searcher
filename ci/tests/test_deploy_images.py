@@ -237,11 +237,10 @@ def setup_image_list(monkeypatch, images, protected, extra_tags=()):
 
     monkeypatch.setattr(deploy, "protected_release_images", lambda commit: protected)
     monkeypatch.setattr(deploy, "docker_output", docker)
-    monkeypatch.setattr(deploy.time, "sleep", lambda seconds: None)
     return removals
 
 
-def test_low_space_removes_oldest_verified_image_and_stops_at_reserve(monkeypatch):
+def test_low_space_removes_all_verified_old_images_in_order(monkeypatch):
     old = image(OLD, "1", when=9)
     old["RepoDigests"] = ["job-searcher-runtime@" + image_id("1")]
     newer = image(NEWER, "2", when=10)
@@ -262,14 +261,10 @@ def test_low_space_removes_oldest_verified_image_and_stops_at_reserve(monkeypatc
     monkeypatch.setattr(
         deploy, "verified_image_archive", lambda revision, *args: verified.append(revision) or True
     )
-    monkeypatch.setattr(
-        deploy.shutil, "disk_usage", lambda path: SimpleNamespace(free=deploy.RELEASE_DISK_RESERVE)
-    )
+    assert deploy.reclaim_release_images(INCOMING, float("inf")) == [tag(OLD), tag(NEWER)]
 
-    assert deploy.reclaim_release_images(INCOMING, 0, float("inf")) == [tag(OLD)]
-
-    assert verified == [OLD]
-    assert removals == [tag(OLD)]
+    assert verified == [OLD, NEWER]
+    assert removals == [tag(OLD), tag(NEWER)]
 
 
 @pytest.mark.parametrize("verification_failure", [False, subprocess.TimeoutExpired("aws", 15)])
@@ -288,8 +283,7 @@ def test_cleanup_proceeds_to_next_candidate_after_failed_archive_verification(
         raise verification_failure
 
     monkeypatch.setattr(deploy, "verified_image_archive", verified)
-    monkeypatch.setattr(deploy.shutil, "disk_usage", lambda path: SimpleNamespace(free=0))
-    assert deploy.reclaim_release_images(INCOMING, 0, float("inf")) == [tag(NEWER)]
+    assert deploy.reclaim_release_images(INCOMING, float("inf")) == [tag(NEWER)]
     assert removals == [tag(NEWER)]
     logged = json.loads(capsys.readouterr().out)
     assert logged["event"] == "release_image_skipped" and logged["image"] == tag(OLD)
@@ -311,9 +305,8 @@ def test_concurrent_image_changes_leave_the_changed_candidate_alone(monkeypatch,
 
     monkeypatch.setattr(deploy, "docker_output", changed_image)
     monkeypatch.setattr(deploy, "verified_image_archive", lambda *args: True)
-    monkeypatch.setattr(deploy.shutil, "disk_usage", lambda path: SimpleNamespace(free=0))
 
-    assert deploy.reclaim_release_images(INCOMING, 0, float("inf")) == [tag(NEWER)]
+    assert deploy.reclaim_release_images(INCOMING, float("inf")) == [tag(NEWER)]
     assert removals == [tag(NEWER)]
     assert tag(OLD) in capsys.readouterr().out
 
@@ -326,12 +319,12 @@ def test_cleanup_does_not_verify_a_candidate_without_remaining_time(monkeypatch,
     monkeypatch.setattr(
         deploy, "verified_image_archive", lambda *args: pytest.fail("Unexpected S3 verification")
     )
-    assert deploy.reclaim_release_images(INCOMING, 0, 10) == []
+    assert deploy.reclaim_release_images(INCOMING, 10) == []
     assert not removals
 
 
 @pytest.mark.parametrize("mode", ["enough_space", "reclaimed", "unavailable"])
-def test_image_cleanup_logs_measured_headroom_and_enforces_reserve(monkeypatch, capsys, mode):
+def test_image_cleanup_logs_measured_headroom(monkeypatch, capsys, mode):
     reserve = deploy.RELEASE_DISK_RESERVE
     before = reserve if mode == "enough_space" else reserve - 1
     after = before if mode == "unavailable" else reserve
@@ -339,19 +332,15 @@ def test_image_cleanup_logs_measured_headroom_and_enforces_reserve(monkeypatch, 
     monkeypatch.setattr(deploy.shutil, "disk_usage", lambda path: SimpleNamespace(free=next(sizes)))
     monkeypatch.setattr(deploy.time, "monotonic", lambda: 10)
 
-    def reclaim(commit, free, deadline):
+    def reclaim(commit, deadline):
         assert mode != "enough_space"
-        assert commit == INCOMING and free == before and deadline == 130
+        assert commit == INCOMING and deadline == 130
         if mode == "unavailable":
             raise subprocess.CalledProcessError(1, ["docker", "inspect"])
         return [tag(OLD)]
 
     monkeypatch.setattr(deploy, "reclaim_release_images", reclaim)
-    if mode == "unavailable":
-        with pytest.raises(RuntimeError, match="Insufficient deployment disk space"):
-            deploy.cleanup_release_images(INCOMING)
-    else:
-        deploy.cleanup_release_images(INCOMING)
+    deploy.cleanup_release_images(INCOMING)
 
     report = json.loads(capsys.readouterr().out)
     assert report["event"] == "release_image_cleanup"

@@ -8,6 +8,7 @@ fi
 cd /srv/qa-job-searcher
 bucket=$(cat .runtime/backup-bucket)
 name="daily-$(date -u +%Y%m%dT%H%M%SZ)"
+started=$(date -u +%s)
 services=(api scheduler search-worker chat-worker document-worker)
 compose() {
     docker compose -p job-searcher-aws --env-file .runtime/runtime.env -f compose.runtime.yaml -f compose.aws.json "$@"
@@ -49,9 +50,15 @@ compose run --rm --no-deps -T maintenance tar -C /backups -czf - "$name" > ".run
 sha256sum ".runtime/exports/$name.tar.gz" > ".runtime/exports/$name.tar.gz.sha256"
 resume
 trap - EXIT
-aws s3 cp ".runtime/exports/$name.tar.gz" "s3://$bucket/backups/$name.tar.gz" --region eu-north-1 --sse AES256 --only-show-errors
-aws s3 cp ".runtime/exports/$name.tar.gz.sha256" "s3://$bucket/backups/$name.tar.gz.sha256" --region eu-north-1 --sse AES256 --only-show-errors
-aws s3 cp ".runtime/exports/$name.digest.json" "s3://$bucket/backups/$name.digest.json" --region eu-north-1 --sse AES256 --only-show-errors
+for suffix in tar.gz tar.gz.sha256 digest.json; do
+    aws s3 cp ".runtime/exports/$name.$suffix" "s3://$bucket/backups/$name.$suffix" \
+        --region eu-north-1 --sse AES256 --checksum-algorithm SHA256 --only-show-errors
+done
+read -r archive_checksum _ < ".runtime/exports/$name.tar.gz.sha256"
+backup_root=$(docker volume inspect --format '{{.Mountpoint}}' job-searcher-aws_backups)
+manifest_checksum=$(sha256sum < "$backup_root/$name/manifest.json")
+python3 /usr/local/lib/qa-job-searcher/backup_cleanup.py record \
+    "$name" "$archive_checksum" "${manifest_checksum%% *}" "$((started + 13 * 86400))"
 compose run --rm --no-deps -T maintenance find /backups -mindepth 1 -maxdepth 1 -type d -name 'daily-*' -mtime +14 -exec rm -rf -- '{}' +
 find .runtime/exports -mindepth 1 -maxdepth 1 -type f -name 'daily-*' -mtime +14 -delete
 printf '%s\n' "$name" > /var/lib/qa-job-searcher/last-backup
