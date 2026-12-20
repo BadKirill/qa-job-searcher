@@ -3068,7 +3068,15 @@ test("a pasted vacancy shows score evidence after the CV is confirmed and suppor
       await expect(role.locator(".job-fit-score circle[stroke-dasharray]")).toHaveCSS("stroke", accent);
       const status = (await card.locator(".job-fit-status").boundingBox())!;
       const toggle = (await hideScore.boundingBox())!;
-      expect(status.width).toBeGreaterThanOrEqual(150);
+      expect(status.width, `Текст оценки при ширине окна ${width} px`).toBeGreaterThanOrEqual(150);
+      if (width === 320) {
+        const workspace = member.locator(".workspace");
+        await workspace.evaluate((el) => el.style.setProperty("max-width", "calc(100vw - 17px)"));
+        expect((await workspace.boundingBox())!.width).toBeLessThanOrEqual(width - 17);
+        const narrowStatus = (await card.locator(".job-fit-status").boundingBox())!;
+        expect(narrowStatus.width, "Текст оценки с местом для полосы прокрутки").toBeGreaterThanOrEqual(150);
+        await workspace.evaluate((el) => el.style.removeProperty("max-width"));
+      }
       if (width <= 801) {
         expect(status.y + status.height + 8).toBeLessThanOrEqual(toggle.y);
         expect(cvBox!.x).toBe(vacancyBox!.x);
