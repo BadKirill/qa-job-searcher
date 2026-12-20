@@ -44,6 +44,7 @@ def test_release_identifiers_reject_shell_and_path_input(value, length):
         "revision",
         "loaded_config",
         "old_manifest",
+        "unpack_failure",
     ],
 )
 def test_prepare_checks_hashes_scope_architecture_and_source(runtime, monkeypatch, defect):
@@ -93,17 +94,38 @@ def test_prepare_checks_hashes_scope_architecture_and_source(runtime, monkeypatc
         manifest["image_fingerprint"] = deploy.fingerprint(image)
         contents["release.json"] = json.dumps(manifest).encode()
         expected = __import__("hashlib").sha256(contents["release.json"]).hexdigest()
-    monkeypatch.setattr(
-        deploy, "run", lambda *args, **kwargs: SimpleNamespace(stdout=json.dumps([image]))
-    )
-    if defect:
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        if command[:2] == ["docker", "run"] and defect == "unpack_failure":
+            raise subprocess.CalledProcessError(125, command)
+        return SimpleNamespace(stdout=json.dumps([image]))
+
+    monkeypatch.setattr(deploy, "run", run)
+    if defect == "unpack_failure":
+        with pytest.raises(subprocess.CalledProcessError):
+            deploy.prepare(COMMIT, expected)
+        assert [command[:2] for command in commands] == [
+            ["docker", "load"],
+            ["docker", "image"],
+            ["docker", "run"],
+        ]
+    elif defect:
         with pytest.raises(ValueError):
             deploy.prepare(COMMIT, expected)
     else:
         directory = deploy.prepare(COMMIT, expected)
-        assert directory.name == COMMIT
         assert not (directory / "runtime-image.tar.gz").exists()
         assert (directory / "release.json").is_file()
+        assert [command[:2] for command in commands] == [
+            ["docker", "load"],
+            ["docker", "image"],
+            ["docker", "run"],
+            ["caddy", "validate"],
+        ]
+        assert "--network=none" in commands[2]
+        assert "--read-only" in commands[2]
 
 
 def test_prepare_rejects_symlink_to_external_release_directory(runtime, tmp_path, monkeypatch):
@@ -201,14 +223,32 @@ def test_activation_rollback_preserves_database_and_private_files(runtime, monke
     assert all("--wait" not in args for args in calls)
 
 
-def test_backup_and_activation_sequence_under_shared_lock(runtime, monkeypatch):
+@pytest.mark.parametrize("low_space", [None, "before", "after"])
+def test_backup_and_activation_sequence_under_shared_lock(runtime, monkeypatch, low_space):
     calls = []
+    reserve = deploy.RELEASE_DISK_RESERVE
+    free = reserve - 1 if low_space == "before" else reserve
+
+    def cleanup_backups():
+        nonlocal free
+        free = reserve
+        calls.append("clean backups")
+
+    def prepare(*args):
+        nonlocal free
+        if low_space == "after":
+            free = reserve - 1
+        calls.append("prepare")
+        return runtime
+
+    monkeypatch.setattr(deploy.shutil, "disk_usage", lambda path: SimpleNamespace(free=free))
     monkeypatch.setattr(deploy, "acquire_deploy_lock", lambda lock: calls.append("lock"))
     monkeypatch.setattr(deploy, "cleanup_release_archives", lambda: calls.append("archives"))
     monkeypatch.setattr(
         deploy, "cleanup_release_images", lambda commit: calls.append(("images", commit))
     )
-    monkeypatch.setattr(deploy, "prepare", lambda *args: calls.append("prepare") or runtime)
+    monkeypatch.setattr(deploy, "cleanup_release_backups", cleanup_backups)
+    monkeypatch.setattr(deploy, "prepare", prepare)
     monkeypatch.setattr(deploy, "dc", lambda *args: calls.append("validate"))
     monkeypatch.setattr(
         deploy,
@@ -217,11 +257,13 @@ def test_backup_and_activation_sequence_under_shared_lock(runtime, monkeypatch):
     )
     monkeypatch.setattr(deploy, "activate", lambda directory: calls.append("activate"))
     deploy.deploy(COMMIT, "b" * 64)
+    cleanup = [("images", COMMIT), "clean backups"]
     assert calls == [
         "lock",
         "archives",
-        ("images", COMMIT),
+        *(cleanup if low_space == "before" else []),
         "prepare",
+        *(cleanup if low_space == "after" else []),
         "validate",
         ("backup", "1"),
         "activate",
@@ -229,6 +271,62 @@ def test_backup_and_activation_sequence_under_shared_lock(runtime, monkeypatch):
     assert (runtime / ".runtime/deployed-commit").read_text().strip() == COMMIT
     monkeypatch.setattr("sys.argv", ["deploy", COMMIT, "b" * 64])
     deploy.main()
+
+
+@pytest.mark.parametrize(
+    "defect", [None, "mount", "driver", "name", "options", "root", "dots", "error"]
+)
+def test_release_backup_cleanup_requires_only_the_compose_backup_volume(
+    runtime, monkeypatch, capsys, defect
+):
+    docker_root = runtime / "docker"
+    name = "job-searcher-aws_backups"
+    mount = docker_root / "volumes" / name / "_data"
+    volume = {"Name": name, "Driver": "local", "Mountpoint": str(mount), "Options": None}
+    if defect == "mount":
+        volume["Mountpoint"] = str(runtime)
+    if defect == "driver":
+        volume["Driver"] = "external"
+    if defect == "name":
+        volume["Name"] = "database"
+    if defect == "options":
+        volume["Options"] = {"o": "bind"}
+    if defect == "root":
+        docker_root = docker_root.relative_to(runtime)
+    if defect == "dots":
+        docker_root = docker_root / ".."
+
+    def docker(*args):
+        if args[0] == "info":
+            if defect == "error":
+                raise subprocess.CalledProcessError(1, "docker info")
+            return str(docker_root)
+        assert args == ("volume", "inspect", name)
+        return json.dumps([volume])
+
+    def reclaim(backup_root, exports, receipts, *, now):
+        assert defect is None
+        assert (backup_root, exports, receipts, now) == (
+            mount,
+            runtime / ".runtime/exports",
+            deploy.RECEIPTS,
+            700,
+        )
+        return ["daily-20261212T141203Z"]
+
+    monkeypatch.setattr(deploy.time, "time", lambda: 700)
+    monkeypatch.setattr(deploy, "docker_output", docker)
+    monkeypatch.setattr(deploy, "reclaim_local_backups", reclaim)
+    deploy.cleanup_release_backups()
+    report = json.loads(capsys.readouterr().out)
+    assert report["event"] == "release_backup_cleanup"
+    if defect is None:
+        assert report["status"] == "checked"
+        assert report["backups_removed"] == ["daily-20261212T141203Z"]
+    else:
+        expected = "CalledProcessError" if defect == "error" else "ValueError"
+        assert report["status"] == expected
+        assert report["backups_removed"] == []
 
 
 def test_cleanup_removes_only_local_runtime_image_archives(runtime, capsys, monkeypatch):
@@ -298,6 +396,26 @@ def test_cleanup_failure_stops_delivery_before_preparation(runtime, monkeypatch)
     monkeypatch.setattr(deploy, "prepare", lambda *args: pytest.fail("Unexpected release download"))
     with pytest.raises(PermissionError, match="Release cache is not writable"):
         deploy.deploy(COMMIT, "b" * 64)
+
+
+def test_insufficient_disk_space_stops_delivery_before_preparation(runtime, monkeypatch):
+    free = 1_036_460_032
+    previous_commit = "c" * 40
+    deployed = runtime / ".runtime/deployed-commit"
+    deployed.write_text(previous_commit + "\n")
+    monkeypatch.setattr(deploy.shutil, "disk_usage", lambda path: SimpleNamespace(free=free))
+    monkeypatch.setattr(deploy, "reclaim_release_images", lambda *args: [])
+    monkeypatch.setattr(deploy, "cleanup_release_backups", lambda: None)
+    monkeypatch.setattr(deploy, "prepare", lambda *args: pytest.fail("Unexpected preparation"))
+    monkeypatch.setattr(deploy, "run", lambda *args, **kwargs: pytest.fail("Unexpected backup"))
+
+    with pytest.raises(
+        RuntimeError, match=f"{free} bytes free, {deploy.RELEASE_DISK_RESERVE} required"
+    ):
+        deploy.deploy(COMMIT, "b" * 64)
+
+    assert deployed.read_text().strip() == previous_commit
+    assert not (runtime / ".runtime/releases" / COMMIT).exists()
 
 
 @pytest.mark.parametrize("commit, checksum", [("invalid", "b" * 64), (COMMIT, "invalid")])

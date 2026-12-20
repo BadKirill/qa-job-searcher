@@ -12,8 +12,10 @@ from contextlib import closing
 from pathlib import Path
 
 if __package__:
+    from .backup_cleanup import RECEIPTS, reclaim_local_backups
     from .image_identity import fingerprint
 else:
+    from backup_cleanup import RECEIPTS, reclaim_local_backups
     from image_identity import fingerprint
 
 ROOT = Path("/srv/qa-job-searcher")
@@ -114,6 +116,20 @@ def prepare(commit, expected):
         raise ValueError("Loaded image identity or architecture mismatch")
     if image["Config"].get("Labels", {}).get("org.opencontainers.image.revision") != commit:
         raise ValueError("Image source revision mismatch")
+    run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network=none",
+            "--read-only",
+            "--entrypoint",
+            "python",
+            RUNTIME_IMAGE_PREFIX + commit,
+            "--version",
+        ],
+        timeout=30,
+    )
     run(["caddy", "validate", "--config", str(directory / "Caddyfile"), "--adapter", "caddyfile"])
     (directory / "runtime-image.tar.gz").unlink()
     return directory
@@ -422,7 +438,7 @@ def verified_image_archive(commit, image, deadline):
     )
 
 
-def reclaim_release_images(commit, free_bytes, deadline):
+def reclaim_release_images(commit, deadline):
     references, protected_ids = protected_release_images(commit)
     candidates = {
         reference
@@ -442,7 +458,7 @@ def reclaim_release_images(commit, free_bytes, deadline):
     digest_prefix = RUNTIME_IMAGE_PREFIX.removesuffix(":") + "@"
     removed = []
     for image in sorted(images, key=lambda item: item["Created"]):
-        if free_bytes >= RELEASE_DISK_RESERVE or time.monotonic() >= deadline:
+        if time.monotonic() >= deadline:
             break
         tags = image["RepoTags"] or []
         if (
@@ -493,8 +509,6 @@ def reclaim_release_images(commit, free_bytes, deadline):
             )
             continue
         removed.append(reference)
-        time.sleep(2)
-        free_bytes = shutil.disk_usage(ROOT).free
     return removed
 
 
@@ -504,11 +518,12 @@ def cleanup_release_images(commit):
     status = "sufficient_space"
     if free_before < RELEASE_DISK_RESERVE:
         try:
-            removed = reclaim_release_images(commit, free_before, time.monotonic() + 120)
+            removed = reclaim_release_images(commit, time.monotonic() + 120)
             status = "checked"
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             status = type(error).__name__
     free_after = shutil.disk_usage(ROOT).free
+    reserve_reached = free_after >= RELEASE_DISK_RESERVE
     print(
         json.dumps(
             {
@@ -518,11 +533,66 @@ def cleanup_release_images(commit):
                 "minimum_free_bytes": RELEASE_DISK_RESERVE,
                 "free_bytes_before": free_before,
                 "free_bytes_after": free_after,
-                "reserve_reached": free_after >= RELEASE_DISK_RESERVE,
+                "reserve_reached": reserve_reached,
             }
         ),
         flush=True,
     )
+
+
+def cleanup_release_backups():
+    free_before = shutil.disk_usage(ROOT).free
+    removed = []
+    status = "checked"
+    try:
+        docker_root = Path(docker_output("info", "--format", "{{.DockerRootDir}}").strip())
+        volume_name = "job-searcher-aws_backups"
+        (volume,) = json.loads(docker_output("volume", "inspect", volume_name))
+        mount = docker_root / "volumes" / volume_name / "_data"
+        if (
+            not docker_root.is_absolute()
+            or ".." in docker_root.parts
+            or volume["Name"] != volume_name
+            or volume["Driver"] != "local"
+            or volume["Mountpoint"] != str(mount)
+            or volume.get("Options")
+        ):
+            raise ValueError("Unexpected Docker backup volume")
+        removed = reclaim_local_backups(mount, ROOT / ".runtime/exports", RECEIPTS, now=time.time())
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        status = type(error).__name__
+    print(
+        json.dumps(
+            {
+                "event": "release_backup_cleanup",
+                "status": status,
+                "backups_removed": removed,
+                "free_bytes_before": free_before,
+                "free_bytes_after": shutil.disk_usage(ROOT).free,
+            }
+        ),
+        flush=True,
+    )
+
+
+def ensure_release_disk_space(commit):
+    free = shutil.disk_usage(ROOT).free
+    if free >= RELEASE_DISK_RESERVE:
+        return
+    print(
+        json.dumps(
+            {"event": "release_waiting_for_disk_space", "free_bytes": free},
+        ),
+        flush=True,
+    )
+    cleanup_release_images(commit)
+    cleanup_release_backups()
+    free = shutil.disk_usage(ROOT).free
+    if free < RELEASE_DISK_RESERVE:
+        raise RuntimeError(
+            f"Insufficient deployment disk space after cleanup: "
+            f"{free} bytes free, {RELEASE_DISK_RESERVE} required"
+        )
 
 
 def deploy(commit, expected):
@@ -531,8 +601,9 @@ def deploy(commit, expected):
     with LOCK.open("w") as lock:
         acquire_deploy_lock(lock)
         cleanup_release_archives()
-        cleanup_release_images(commit)
+        ensure_release_disk_space(commit)
         directory = prepare(commit, expected)
+        ensure_release_disk_space(commit)
         dc("config", "--quiet")
         run(
             ["/usr/local/sbin/qa-job-searcher-backup"],
