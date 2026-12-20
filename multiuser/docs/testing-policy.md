@@ -2,7 +2,7 @@
 
 CI платформы расположен в корневом `.github/workflows/quality-multiuser.yml`;
 его рабочий каталог — `multiuser/`. Quality gate и Docker-репетиция используют
-`ubuntu-24.04` и Playwright 1.65.2. Прежняя версия Playwright 1.56.1 не могла
+`ubuntu-24.04` и Playwright 1.66.0. Прежняя версия Playwright 1.56.1 не могла
 установить Chromium на Ubuntu 26.04. Смена ОС или версии Playwright требует
 полного успешного CI, включая установку браузера и системных библиотек.
 
