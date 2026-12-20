@@ -168,6 +168,20 @@ def _older_expanded_names(names):
     return set(names) - protected
 
 
+def _report_cleanup_failure(name, artifact, error):
+    print(
+        json.dumps(
+            {
+                "event": "release_backup_skipped",
+                "backup": name,
+                "artifact": artifact,
+                "reason": type(error).__name__,
+            }
+        ),
+        flush=True,
+    )
+
+
 def reclaim_local_backups(
     backup_root: Path, exports: Path, receipts: Path, *, now: float
 ) -> list[str]:
@@ -207,16 +221,16 @@ def reclaim_local_backups(
                 ):
                     shutil.rmtree(path)
                     removed.add(name)
-            except (OSError, ValueError):
-                pass
+            except (OSError, ValueError) as error:
+                _report_cleanup_failure(name, "expanded", error)
         if name in archive_candidates:
             path = exports / (name + ARCHIVE_SUFFIX)
             try:
                 if _matches_hash(path, export_device, mounts, receipt.archive_sha256):
                     path.unlink()
                     removed.add(name)
-            except (OSError, ValueError):
-                pass
+            except (OSError, ValueError) as error:
+                _report_cleanup_failure(name, "archive", error)
     return sorted(removed)
 
 

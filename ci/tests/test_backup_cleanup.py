@@ -271,20 +271,20 @@ def test_cleanup_rejects_unusable_clock_or_unsafe_rmtree(populated, monkeypatch)
     assert cleanup.reclaim_local_backups(*populated, now=NOW) == []
 
 
-def test_failed_file_scan_and_deletion_leave_candidates(populated, monkeypatch):
+def test_failed_file_scan_and_deletion_leave_candidates(populated, monkeypatch, capsys):
     expanded, exports, _ = populated
     original = cleanup.os.fwalk
 
     def walk(path, *, onerror):
         if path.name == OLDER:
-            onerror(PermissionError())
+            onerror(PermissionError(f"Unable to scan {path}"))
         return original(path, onerror=onerror)
 
     unlink = Path.unlink
 
     def fail_unlink(path, *args, **kwargs):
         if path.name == OLDER + ".tar.gz":
-            raise PermissionError
+            raise PermissionError(f"Unable to remove {path}")
         return unlink(path, *args, **kwargs)
 
     monkeypatch.setattr(cleanup.os, "fwalk", walk)
@@ -292,6 +292,15 @@ def test_failed_file_scan_and_deletion_leave_candidates(populated, monkeypatch):
     assert cleanup.reclaim_local_backups(*populated, now=NOW) == [SAME_DAY]
     assert (expanded / OLDER).is_dir()
     assert (exports / (OLDER + ".tar.gz")).is_file()
+    assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
+        {
+            "event": "release_backup_skipped",
+            "backup": OLDER,
+            "artifact": artifact,
+            "reason": "PermissionError",
+        }
+        for artifact in ("expanded", "archive")
+    ]
 
 
 def test_record_creates_private_receipt_and_accepts_exact_retry(backup_paths):
