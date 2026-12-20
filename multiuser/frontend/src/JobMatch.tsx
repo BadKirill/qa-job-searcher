@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
+import { Icon } from "./components";
 import { useRevealTarget } from "./revealElement";
 import { useLocale, type Translate } from "./locale";
 import type { JobMatchAssessment, JobMatchBlock, JobSkillRequirement } from "./types";
@@ -60,6 +61,13 @@ function ScoreBadge({ score, total = false, average = false }: {
       aria-label={total || score === null ? value : `${value}. ${label}`}
       title={label}
     >
+      <svg aria-hidden="true" viewBox="0 0 48 48" fill="none" strokeWidth="3.5">
+        <circle cx="24" cy="24" r="22" stroke="var(--border)" />
+        {score !== null && (
+          <circle cx="24" cy="24" r="22" stroke="currentColor" strokeLinecap="round"
+            pathLength="10" strokeDasharray={`${score} 10`} transform="rotate(-90 24 24)" />
+        )}
+      </svg>
       {score === null ? "—" : total ? `${score}/10` : score}
     </span>
   );
@@ -141,7 +149,8 @@ function MatchBlock({ block, headingId, targetRole }: {
   const { t } = useLocale();
   const requirements = block.skill_requirements;
   return (
-    <section className={requirements?.length ? "job-fit-block job-fit-skills" : "job-fit-block"} aria-labelledby={headingId}>
+    <section className="job-fit-block" aria-labelledby={headingId}>
+      <ScoreBadge score={block.score} />
       <div className="job-fit-block-heading">
         <h3 id={headingId}>{t(blockLabels[block.key])}</h3>
         {targetRole && <p className="job-fit-target">{t("Целевая роль: {0}", targetRole)}</p>}
@@ -149,14 +158,13 @@ function MatchBlock({ block, headingId, targetRole }: {
           {t(blockRequirementLabels[block.required_status])}
         </p>}
       </div>
-      <ScoreBadge score={block.score} />
+      <MatchExplanation className="job-fit-explanation" explanation={block.explanation} />
       {requirements?.length
         ? <SkillRequirements requirements={requirements} />
         : <dl className="job-fit-values">
           <Evidence label={t("В вашем CV")} entries={block.cv} empty={t("Подтверждённых сведений нет")} />
           <Evidence label={t("В вакансии")} entries={block.vacancy} empty={t("В описании не указано")} />
         </dl>}
-      <MatchExplanation className="job-fit-explanation" explanation={block.explanation} />
     </section>
   );
 }
@@ -186,12 +194,12 @@ export function JobMatch({ assessment, hasTemplate, belowThreshold, children }: 
   return (
     <div className="job-fit">
       <div className="job-fit-summary">
-        <div className="job-fit-average">
-          <ScoreBadge score={score} total average={average} />
-          {average && <span aria-hidden="true">{t("Среднее")}</span>}
-        </div>
+        <ScoreBadge score={score} total average={average} />
         <div className="job-fit-status">
-          <strong>{t("Совпадение с CV")}</strong>
+          <div className="job-fit-title">
+            <strong>{t("Совпадение с CV")}</strong>
+            {average && <span aria-hidden="true">{t("Средний балл")}</span>}
+          </div>
           <span className="job-fit-outcome" data-requirement={requirementIssue}>{t(status)}</span>
           {score !== null && belowThreshold && <span className="job-fit-coverage">{t("Ниже вашего порога")}</span>}
           {scored.length > 0 && <span className="job-fit-coverage">{t("Оценено {0} из {1} блоков", scored.length, blocks.length)}</span>}
@@ -207,6 +215,7 @@ export function JobMatch({ assessment, hasTemplate, belowThreshold, children }: 
           }}
         >
           {t(open ? "Скрыть оценку по блокам" : "Показать оценку по блокам")}
+          <Icon name="chevron" size={16} />
         </button>
       </div>
       <section id={panelId} className="job-fit-panel" aria-label={t("Оценка совпадения")} hidden={!open}>

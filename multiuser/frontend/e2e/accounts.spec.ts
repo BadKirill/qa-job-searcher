@@ -2188,7 +2188,7 @@ async function checkWorkspaceLayout(
         if (image === "jobs") {
           await expectSearchResultsOrder(member);
           if (inspectExpanded) {
-            const controls = member.locator(".page-heading button, .job-actions .button, .job-footer button, .task-status > .text-button, .download-link");
+            const controls = member.locator(".page-heading button, .job-actions .button, .job-footer button, .task-status button, .download-link");
             await inspectDisclosures(member, member.locator("body"), controls);
             const preview = member.getByRole("button", { name: "Содержание и подтверждённые факты", exact: true });
             const previewPanel = member.getByRole("region", { name: "Проверенное содержание документа" });
@@ -2532,7 +2532,7 @@ test("automatic ATS checks enrich a fragment and hide a confirmed closure", asyn
     const open = member.getByRole("article", { name: "Platform Specialist · Open" });
     await expect(open.locator(".job-actions .button").first()).toBeVisible();
     await expectStableControls(open.locator(".job-actions .button"), async () => {
-    await open.getByText("Подробнее о вакансии", { exact: true }).click();
+      await open.getByText("Подробнее о вакансии", { exact: true }).click();
       await expect(open.locator(".posting-check")).toBeVisible();
     }, "Проверка оригинала в карточке");
     await expect(open.getByRole("list", { name: "Кратко о вакансии" })).toContainText("fintech");
@@ -2543,8 +2543,22 @@ test("automatic ATS checks enrich a fragment and hide a confirmed closure", asyn
     const postingCheck = open.locator(".posting-check");
     const vacancyLink = open.getByRole("link", { name: "Перейти на страницу вакансии" });
     const viewport = member.viewportSize()!;
-    for (const width of [viewport.width, 320]) {
+    for (const width of [viewport.width, 621, 320]) {
       await member.setViewportSize({ width, height: viewport.height });
+      const highlights = open.getByRole("list", { name: "Кратко о вакансии" });
+      const rows = await highlights.getByRole("listitem").evaluateAll((items) =>
+        items.map((item) => {
+          const { top, bottom, width } = item.getBoundingClientRect();
+          const text = item.querySelector("p")!.getBoundingClientRect();
+          return { top, bottom, width, textWidth: text.width };
+        }));
+      expect(rows.length).toBeGreaterThan(1);
+      for (const [index, row] of rows.entries()) {
+        if (index) expect(row.top).toBeGreaterThanOrEqual(rows[index - 1].bottom);
+        expect(row.textWidth).toBeGreaterThan(row.width * 0.5);
+      }
+      await expectLayoutIntegrity(member);
+      await expectReadableColors(member);
       const checkBounds = (await postingCheck.boundingBox())!;
       const actionBounds = (await vacancyLink.boundingBox())!;
       expect(checkBounds.y - (actionBounds.y + actionBounds.height)).toBeGreaterThanOrEqual(16);
@@ -3037,8 +3051,8 @@ test("a pasted vacancy shows score evidence after the CV is confirmed and suppor
       await expect(badge).toHaveAttribute("data-band", "excellent");
       await expect(badge).toHaveCSS("border-top-left-radius", "50%");
     }
-    for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1050 }]) {
-      await member.setViewportSize(viewport);
+    for (const width of [320, 390, 621, 801, 1440]) {
+      await member.setViewportSize({ width, height: 900 });
       const role = rows.filter({ has: member.getByRole("heading", { name: "Роль", exact: true }) });
       const [cvBox, vacancyBox, scoreBox] = await Promise.all([
         role.locator(".job-fit-evidence").nth(0).boundingBox(),
@@ -3046,14 +3060,34 @@ test("a pasted vacancy shows score evidence after the CV is confirmed and suppor
         role.locator(".job-fit-score").boundingBox(),
       ]);
       expect(scoreBox!.width).toBe(scoreBox!.height);
-      if (viewport.width <= 620) {
+      const heading = (await role.getByRole("heading").boundingBox())!;
+      expect(scoreBox!.x + scoreBox!.width + 8).toBeLessThanOrEqual(heading.x);
+      expect(heading.y).toBeLessThan(scoreBox!.y + scoreBox!.height);
+      expect(scoreBox!.y + scoreBox!.height + 12).toBeLessThanOrEqual(cvBox!.y);
+      const accent = await card.locator(".job-actions .primary").evaluate((button) => getComputedStyle(button).backgroundColor);
+      await expect(role.locator(".job-fit-score circle[stroke-dasharray]")).toHaveCSS("stroke", accent);
+      const status = (await card.locator(".job-fit-status").boundingBox())!;
+      const toggle = (await hideScore.boundingBox())!;
+      expect(status.width, `Текст оценки при ширине окна ${width} px`).toBeGreaterThanOrEqual(150);
+      if (width === 320) {
+        const workspace = member.locator(".workspace");
+        await workspace.evaluate((el) => el.style.setProperty("max-width", "calc(100vw - 17px)"));
+        expect((await workspace.boundingBox())!.width).toBeLessThanOrEqual(width - 17);
+        const narrowStatus = (await card.locator(".job-fit-status").boundingBox())!;
+        expect(narrowStatus.width, "Текст оценки с местом для полосы прокрутки").toBeGreaterThanOrEqual(150);
+        await workspace.evaluate((el) => el.style.removeProperty("max-width"));
+      }
+      if (width <= 801) {
+        expect(status.y + status.height + 8).toBeLessThanOrEqual(toggle.y);
         expect(cvBox!.x).toBe(vacancyBox!.x);
         expect(cvBox!.width).toBe(vacancyBox!.width);
         expect(cvBox!.y + cvBox!.height).toBeLessThan(vacancyBox!.y);
         expect(scoreBox!.y + scoreBox!.height).toBeLessThanOrEqual(cvBox!.y);
       } else {
+        expect(status.x + status.width + 8).toBeLessThanOrEqual(toggle.x);
         expect(cvBox!.x + cvBox!.width).toBeLessThanOrEqual(vacancyBox!.x);
-        expect(vacancyBox!.x + vacancyBox!.width).toBeLessThanOrEqual(scoreBox!.x);
+        expect(cvBox!.y).toBe(vacancyBox!.y);
+        expect(cvBox!.width).toBeCloseTo(vacancyBox!.width, 0);
       }
       await expectLayoutIntegrity(member);
       await expectReadableColors(member);
@@ -3074,15 +3108,48 @@ test("a pasted vacancy shows score evidence after the CV is confirmed and suppor
     const document = card.locator(".task-ready");
     await expect(document.getByText(/^Эталон:/)).toBeVisible();
     await expect(document.getByText("Сохранённое описание", { exact: true })).toBeVisible();
-    const taskActions = card.locator(".task-needs_input > .text-button");
+    const taskActions = card.locator(".task-needs_input button");
     const actionBoxes = await taskActions.evaluateAll((buttons) => buttons.map((button) => {
       const { x, y, height } = button.getBoundingClientRect();
       return { x, y, height };
     }));
     expect(actionBoxes).toHaveLength(3);
     expect(actionBoxes.every((box) => box.x === actionBoxes[0].x && box.height >= 44)).toBe(true);
-    expect(actionBoxes[0].y + actionBoxes[0].height).toBeLessThanOrEqual(actionBoxes[1].y);
-    await expectLayoutIntegrity(member);
+    expect(actionBoxes[0].y + actionBoxes[0].height + 12).toBeLessThanOrEqual(actionBoxes[1].y);
+    await hideScore.click();
+    for (const width of [320, 390, 1440]) {
+      await member.setViewportSize({ width, height: 900 });
+      const [summary, documents, ready, waiting, details] = await Promise.all([
+        card.locator(".job-fit-summary").boundingBox(),
+        card.getByRole("region", { name: "Документы" }).boundingBox(),
+        document.boundingBox(),
+        card.locator(".task-needs_input").boundingBox(),
+        card.locator(".job-card-details").boundingBox(),
+      ]);
+      expect(documents!.y - summary!.y - summary!.height).toBeGreaterThanOrEqual(20);
+      expect(details!.y - documents!.y - documents!.height).toBeGreaterThanOrEqual(16);
+      if (width <= 390) {
+        expect(ready!.x).toBe(waiting!.x);
+        expect(Math.abs(ready!.y - waiting!.y)).toBeGreaterThanOrEqual(Math.min(ready!.height, waiting!.height) + 12);
+      } else {
+        expect(ready!.y).toBe(waiting!.y);
+        expect(Math.abs(ready!.x - waiting!.x)).toBeGreaterThanOrEqual(ready!.width + 12);
+      }
+      await expectLayoutIntegrity(member);
+      await expectReadableColors(member);
+    }
+    const preview = document.getByRole("button", { name: "Содержание и подтверждённые факты" });
+    const panel = document.getByRole("region", { name: "Проверенное содержание документа" });
+    const controls = card.locator(".document-tasks button, .download-link");
+    await expectStableControls(controls, async () => {
+      await preview.click();
+      await expect(panel.locator("details").first()).toBeVisible();
+      expect((await panel.boundingBox())!.height).toBeGreaterThan(100);
+    }, "Открытие содержания рядом с другим документом");
+    await expectStableControls(controls, async () => {
+      await preview.click();
+      await expect(panel).toBeHidden();
+    }, "Закрытие содержания рядом с другим документом");
   } finally {
     await context.close();
   }

@@ -15,15 +15,19 @@ test.each([
   [3, "low", "Низкое совпадение"],
   [2, "poor", "Плохое совпадение"],
   [1, "poor", "Плохое совпадение"],
-])("score %i uses the expected color band and text in the card and its detail row", async (score, band, label) => {
+])("score %i sets the ring length and label in the summary and the corresponding section", async (score, band, label) => {
   render(<JobMatch hasTemplate assessment={{ score, blocks: [
     { key: "skills", score, cv: ["Playwright"], vacancy: ["Playwright"], explanation: "Проверка навыков" },
   ] }} />);
-  expect(screen.getByRole("img", { name: `${score} из 10` })).toHaveAttribute("data-band", band);
+  const total = screen.getByRole("img", { name: `${score} из 10` });
+  expect(total).toHaveAttribute("data-band", band);
+  expect(total.querySelector("circle[stroke-dasharray]")).toHaveAttribute("stroke-dasharray", `${score} 10`);
   expect(screen.getByText(label)).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Показать оценку по блокам" }));
   const row = screen.getByRole("region", { name: "Навыки" });
-  expect(within(row).getByRole("img", { name: `${score} из 10. ${label}` })).toHaveAttribute("data-band", band);
+  const section = within(row).getByRole("img", { name: `${score} из 10. ${label}` });
+  expect(section).toHaveAttribute("data-band", band);
+  expect(section.querySelector("circle[stroke-dasharray]")).toHaveAttribute("stroke-dasharray", `${score} 10`);
 });
 
 test("expands the evidence and calculation with the keyboard and keeps unknown blocks out of the mean", async () => {
@@ -137,7 +141,9 @@ test("an assessed role alone is visible without a total score or formula", async
   ] }} />);
   expect(screen.getByText("Оценена только роль")).toBeVisible();
   expect(screen.queryByText("Ниже вашего порога")).not.toBeInTheDocument();
-  expect(screen.getByRole("img", { name: "Недостаточно данных" })).toHaveTextContent("—");
+  const unknown = screen.getByRole("img", { name: "Недостаточно данных" });
+  expect(unknown).toHaveTextContent("—");
+  expect(unknown.querySelector("circle[stroke-dasharray]")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Показать оценку по блокам" }));
   expect(screen.getByText(/Оценка роли показана отдельно/)).toBeVisible();
   expect(within(screen.getByRole("region", { name: "Роль" })).getByRole("img", { name: "10 из 10. Очень хорошее совпадение" })).toBeVisible();
@@ -164,6 +170,8 @@ test("localizes the CV match explanation and preserves the original evidence", a
   );
 
   expect(screen.getByText("Some required qualifications are unmet")).toBeVisible();
+  expect(screen.getByText("Average score")).toBeVisible();
+  expect(screen.getByRole("img", { name: "Average 8 out of 10" })).toHaveAttribute("data-band", "unknown");
   expect(screen.getByText("Below your threshold")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Show score breakdown" }));
   const role = screen.getByRole("region", { name: "Role" });

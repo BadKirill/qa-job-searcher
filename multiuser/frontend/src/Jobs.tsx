@@ -307,16 +307,16 @@ export function JobCard({
   const posting = job.posting ?? postingNotice;
   const workTime = job.work_time;
   const vacancyDetails = (
-    <>
+    <div className="job-details-content">
       {(job.published_at || job.updated_at) && (
-        <p className="small">
+        <p className="job-dates">
           {job.published_at && t("Опубликовано · {0}", formatCreatedAt(job.published_at, locale))}
           {job.published_at && job.updated_at && " · "}
           {job.updated_at && t("Обновлено · {0}", formatCreatedAt(job.updated_at, locale))}
         </p>
       )}
       {!job.manual_version && job.match_reasons?.length > 0 && <div className="job-match">
-        <span>{t("Почему вакансия в выдаче")}</span>
+        <h3>{t("Почему вакансия в выдаче")}</h3>
         <ul>
           {job.match_reasons.slice(0, 3).map((reason, index) => (
             <li key={`${reason}-${index}`}>{t(reason)}</li>
@@ -324,112 +324,123 @@ export function JobCard({
         </ul>
       </div>}
       {!!job.summary?.length && (
-        <div>
-        {summaryVersion && !translated?.values && (
-          <p className="small muted">
-            {translated ? t("Перевод пока недоступен. Показан исходный текст.") : t("Переводим краткую информацию…")}
-            {translated && (
-              <button type="button" className="text-button" onClick={() => setTranslationAttempt((value) => value + 1)}>
-                {t("Повторить перевод")}
-              </button>
-            )}
+        <div className="job-highlights">
+          {summaryVersion && !translated?.values && (
+            <p className="small muted">
+              {translated ? t("Перевод пока недоступен. Показан исходный текст.") : t("Переводим краткую информацию…")}
+              {translated && (
+                <button type="button" className="text-button" onClick={() => setTranslationAttempt((value) => value + 1)}>
+                  {t("Повторить перевод")}
+                </button>
+              )}
+            </p>
+          )}
+          <ul className="posting-summary" aria-label={t("Кратко о вакансии")} aria-busy={!!summaryVersion && !translated}>
+            {job.summary.map((item, index) => (
+              <li key={`${item.field}-${index}`}>
+                <strong>{t(summaryLabels[item.field] ?? item.field)}</strong>
+                <p>{translated?.values?.[index] ?? item.value}</p>
+                {safeJobUrl(item.url) && (
+                  <a href={safeJobUrl(item.url)!} target="_blank" rel="noreferrer" title={item.evidence}>
+                    {t("Источник")} <Icon name="arrow" size={14} />
+                  </a>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="job-conditions">
+        {job.language_evidence?.map((item, index) => (
+          <p className="small" key={`${item.kind}-${index}`} title={item.evidence}>
+            <Icon name="globe" size={16} />
+            {t(languageEvidenceLabels[item.kind] ?? "Язык публикации, предположение")}
+            {" · "}
+            {item.alternatives?.length
+              ? item.alternatives.map((group) => group.map((language) => t(languageNames[language] ?? language)).join(t(" и "))).join(t(" или "))
+              : item.languages.map((language) => t(languageNames[language] ?? language)).join(", ")}
+            {item.level && ` · ${item.level}`}
+          </p>
+        ))}
+        {workTime && (
+          <p className="small">
+            <Icon name="clock" size={16} />
+            {workTime.needs_review
+              ? workTime.zone ? t("Часовой пояс · {0} · Проверьте рабочие часы", workTime.zone) : t("Проверьте рабочие часы")
+              : `${workTime.mandatory ? t("Обязательные часы") : t("Рабочие часы")} · ${workTime.start}–${workTime.end} ${workTime.zone}`}
+            {workTime.local_start && workTime.local_end && t(" · ваше время {0}–{1}", workTime.local_start.slice(11, 16), workTime.local_end.slice(11, 16))}
+            {" · "}{workTime.evidence}
           </p>
         )}
-        <ul className="posting-summary" aria-label={t("Кратко о вакансии")} aria-busy={!!summaryVersion && !translated}>
-          {job.summary.map((item, index) => (
-            <li key={`${item.field}-${index}`}>
-              <strong>{t(summaryLabels[item.field] ?? item.field)}</strong>
-              <p>{translated?.values?.[index] ?? item.value} {safeJobUrl(item.url) && <a href={safeJobUrl(item.url)!} target="_blank" rel="noreferrer" title={item.evidence}>{t("Источник")}</a>}</p>
-            </li>
-          ))}
-        </ul>
-        </div>
-      )}
-      {job.language_evidence?.map((item, index) => (
-        <p className="small" key={`${item.kind}-${index}`} title={item.evidence}>
-          {t(languageEvidenceLabels[item.kind] ?? "Язык публикации, предположение")}
-          {" · "}
-          {item.alternatives?.length
-            ? item.alternatives.map((group) => group.map((language) => t(languageNames[language] ?? language)).join(t(" и "))).join(t(" или "))
-            : item.languages.map((language) => t(languageNames[language] ?? language)).join(", ")}
-          {item.level && ` · ${item.level}`}
-        </p>
-      ))}
-      {workTime && (
-        <p className="small">
-          {workTime.needs_review
-            ? workTime.zone ? t("Часовой пояс · {0} · Проверьте рабочие часы", workTime.zone) : t("Проверьте рабочие часы")
-            : `${workTime.mandatory ? t("Обязательные часы") : t("Рабочие часы")} · ${workTime.start}–${workTime.end} ${workTime.zone}`}
-          {workTime.local_start && workTime.local_end && t(" · ваше время {0}–{1}", workTime.local_start.slice(11, 16), workTime.local_end.slice(11, 16))}
-          {" · "}{workTime.evidence}
-        </p>
-      )}
-      {(qaTypes.length > 0 ||
-        (!job.language_evidence && job.details.languages.length > 0) ||
-        job.details.programming_languages.length > 0) && (
-        <div className="tags">
-          {qaTypes.map((type) => (
-            <span className="tag tag-qa" key={type}>
-              {type}
-            </span>
-          ))}
-          {!job.language_evidence && job.details.languages.map((language) => (
-            <span className="tag" key={language}>
-              {t("Язык:")} {language}
-            </span>
-          ))}
-          {job.details.programming_languages.map((language) => (
-            <span className="tag" key={language}>
-              {language}
-            </span>
-          ))}
-        </div>
-      )}
-      {(job.details.responsibilities.length > 0 || job.details.requirements.length > 0 || !!job.details.preferred_requirements?.length) && (
-        <details className="job-description">
-          <summary>{t("Обязанности и требования")}</summary>
-          <div className="job-sections">
-            {job.details.responsibilities.length > 0 && (
-              <section>
-                <h3>{t("Чем предстоит заниматься")}</h3>
-                <ul>
-                  {job.details.responsibilities.map((item, index) => (
-                    <li key={index}>{item}</li>
-                  ))}
-                </ul>
-              </section>
-            )}
-            {job.details.requirements.length > 0 && (
-              <section>
-                <h3>{t("Что понадобится")}</h3>
-                <ul>
-                  {job.details.requirements.map((item, index) => (
-                    <li key={index}>{item}</li>
-                  ))}
-                </ul>
-              </section>
-            )}
-            {!!job.details.preferred_requirements?.length && (
-              <section>
-                <h3>{t("Будет плюсом")}</h3>
-                <ul>
-                  {job.details.preferred_requirements.map((item, index) => (
-                    <li key={index}>{item}</li>
-                  ))}
-                </ul>
-              </section>
-            )}
+        {(qaTypes.length > 0 ||
+          (!job.language_evidence && job.details.languages.length > 0) ||
+          job.details.programming_languages.length > 0) && (
+          <div className="tags">
+            {qaTypes.map((type) => (
+              <span className="tag tag-qa" key={type}>
+                {type}
+              </span>
+            ))}
+            {!job.language_evidence && job.details.languages.map((language) => (
+              <span className="tag" key={language}>
+                {t("Язык:")} {language}
+              </span>
+            ))}
+            {job.details.programming_languages.map((language) => (
+              <span className="tag" key={language}>
+                {language}
+              </span>
+            ))}
           </div>
-        </details>
-      )}
-      {job.description && (
-        <details className="job-description">
-          <summary>
-            {job.description_quality === "fragment" ? t("Фрагмент описания") : t("Полное описание")} <span aria-hidden="true">+</span>
-          </summary>
-          <p>{job.description}</p>
-        </details>
-      )}
+        )}
+      </div>
+      <div className="job-descriptions">
+        {(job.details.responsibilities.length > 0 || job.details.requirements.length > 0 || !!job.details.preferred_requirements?.length) && (
+          <details className="job-description">
+            <summary>{t("Обязанности и требования")}</summary>
+            <div className="job-sections">
+              {job.details.responsibilities.length > 0 && (
+                <section>
+                  <h3>{t("Чем предстоит заниматься")}</h3>
+                  <ul>
+                    {job.details.responsibilities.map((item, index) => (
+                      <li key={index}>{item}</li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {job.details.requirements.length > 0 && (
+                <section>
+                  <h3>{t("Что понадобится")}</h3>
+                  <ul>
+                    {job.details.requirements.map((item, index) => (
+                      <li key={index}>{item}</li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {!!job.details.preferred_requirements?.length && (
+                <section>
+                  <h3>{t("Будет плюсом")}</h3>
+                  <ul>
+                    {job.details.preferred_requirements.map((item, index) => (
+                      <li key={index}>{item}</li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </div>
+          </details>
+        )}
+        {job.description && (
+          <details className="job-description">
+            <summary>
+              {job.description_quality === "fragment" ? t("Фрагмент описания") : t("Полное описание")}
+            </summary>
+            <p>{job.description}</p>
+          </details>
+        )}
+      </div>
       {!job.description && (
         <p className="muted small">
           {t("Полное описание пока недоступно. Откройте оригинал вакансии.")}
@@ -448,7 +459,7 @@ export function JobCard({
           </button>
         </div>
       )}
-    </>
+    </div>
   );
   return (
     <article
@@ -582,30 +593,33 @@ export function JobCard({
         {hasTemplate && <CvComparison job={job} facts={cvFacts ?? []} />}
       </JobMatch>
       {documents.length > 0 && (
-        <div className="document-tasks">
-          {documents.map((task) => (
-            <TaskStatus
-              key={task.id}
-              task={task}
-              reveal={task.id === requestedDocument}
-              onDiscuss={() => {
-                setChatDocumentKind(task.kind as "cv" | "cover_letter");
-                setChatOpen(true);
-              }}
-              onCancel={() => void cancel(task.id)}
-              onDelete={() => void remove(task.id)}
-              deleting={deletingTask === task.id}
-              onUseSaved={task.result?.posting_confirmation && job.description.length >= 40
-                ? () => void generate(task.kind as "cv" | "cover_letter", true) : undefined}
-            />
-          ))}
-        </div>
+        <section className="job-documents" aria-label={t("Документы")}>
+          <h3><Icon name="file" />{t("Документы")}</h3>
+          <div className="document-tasks">
+            {documents.map((task) => (
+              <TaskStatus
+                key={task.id}
+                task={task}
+                reveal={task.id === requestedDocument}
+                onDiscuss={() => {
+                  setChatDocumentKind(task.kind as "cv" | "cover_letter");
+                  setChatOpen(true);
+                }}
+                onCancel={() => void cancel(task.id)}
+                onDelete={() => void remove(task.id)}
+                deleting={deletingTask === task.id}
+                onUseSaved={task.result?.posting_confirmation && job.description.length >= 40
+                  ? () => void generate(task.kind as "cv" | "cover_letter", true) : undefined}
+              />
+            ))}
+          </div>
+        </section>
       )}
       {personal && (
         <details className="job-card-details" onToggle={(event) => {
           if (event.target === event.currentTarget) setDetailsOpen(event.currentTarget.open);
         }}>
-          <summary>{t("Подробнее о вакансии")}</summary>
+          <summary><Icon name="jobs" />{t("Подробнее о вакансии")}</summary>
           {vacancyDetails}
         </details>
       )}
@@ -967,10 +981,12 @@ export function Jobs({
               <span className="job-skeleton-meta" />
               <div className="job-skeleton-actions"><span /><span /><span /></div>
               <span className="job-skeleton-footer" />
-              <div className="job-fit job-fit-summary">
-                <span className="job-skeleton-fit-badge" />
-                <span className="job-skeleton-fit-label" />
-                <span className="job-skeleton-fit-button" />
+              <div className="job-fit">
+                <div className="job-fit-summary">
+                  <span className="job-skeleton-fit-badge" />
+                  <span className="job-skeleton-fit-label" />
+                  <span className="job-skeleton-fit-button" />
+                </div>
               </div>
             </div>)}
           </div>
