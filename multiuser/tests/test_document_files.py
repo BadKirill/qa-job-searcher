@@ -10,6 +10,7 @@ import pytest
 from docx import Document
 from docx.shared import Pt
 from pypdf import PdfReader, PdfWriter
+from pypdf.actions import JavaScript
 from pypdf.generic import DictionaryObject, NameObject, NumberObject
 from reportlab.pdfgen import canvas
 
@@ -118,7 +119,7 @@ def test_active_pdf_rejected_before_geometry_and_rendering(monkeypatch):
 
     monkeypatch.setattr(files, "extract_pdf_template", unexpected)
     writer = PdfWriter(clone_from=PdfReader(io.BytesIO(pdf_bytes())))
-    writer.add_js("app.alert('unsafe')")
+    writer.add_open_action(JavaScript("app.alert('unsafe')"))
     output = io.BytesIO()
     writer.write(output)
     with pytest.raises(files.DocumentFileError, match="Active PDF"):
@@ -229,7 +230,7 @@ def test_archive_limits():
 def test_pdf_active_encrypted_empty_and_page_limits():
     source = pdf_bytes()
     writer = PdfWriter(clone_from=PdfReader(io.BytesIO(source)))
-    writer.add_js("app.alert('unsafe')")
+    writer.add_open_action(JavaScript("app.alert('unsafe')"))
     output = io.BytesIO()
     writer.write(output)
     with pytest.raises(files.DocumentFileError, match="Active PDF"):
