@@ -65,8 +65,28 @@ jobs:
       - run: mkdir -p ci/reports
       - run: bandit -r src multiuser/src ci -x ci/tests -ll -iii --exit-zero -f json -o ci/reports/bandit.json
       - run: python ci/results.py --bandit ci/reports/bandit.json
-      - run: pip-audit -r requirements.lock --no-deps --progress-spinner off -f json -o ci/reports/python-legacy-audit.json
-      - run: pip-audit -r multiuser/requirements.lock --no-deps --progress-spinner off -f json -o ci/reports/python-platform-audit.json
+      - name: Verify the signed Pillow commit and check OSV for source advisories
+        run: |
+          set -euo pipefail
+          commit=f1d7ae17507a9131ee5f7599dd045a6ef4d40e08
+          curl --fail --silent --show-error --retry 3 "https://api.github.com/repos/python-pillow/Pillow/commits/$commit" |
+            jq -e --arg commit "$commit" '.sha == $commit and .commit.verification.verified and any(.files[]; .filename == "src/_imagingmath.c" and .sha == "e8dcdb80956d75b4ef184edb21389de4a119aa81")'
+          curl --fail --silent --show-error --retry 3 -H 'Content-Type: application/json' --data "$(jq -nc --arg commit "$commit" '{commit:$commit}')" https://api.osv.dev/v1/query |
+            jq -e '. == {} or .vulns == []'
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libjpeg-dev zlib1g-dev
+      - name: Audit both full application locks through OSV and published releases through PyPI
+        run: |
+          set -euo pipefail
+          for app in legacy platform; do
+            lock=requirements.lock
+            if [ "$app" = platform ]; then lock=multiuser/requirements.lock; fi
+            report="ci/reports/python-$app"
+            pip-audit -r "$lock" --no-deps --strict -s osv --progress-spinner off -f json -o "$report-audit.json"
+            jq -e '[.dependencies[] | select(.name == "pillow")] == [{"name":"pillow","version":"13.1.0.dev0","vulns":[]}]' "$report-audit.json"
+            awk '/^[^ ]+==/ {print $1}' "$lock" > "$report-pypi.txt"
+            test "$(jq '.dependencies | length' "$report-audit.json")" -eq "$(($(wc -l < "$report-pypi.txt") + 1))"
+            pip-audit -r "$report-pypi.txt" --no-deps --disable-pip --strict --progress-spinner off -f json -o "$report-pypi.json"
+          done
       - run: pip-audit -r ci/requirements.lock --progress-spinner off -f json -o ci/reports/python-ci-audit.json
       - run: npm audit --prefix frontend --audit-level=moderate
       - run: npm audit --prefix multiuser/frontend --audit-level=moderate

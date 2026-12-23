@@ -4,16 +4,37 @@ import json
 import subprocess
 import sys
 import zipfile
+from importlib.metadata import distribution
 from types import SimpleNamespace
 
 import pytest
 from docx import Document
 from docx.shared import Pt
+from PIL import Image, ImageMath
 from pypdf import PdfReader, PdfWriter
+from pypdf.actions import JavaScript
 from pypdf.generic import DictionaryObject, NameObject, NumberObject
 from reportlab.pdfgen import canvas
 
 from qa_job_bot import document_files as files
+
+
+def test_pillow_source_and_signed_integer_arithmetic():
+    package = distribution("pillow")
+    assert package.version == "13.1.0.dev0"
+    source = json.loads(package.read_text("direct_url.json"))
+    assert source["url"] == (
+        "https://github.com/python-pillow/Pillow/archive/"
+        "f1d7ae17507a9131ee5f7599dd045a6ef4d40e08.tar.gz"
+    )
+    assert source["archive_info"]["hashes"]["sha256"] == (
+        "df52016021bf423b62e56a09d5feb303d3ff429c320df4b2dbe7dff6bff25e05"
+    )
+    pixels = {"a": Image.new("I", (1, 1), -(2**31)), "b": Image.new("I", (1, 1), -1)}
+    quotient = ImageMath.lambda_eval(lambda p: p["a"] / p["b"], **pixels)
+    remainder = ImageMath.lambda_eval(lambda p: p["a"] % p["b"], **pixels)
+    assert quotient.getpixel((0, 0)) == -(2**31)
+    assert remainder.getpixel((0, 0)) == 0
 
 
 def docx_bytes(text="Alex tests APIs", size=None):
@@ -108,7 +129,7 @@ def test_active_pdf_rejected_before_geometry_and_rendering(monkeypatch):
 
     monkeypatch.setattr(files, "extract_pdf_template", unexpected)
     writer = PdfWriter(clone_from=PdfReader(io.BytesIO(pdf_bytes())))
-    writer.add_js("app.alert('unsafe')")
+    writer.add_open_action(JavaScript("app.alert('unsafe')"))
     output = io.BytesIO()
     writer.write(output)
     with pytest.raises(files.DocumentFileError, match="Active PDF"):
@@ -219,7 +240,7 @@ def test_archive_limits():
 def test_pdf_active_encrypted_empty_and_page_limits():
     source = pdf_bytes()
     writer = PdfWriter(clone_from=PdfReader(io.BytesIO(source)))
-    writer.add_js("app.alert('unsafe')")
+    writer.add_open_action(JavaScript("app.alert('unsafe')"))
     output = io.BytesIO()
     writer.write(output)
     with pytest.raises(files.DocumentFileError, match="Active PDF"):

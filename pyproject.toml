@@ -17,10 +17,10 @@ dependencies = [
   "mcp>=1.30,<3",
   "python-docx>=1.1,<2",
   "reportlab>=4,<6",
-  "pypdf>=6.21.4,<8",
+  "pypdf>=7.2.0,<8",
   "pdfplumber==0.11.11",
   "pypdfium2>=5,<6",
-  "pillow>=13,<14",
+  "pillow @ https://github.com/python-pillow/Pillow/archive/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08.tar.gz#sha256=df52016021bf423b62e56a09d5feb303d3ff429c320df4b2dbe7dff6bff25e05",
   "cryptography>=50,<52",
   "langdetect==1.0.9",
 ]

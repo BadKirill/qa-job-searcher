@@ -9,13 +9,23 @@ COPY src/qa_job_bot/qa_search_skills.json /src/qa_job_bot/qa_search_skills.json
 COPY src/qa_job_bot/profession_search_skills.json /src/qa_job_bot/profession_search_skills.json
 RUN npm run build
 
+FROM ubuntu:24.04 AS dependencies
+COPY requirements.lock /build/requirements.lock
+RUN --mount=type=secret,id=system_ca \
+    apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates python3.12-venv python3.12-dev build-essential libjpeg-dev zlib1g-dev \
+    && python3.12 -m venv /opt/venv \
+    && if [ -f /run/secrets/system_ca ]; then export PIP_CERT=/run/secrets/system_ca; fi \
+    && /opt/venv/bin/pip install --timeout 60 --retries 5 --no-cache-dir -r /build/requirements.lock \
+    && /opt/venv/bin/pip check
+
 FROM ubuntu:24.04
 ENV PATH=/opt/venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 WEB_HOST=0.0.0.0 WEB_DATA_DIR=/app/data WEB_FRONTEND_DIR=/app/frontend/dist
 WORKDIR /app
 RUN --mount=type=secret,id=system_ca \
     apt-get update \
     && apt-get upgrade --yes \
-    && apt-get install --yes --no-install-recommends ca-certificates curl fonts-dejavu libstdc++6 python3.12-venv \
+    && apt-get install --yes --no-install-recommends ca-certificates curl fonts-dejavu libstdc++6 libjpeg-turbo8 zlib1g python3.12-venv \
     && ca_bundle=/etc/ssl/certs/ca-certificates.crt \
     && if [ -f /run/secrets/system_ca ]; then ca_bundle=/run/secrets/system_ca; fi \
     && CURL_CA_BUNDLE="$ca_bundle" curl --fail --silent --show-error --proto '=https' --retry 5 --max-time 60 \
@@ -26,10 +36,9 @@ RUN --mount=type=secret,id=system_ca \
     && apt-get -o "Acquire::https::CaInfo=$ca_bundle" update \
     && apt-get -o "Acquire::https::CaInfo=$ca_bundle" install --yes --no-install-recommends postgresql-client-17 \
     && apt-get purge --yes --auto-remove curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && python3.12 -m venv /opt/venv
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=dependencies /opt/venv /opt/venv
 COPY requirements.lock ./
-RUN --mount=type=secret,id=system_ca sh -c 'if [ -f /run/secrets/system_ca ]; then export PIP_CERT=/run/secrets/system_ca; fi; pip install --timeout 60 --retries 5 --no-cache-dir -r requirements.lock'
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY config/job_boards.toml config/telegram_channels.toml ./config/
