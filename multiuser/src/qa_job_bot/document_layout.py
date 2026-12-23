@@ -72,7 +72,8 @@ def cover_letter_style():
             | {
                 "font_size": 8.8,
                 "line_spacing": 10.8,
-                "space_after": 7,
+                "space_before": 3,
+                "space_after": 5,
                 "alignment": "center",
             },
             "heading": body
