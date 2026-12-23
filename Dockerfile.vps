@@ -14,8 +14,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY requirements.lock pyproject.toml README.md ./
 COPY src ./src
-RUN python -m pip install --no-cache-dir -r requirements.lock \
-    && python -m pip install --no-cache-dir --no-deps .
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends build-essential libjpeg-dev zlib1g-dev libjpeg62-turbo zlib1g \
+    && python -m pip install --no-cache-dir -r requirements.lock \
+    && python -m pip install --no-cache-dir --no-deps . \
+    && apt-get purge --yes --auto-remove build-essential libjpeg-dev zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
 COPY config ./config
 COPY --from=frontend /frontend/dist ./frontend/dist
 RUN groupadd -g 10001 qa \
