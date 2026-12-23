@@ -93,7 +93,7 @@ def test_pair_capacity_is_atomic_for_concurrent_invites_and_includes_pending_acc
     assert pilot.status()["reserved"] == 2
 
 
-def test_beta_seats_reserve_atomically_and_fifth_allows_a_pending_fourth(world):
+def test_beta_seats_reserve_atomically_with_pending_fourth_and_fifth_accounts(world):
     report = evidence(world)
     pilot, accounts, owner = world
     assert pilot.status() == {"phase": "pair", "limit": 3, "reserved": 2, "pair_verified": False}
@@ -134,28 +134,63 @@ def test_beta_seats_reserve_atomically_and_fifth_allows_a_pending_fourth(world):
             accounts.invite(owner, "fifth", "Synthetic Fifth")
         accounts.set_disabled(owner, disabled_id, False)
 
+    fifth_id = accounts.invite(owner, "fifth", "Synthetic Fifth")["user_id"]
+    assert pilot.status() == {"phase": "pair", "limit": 6, "reserved": 5, "pair_verified": False}
+    for disabled_id in (beta_id, fourth_id, fifth_id):
+        accounts.set_disabled(owner, disabled_id, True)
+        assert pilot.status() == {
+            "phase": "pair",
+            "limit": 5,
+            "reserved": 4,
+            "pair_verified": False,
+        }
+        with pytest.raises(StoreError, match="шестого участника"):
+            accounts.invite(owner, "sixth", "Synthetic Sixth")
+        accounts.set_disabled(owner, disabled_id, False)
     with ThreadPoolExecutor(max_workers=4) as pool:
         invitations = [value for value in pool.map(invite, range(4, 8)) if value]
     assert len(invitations) == 1
-    fifth_id = invitations[0]["user_id"]
-    assert pilot.status() == {"phase": "pair", "limit": 5, "reserved": 5, "pair_verified": False}
-    accounts.set_disabled(owner, fifth_id, True)
-    assert pilot.status() == {"phase": "pair", "limit": 5, "reserved": 4, "pair_verified": False}
-    with pytest.raises(StoreError, match="Все пять мест"):
-        accounts.invite(owner, "sixth", "Synthetic Sixth")
-    accounts.set_disabled(owner, fifth_id, False)
-    for tester_id in (fourth_id, fifth_id):
+    sixth_id = invitations[0]["user_id"]
+    assert pilot.status() == {"phase": "pair", "limit": 6, "reserved": 6, "pair_verified": False}
+    accounts.set_disabled(owner, sixth_id, True)
+    assert pilot.status() == {"phase": "pair", "limit": 6, "reserved": 5, "pair_verified": False}
+    with pytest.raises(StoreError, match="Все шесть мест"):
+        accounts.invite(owner, "seventh", "Synthetic Seventh")
+    accounts.set_disabled(owner, sixth_id, False)
+    for tester_id in (fourth_id, fifth_id, sixth_id):
         renewed = accounts.issue_access(owner, tester_id, "invite")
         accounts.redeem("invite", renewed["token"], "test-password-123", "local-test")
-    for tester_id in (beta_id, fourth_id, fifth_id):
+    for tester_id in (beta_id, fourth_id, fifth_id, sixth_id):
         with pytest.raises(StoreError, match="Отчёт не соответствует"):
             pilot.expand({**report, "tester_id": tester_id})
     assert pilot.expand(report) == {
         "phase": "cohort",
         "limit": 20,
-        "reserved": 5,
+        "reserved": 6,
         "pair_verified": True,
     }
+
+
+def test_concurrent_fifth_and_sixth_invitations_reserve_distinct_places(world):
+    evidence(world)
+    pilot, accounts, owner = world
+    member(accounts, owner, "third")
+    accounts.invite(owner, "fourth", "Synthetic Fourth")
+
+    def invite(index):
+        try:
+            return accounts.invite(owner, f"new-{index}", "Synthetic Tester")["user_id"]
+        except StoreError as error:
+            assert error.status == 409
+            return None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        issued = [value for value in pool.map(invite, range(4)) if value]
+    assert len(issued) == len(set(issued)) == 2
+    with accounts.database.transaction() as connection:
+        state = module.lock(connection)
+        assert {state["third_beta_user_id"], state["fourth_beta_user_id"]} == set(issued)
+    assert pilot.status()["reserved"] == 6
 
 
 def test_pilot_requires_matching_import_two_activated_accounts_and_every_check(world):
@@ -276,11 +311,19 @@ def test_pilot_api_is_admin_only_and_never_returns_owner_or_import_identifiers(a
     fifth = admin.post("/api/admin/invitations", json={"login": "fifth", "display_name": "Fifth"})
     assert fifth.status_code == 201
     status = admin.get("/api/admin/pilot")
-    assert status.json() == {"phase": "pair", "limit": 5, "reserved": 5, "pair_verified": False}
+    assert status.json() == {"phase": "pair", "limit": 6, "reserved": 5, "pair_verified": False}
     assert fifth.json()["user_id"] not in status.text
     assert fifth.json()["token"] not in status.text
     sixth = admin.post("/api/admin/invitations", json={"login": "sixth", "display_name": "Sixth"})
-    assert sixth.status_code == 409
+    assert sixth.status_code == 201
+    status = admin.get("/api/admin/pilot")
+    assert status.json() == {"phase": "pair", "limit": 6, "reserved": 6, "pair_verified": False}
+    assert sixth.json()["user_id"] not in status.text
+    assert sixth.json()["token"] not in status.text
+    seventh = admin.post(
+        "/api/admin/invitations", json={"login": "seventh", "display_name": "Seventh"}
+    )
+    assert seventh.status_code == 409
 
 
 @pytest.mark.parametrize("command", ["status", "begin", "expand", "invalid"])

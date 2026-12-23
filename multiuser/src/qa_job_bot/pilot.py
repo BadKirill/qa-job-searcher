@@ -21,7 +21,7 @@ CHECKS = (
     "documents",
     "access_isolation",
 )
-BETA_SEATS = ("beta_user_id", "second_beta_user_id", "third_beta_user_id")
+BETA_SEATS = ("beta_user_id", "second_beta_user_id", "third_beta_user_id", "fourth_beta_user_id")
 
 
 def lock(connection):
@@ -62,16 +62,16 @@ def next_beta_seat_available(connection, limit, beta_ids):
     assigned = len(beta_ids)
     if assigned < 2:
         return reserved(connection, activated=True) == limit + assigned
-    if assigned == 2:
-        fourth_id = beta_ids[1]
-        fourth_disabled = connection.execute(
-            select(s.users.c.disabled).where(s.users.c.id == fourth_id)
-        ).scalar_one_or_none()
-        return (
-            fourth_disabled is False
-            and reserved(connection, excluding=(fourth_id,), activated=True) == limit + 1
-        )
-    return False
+    if assigned >= len(BETA_SEATS):
+        return False
+    later_ids = beta_ids[1:]
+    enabled = connection.execute(
+        select(func.count()).where(s.users.c.id.in_(later_ids), s.users.c.disabled.is_(False))
+    ).scalar_one()
+    return (
+        enabled == len(later_ids)
+        and reserved(connection, excluding=later_ids, activated=True) == limit + 1
+    )
 
 
 def guard_admission(connection, state, user_id, *, invited_by=None):
@@ -88,13 +88,19 @@ def guard_admission(connection, state, user_id, *, invited_by=None):
     assigned = len(beta_ids)
     if assigned == len(BETA_SEATS):
         raise StoreError(
-            "Все пять мест закрытого пилота зарезервированы. "
+            "Все шесть мест закрытого пилота зарезервированы. "
             "Для расширения нужна проверка двух основных аккаунтов.",
             409,
         )
     if invited_by == state["owner_id"] and next_beta_seat_available(connection, limit, beta_ids):
         save(connection, {**state, BETA_SEATS[assigned]: user_id})
         return
+    if assigned == 3:
+        raise StoreError(
+            "Владелец может пригласить шестого участника, когда первые три аккаунта активны, "
+            "а четвёртый и пятый включены.",
+            409,
+        )
     if assigned == 2:
         raise StoreError(
             "Четвёртое место закреплено за бета-тестером. "

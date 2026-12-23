@@ -38,8 +38,12 @@ it("keeps untranslated data intact and formats dynamic validation in the selecte
   )).toBe("The fourth place is reserved for a beta tester. The owner can invite another beta tester when the first three accounts are active and the fourth account is enabled.");
   expect(translate(
     "en",
-    "Все пять мест закрытого пилота зарезервированы. Для расширения нужна проверка двух основных аккаунтов.",
-  )).toBe("All five private pilot places are reserved. Verify the two primary accounts to invite more people.");
+    "Владелец может пригласить шестого участника, когда первые три аккаунта активны, а четвёртый и пятый включены.",
+  )).toBe("The owner can invite a sixth participant when the first three accounts are active and the fourth and fifth accounts are enabled.");
+  expect(translate(
+    "en",
+    "Все шесть мест закрытого пилота зарезервированы. Для расширения нужна проверка двух основных аккаунтов.",
+  )).toBe("All six private pilot places are reserved. Verify the two primary accounts to invite more people.");
   expect(translate("en", "Именованная компания")).toBe("Именованная компания");
   expect(translate("en", "toString")).toBe("toString");
   expect(formatCreatedAt("invalid", "en")).toBe("Creation time unknown");
