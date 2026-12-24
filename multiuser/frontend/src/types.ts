@@ -30,6 +30,7 @@ export type Template = {
   instructions: string;
   created_at: string;
   extracted_text: string;
+  ocr?: boolean;
   conversation_id?: string;
   reference?: { sha256: string; page_count: number } | null;
 };

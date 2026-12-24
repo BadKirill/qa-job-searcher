@@ -3,7 +3,11 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from outline_fixture import outlined_pdf
+from test_document_files import docx_bytes, pdf_bytes
+from test_pdf_template import synthetic_pdf
 
+from qa_job_bot import document_files, web
 from qa_job_bot.web import create_app
 from qa_job_bot.web_security import WebSettings
 
@@ -28,6 +32,72 @@ def upload(client):
     )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+def test_outlined_pdf_runs_offline_ocr_and_reopens_for_review(client):
+    content = outlined_pdf()
+    response = client.post("/api/template-drafts", files={"file": ("vector.pdf", content)})
+    assert response.status_code == 201, response.text
+    draft = response.json()
+    assert draft["status"] == "draft" and draft["ocr"] is True
+    assert "ocr_pages" not in draft
+    assert draft["reference"] == {"page_count": 2, "sha256": hashlib.sha256(content).hexdigest()}
+    assert "TEST" in draft["extracted_text"]
+    assert {fact["source"].split(":")[1] for fact in draft["facts"]} == {"1", "2"}
+    source = f"/api/templates/{draft['id']}"
+    assert client.get(source + "/source").content == content
+    assert client.get(source + "/pages/2").content.startswith(b"\x89PNG")
+    reread = client.post(source + "/reparse").json()
+    assert reread["ocr"] and reread["facts"] == draft["facts"]
+    assert reread["id"] != draft["id"]
+    assert client.get("/api/profile").json()["active"] is None
+
+
+def test_file_rejections_return_safe_hints_without_replacing_template(client):
+    active = upload(client)
+    route = "/api/template-drafts"
+    assert client.post(
+        f"{route}/{active['id']}/activate", json={"expected_version": None, "confirmed": True}
+    ).is_success
+    before = client.get("/api/profile").json()
+    for name, data, code, hint in [
+        ("cv.pdf", synthetic_pdf(columns=True), "pdf_columns", "одноколоночный PDF"),
+        ("cv.pdf", pdf_bytes(text=""), "pdf_text_required", "выделяемым текстом"),
+        ("cv.pdf", pdf_bytes(pages=21), "pdf_page_limit", "20 страниц"),
+        ("cv.pdf", outlined_pdf(mixed=True), "pdf_text_required", "выделяемым текстом"),
+        ("cv.pdf", outlined_pdf(pages=4), "pdf_ocr_limit", "трёх страниц"),
+        ("cv.docx", docx_bytes(""), "docx_text_required", "нет текста"),
+        ("cv.docx", docx_bytes("UX\n" * 501), "document_text_limit", "500 текстовых блоков"),
+    ]:
+        response = client.post(route, files={"file": (name, data)})
+        assert response.status_code == 422
+        issue = response.json()
+        assert issue["code"] == code
+        assert hint in issue["detail"]
+        assert issue["fields"] == {"file": issue["detail"]}
+    assert client.get("/api/profile").json() == before
+
+
+def test_parser_failure_is_not_a_file_validation_error(client, monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise OSError("private path")
+
+    monkeypatch.setattr(document_files.subprocess, "run", unavailable)
+    response = client.post("/api/template-drafts", files={"file": ("cv.pdf", PDF.read_bytes())})
+    assert response.status_code == 503
+    assert response.json()["code"] == "parser_unavailable"
+    assert "fields" not in response.json() and "private path" not in response.text
+
+
+def test_internal_document_errors_do_not_reach_the_client(client, monkeypatch):
+    def unexpected(*args):
+        raise document_files.DocumentFileError("private path", "private details")
+
+    monkeypatch.setattr(web, "parse_template", unexpected)
+    response = client.post("/api/template-drafts", files={"file": ("cv.pdf", PDF.read_bytes())})
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_document"
+    assert "private" not in response.text
 
 
 def test_pdf_original_preview_rereading_preserves_active_and_explicit_edits(client):

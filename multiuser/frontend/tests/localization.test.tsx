@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { App } from "../src/App";
 import { JobCard } from "../src/Jobs";
+import { Profile } from "../src/Profile";
 import { LocaleContext, readGuestLocale, translate, writeGuestLocale, type Locale } from "../src/locale";
 import { formatCreatedAt } from "../src/components";
 import { makeJob, server } from "./fixtures";
@@ -19,6 +20,26 @@ const provider = (locale: Locale, child: React.ReactNode) => (
 
 beforeEach(() => {
   localStorage.removeItem("getcareer.interface-locale");
+});
+
+it("translates a CV rejection next to the upload button and clears it on retry", async () => {
+  const { fetcher } = server();
+  const detail = "В PDF несколько колонок. Загрузите одноколоночный PDF или DOCX.";
+  fetcher.mockResolvedValueOnce(response({ code: "pdf_columns", detail, fields: { file: detail } }, 422));
+  const profile = <Profile profile={{ active: null, drafts: [] }} revision={0} onChange={vi.fn()} />;
+  const { rerender } = render(provider("en", profile));
+  const file = new File(["test"], "cv.pdf", { type: "application/pdf" });
+  await userEvent.upload(screen.getByLabelText("CV template file"), file);
+  const button = screen.getByRole("button", { name: "Set up CV template" });
+  expect(await screen.findByRole("alert")).toHaveTextContent("This PDF has multiple columns.");
+  expect(button).toHaveAccessibleDescription("This PDF has multiple columns. Upload a single-column PDF or a DOCX file.");
+  expect(button).toHaveFocus();
+  rerender(provider("ru", profile));
+  expect(button).toHaveAccessibleDescription(detail);
+  await userEvent.upload(screen.getByLabelText("Файл эталонного CV"), file);
+  await screen.findByRole("heading", { name: "Факты из вашего CV" });
+  expect(button).not.toHaveAttribute("aria-invalid");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("keeps untranslated data intact and formats dynamic validation in the selected locale", () => {

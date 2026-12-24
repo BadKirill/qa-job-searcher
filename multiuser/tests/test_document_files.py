@@ -298,24 +298,27 @@ def test_render_rejects_invalid_geometry_fonts_and_text_mismatch(tmp_path, monke
 
 
 @pytest.mark.parametrize(
-    "outcome",
+    "outcome,code",
     [
-        subprocess.TimeoutExpired("parser", 15),
-        OSError("missing"),
-        SimpleNamespace(stdout=b"bad", returncode=0),
-        SimpleNamespace(stdout=b'{"error":"Rejected"}', returncode=0),
-        SimpleNamespace(stdout=b"{}", returncode=1),
+        (subprocess.TimeoutExpired("parser", 15), "document_complexity"),
+        (OSError("missing"), "parser_unavailable"),
+        (SimpleNamespace(stdout=b"bad", returncode=0), "parser_unavailable"),
+        (SimpleNamespace(stdout=b'{"error":"Rejected"}', returncode=0), "parser_unavailable"),
+        (SimpleNamespace(stdout=b"{}", returncode=1), "parser_unavailable"),
+        (SimpleNamespace(stdout=b"{}", returncode=0), "parser_unavailable"),
+        (SimpleNamespace(stdout=b"[]", returncode=0), "parser_unavailable"),
     ],
 )
-def test_parser_process_failure(monkeypatch, outcome):
+def test_parser_process_failure(monkeypatch, outcome, code):
     def run(*args, **kwargs):
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
 
     monkeypatch.setattr(files.subprocess, "run", run)
-    with pytest.raises(files.DocumentFileError):
+    with pytest.raises(files.DocumentFileError) as failure:
         files.parse_template(b"anything", "CV.pdf")
+    assert failure.value.code == code
     with pytest.raises(files.DocumentFileError):
         files.parse_template(b"", "CV.pdf")
 

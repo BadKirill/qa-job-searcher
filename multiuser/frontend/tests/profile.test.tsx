@@ -10,6 +10,20 @@ import { App } from "../src/App";
 import { Profile } from "../src/Profile";
 import { pdfTemplate, server, template } from "./fixtures";
 
+it("keeps the recognition warning on a reopened PDF draft and requires confirmation", async () => {
+  server();
+  const draft = pdfTemplate({ ocr: true, filename: "outlines.pdf" });
+  render(<Profile profile={{ active: null, drafts: [draft] }} revision={0} onChange={vi.fn()} />);
+  await userEvent.click(screen.getByRole("button", { name: /outlines.pdf.*Продолжить/ }));
+  expect(screen.getByText(/Текст распознан с изображений страниц/)).toBeVisible();
+  const confirmed = screen.getByRole("checkbox");
+  expect(confirmed).not.toBeChecked();
+  await userEvent.click(confirmed);
+  await userEvent.type(screen.getByRole("textbox", { name: "Факт 1" }), " updated");
+  expect(confirmed).not.toBeChecked();
+  expect(screen.getByText(/Текст распознан с изображений страниц/)).toBeVisible();
+});
+
 it("uploads a template, reviews facts, saves the draft and confirms an active version", async () => {
   const backend = server();
   backend.state.profile.active = null;
