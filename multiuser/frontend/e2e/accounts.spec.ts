@@ -492,6 +492,58 @@ function pythonBytes(script: string, input?: Buffer) {
   );
 }
 
+test("CV upload explains blank pages and opens a vector-only PDF for review on retry", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "cv-upload-retry");
+  const member = await browser.newPage();
+  try {
+    await accept(member, invitation.token);
+    await openWorkspacePage(member, "Эталон CV");
+    await member.getByRole("button", { name: "Язык интерфейса (RU)" }).click();
+    await member.getByRole("menuitemradio", { name: "English" }).click();
+    const file = member.getByLabel("CV template file");
+    const button = member.getByRole("button", { name: "Set up CV template" });
+    const upload = async (buffer: Buffer) => {
+      const response = member.waitForResponse(`${origin}/api/template-drafts`);
+      await file.setInputFiles({ name: "cv.pdf", mimeType: "application/pdf", buffer });
+      return response;
+    };
+    const blank = pythonBytes(`import io, sys
+from pypdf import PdfWriter
+pdf = PdfWriter()
+pdf.add_blank_page(595, 842)
+output = io.BytesIO()
+pdf.write(output)
+sys.stdout.buffer.write(output.getvalue())`);
+    const rejected = await upload(blank);
+    expect(rejected.status()).toBe(422);
+    expect((await rejected.json()).code).toBe("pdf_text_required");
+    await expect(button).toHaveAccessibleDescription(
+      "Some PDF pages have no selectable text. Remove blank pages or upload a CV with selectable text.",
+    );
+    await expect(button).toBeFocused();
+    await member.setViewportSize({ width: 320, height: 720 });
+    await expect(member.getByRole("alert")).toBeInViewport({ ratio: 1 });
+    expect(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const outlines = pythonBytes(`import sys
+sys.path.insert(0, "../tests")
+from outline_fixture import outlined_pdf
+sys.stdout.buffer.write(outlined_pdf())`);
+    const accepted = await upload(outlines);
+    expect(accepted.status()).toBe(201);
+    expect(await accepted.json()).toMatchObject({ status: "draft", ocr: true, reference: { page_count: 2 } });
+    await expect(member.getByRole("heading", { name: "Facts from your CV" })).toBeVisible();
+    await expect(member.getByText(/Text was recognized from page images/)).toBeVisible();
+    await expect(member.getByRole("checkbox")).not.toBeChecked();
+    await expect(member.getByRole("img", { name: "Original PDF, page 1" })).toBeVisible();
+    expect((await (await member.request.get(`${origin}/api/profile`)).json()).active).toBeNull();
+    await expect(member.getByRole("alert")).toHaveCount(0);
+    await expect(button).not.toHaveAttribute("aria-invalid", "true");
+  } finally {
+    await member.close();
+  }
+});
+
 async function activatePersonalCV(
   page: Page,
   name: string,

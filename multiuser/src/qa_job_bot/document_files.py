@@ -5,6 +5,7 @@ import re
 import resource
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree
@@ -21,6 +22,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import BaseDocTemplate, Frame, HRFlowable, PageTemplate, Paragraph, Spacer
 
+from qa_job_bot.document_errors import DocumentFileError
 from qa_job_bot.document_layout import (
     cover_letter_style,
     docx_rule,
@@ -29,7 +31,8 @@ from qa_job_bot.document_layout import (
     typography,
 )
 from qa_job_bot.document_policy import Draft, canonical_text
-from qa_job_bot.pdf_template import PdfTemplateError, extract_pdf_template
+from qa_job_bot.outline_ocr import recognize_outline_pdf
+from qa_job_bot.pdf_template import extract_pdf_template
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 30 * 1024 * 1024
@@ -41,10 +44,6 @@ FONT_CANDIDATES = (
     "/Library/Fonts/Arial Unicode.ttf",
     "/System/Library/Fonts/Supplemental/Arial.ttf",
 )
-
-
-class DocumentFileError(ValueError):
-    pass
 
 
 def _xml(payload: bytes) -> ElementTree.Element:
@@ -60,7 +59,7 @@ def _docx(content: bytes) -> tuple[str, dict]:
     with zipfile.ZipFile(io.BytesIO(content)) as archive:
         entries = archive.infolist()
         if len(entries) > 250 or sum(item.file_size for item in entries) > MAX_UNCOMPRESSED_BYTES:
-            raise DocumentFileError("DOCX archive exceeds safe limits")
+            raise DocumentFileError("DOCX archive exceeds safe limits", "document_complexity")
         for item in entries:
             name = PurePosixPath(item.filename)
             if name.is_absolute() or ".." in name.parts or "\\" in item.filename:
@@ -70,20 +69,22 @@ def _docx(content: bytes) -> tuple[str, dict]:
             if any(
                 word in item.filename.lower() for word in ("vbaproject", "embeddings/", "activex")
             ):
-                raise DocumentFileError("Active DOCX content is not permitted")
+                raise DocumentFileError("Active DOCX content is not permitted", "unsafe_docx")
             if item.filename.endswith((".xml", ".rels")):
                 node = _xml(archive.read(item))
                 for element in node.iter():
                     tag = element.tag.rsplit("}", 1)[-1]
                     if tag in {"vanish", "webHidden", "instrText", "altChunk", "object"}:
                         raise DocumentFileError(
-                            "Hidden or executable DOCX content is not permitted"
+                            "Hidden or executable DOCX content is not permitted", "unsafe_docx"
                         )
                     if element.get("TargetMode") == "External":
                         if not element.get("Type", "").endswith("/hyperlink"):
-                            raise DocumentFileError("External DOCX resources are not permitted")
+                            raise DocumentFileError(
+                                "External DOCX resources are not permitted", "unsafe_docx"
+                            )
                         if not re.match(r"^(https?://|mailto:)", element.get("Target", "")):
-                            raise DocumentFileError("Unsafe hyperlink")
+                            raise DocumentFileError("Unsafe hyperlink", "unsafe_docx")
         root = _xml(archive.read("word/document.xml"))
         whitespace = {f"{W}br": "\n", f"{W}cr": "\n", f"{W}tab": "\t"}
         paragraphs = [
@@ -126,8 +127,10 @@ def _pdf(content: bytes) -> dict:
 
 def _pdf_extract(content: bytes) -> dict:
     reader = PdfReader(io.BytesIO(content), strict=True)
-    if reader.is_encrypted or len(reader.pages) > MAX_PAGES:
-        raise DocumentFileError("Encrypted PDF or page limit exceeded")
+    if reader.is_encrypted:
+        raise DocumentFileError("Encrypted PDF", "encrypted_pdf")
+    if len(reader.pages) > MAX_PAGES:
+        raise DocumentFileError("PDF page limit exceeded", "pdf_page_limit")
     forbidden = {"/JavaScript", "/JS", "/Launch", "/OpenAction", "/AA", "/EmbeddedFiles", "/XFA"}
     seen = set()
     image_pixels = 0
@@ -139,10 +142,10 @@ def _pdf_extract(content: bytes) -> dict:
             continue
         seen.add(identity)
         if len(seen) > 100_000:
-            raise DocumentFileError("PDF object limit exceeded")
+            raise DocumentFileError("PDF object limit exceeded", "document_complexity")
         if isinstance(current, dict):
             if forbidden.intersection(current):
-                raise DocumentFileError("Active PDF content is not permitted")
+                raise DocumentFileError("Active PDF content is not permitted", "active_pdf")
             if current.get("/Subtype") == "/Image":
                 width, height = current.get("/Width"), current.get("/Height")
                 if not all(
@@ -151,18 +154,17 @@ def _pdf_extract(content: bytes) -> dict:
                     raise DocumentFileError("Invalid PDF image dimensions")
                 image_pixels += width * height
                 if image_pixels > 30_000_000:
-                    raise DocumentFileError("PDF source image pixel limit exceeded")
+                    raise DocumentFileError(
+                        "PDF source image pixel limit exceeded", "document_complexity"
+                    )
             pending.extend(current.values())
         elif isinstance(current, list):
             pending.extend(current)
     for page in reader.pages:
         stream = page.get_contents()
         if stream is not None and len(stream.get_data()) > MAX_UNCOMPRESSED_BYTES:
-            raise DocumentFileError("PDF stream limit exceeded")
-    try:
-        return extract_pdf_template(content, max_pages=MAX_PAGES, max_text=MAX_TEXT)
-    except PdfTemplateError as error:
-        raise DocumentFileError(str(error)) from error
+            raise DocumentFileError("PDF stream limit exceeded", "document_complexity")
+    return extract_pdf_template(content, max_pages=MAX_PAGES, max_text=MAX_TEXT)
 
 
 def _parse_template(content: bytes, filename: str) -> dict:
@@ -181,8 +183,10 @@ def _parse_template(content: bytes, filename: str) -> dict:
     except Exception as error:
         raise DocumentFileError("Document could not be parsed safely") from error
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if not lines or len(text) > MAX_TEXT or len(lines) > 500:
-        raise DocumentFileError("Document is empty or has too much text")
+    if not lines:
+        raise DocumentFileError("Document is empty", "docx_text_required")
+    if len(text) > MAX_TEXT or len(lines) > 500:
+        raise DocumentFileError("Document has too much text", "document_text_limit")
     return {
         "extracted_text": "\n".join(lines),
         "facts": [
@@ -398,6 +402,7 @@ def parse_template(content: bytes, filename: str) -> dict:
     if not content or len(content) > MAX_UPLOAD_BYTES:
         raise DocumentFileError("File is empty or exceeds 10 MiB")
     try:
+        deadline = time.monotonic() + 15
         result = subprocess.run(
             [sys.executable, "-m", "qa_job_bot.document_files", Path(filename).suffix.lower()],
             input=content,
@@ -411,11 +416,19 @@ def parse_template(content: bytes, filename: str) -> dict:
             },
         )
         payload = json.loads(result.stdout)
-        if result.returncode or "error" in payload:
-            raise DocumentFileError(payload.get("error", "Document parser failed"))
+        if result.returncode or not isinstance(payload, dict):
+            raise DocumentFileError("Document parser failed", "parser_unavailable")
+        if "error" in payload and isinstance(payload.get("code"), str):
+            raise DocumentFileError(payload["error"], payload["code"])
+        if "ocr_pages" in payload:
+            return recognize_outline_pdf(payload, deadline, MAX_TEXT)
+        if "error" in payload or not {"facts", "style", "extracted_text"} <= payload.keys():
+            raise DocumentFileError("Invalid parser response", "parser_unavailable")
         return payload
-    except (subprocess.TimeoutExpired, OSError, json.JSONDecodeError) as error:
-        raise DocumentFileError("Document parser failed or exceeded resource limits") from error
+    except subprocess.TimeoutExpired as error:
+        raise DocumentFileError("Document parsing timed out", "document_complexity") from error
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise DocumentFileError("Document parser failed", "parser_unavailable") from error
 
 
 def main() -> None:
@@ -424,8 +437,10 @@ def main() -> None:
     try:
         content = sys.stdin.buffer.read(MAX_UPLOAD_BYTES + 1)
         result = _parse_template(content, "template" + sys.argv[1])
-    except (DocumentFileError, IndexError) as error:
-        result = {"error": str(error)}
+    except DocumentFileError as error:
+        result = {"error": str(error), "code": error.code}
+    except IndexError:
+        result = {"error": "Missing document format", "code": "invalid_document"}
     sys.stdout.write(json.dumps(result, ensure_ascii=False))
 
 

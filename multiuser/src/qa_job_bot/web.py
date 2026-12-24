@@ -27,7 +27,7 @@ from qa_job_bot.cv_match import assess_cv_match, prepare_cv_match
 from qa_job_bot.document_files import MAX_UPLOAD_BYTES, DocumentFileError, parse_template
 from qa_job_bot.document_policy import content_hash
 from qa_job_bot.event_stream import EventConnections, EventStream
-from qa_job_bot.form_validation import error_fields, field_error, validation_issue
+from qa_job_bot.form_validation import DOCUMENT_ISSUES, error_fields, field_error, validation_issue
 from qa_job_bot.maintenance import active as maintenance_active
 from qa_job_bot.matching import LEGACY_WEAK_MATCH_REASON
 from qa_job_bot.operations import ready
@@ -312,6 +312,11 @@ def create_app(
 
     @app.exception_handler(DocumentFileError)
     async def document_error(request: Request, error: DocumentFileError):
+        if error.code in {"parser_unavailable", "ocr_unavailable"}:
+            return api_error(503, DOCUMENT_ISSUES[error.code], code=error.code)
+        if error.code in DOCUMENT_ISSUES:
+            message = DOCUMENT_ISSUES[error.code]
+            return api_error(422, message, {"file": message}, error.code)
         message = "Не удалось прочитать файл. Загрузите исправный PDF или DOCX."
         return api_error(422, message, {"file": message}, "invalid_document")
 

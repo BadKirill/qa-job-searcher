@@ -8,7 +8,7 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends build-essential libjpeg-dev zlib1g-dev libjpeg62-turbo zlib1g \
+    && apt-get install --yes --no-install-recommends build-essential libjpeg-dev zlib1g-dev libjpeg62-turbo zlib1g tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus tesseract-ocr-ukr \
     && pip install --no-cache-dir . \
     && apt-get purge --yes --auto-remove build-essential libjpeg-dev zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*

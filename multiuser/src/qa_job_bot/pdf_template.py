@@ -14,6 +14,8 @@ import pdfplumber
 import pypdfium2 as pdfium
 from pdfminer.pdftypes import resolve1
 
+from qa_job_bot.document_errors import DocumentFileError
+
 _PDFIUM_LOCK = threading.RLock()
 
 MAX_REFERENCE_PAGES = 20
@@ -23,7 +25,7 @@ MAX_REFERENCE_BYTES = 8 * 1024 * 1024
 BULLET = re.compile(r"^(?:[•◦▪●‣⁃–-]|\d+[.)])\s+")
 
 
-class PdfTemplateError(ValueError):
+class PdfTemplateError(DocumentFileError):
     pass
 
 
@@ -103,7 +105,9 @@ def _page_lines(page) -> list[TextLine]:
             for char in chars
         ]
         if any(char["text"].startswith("(cid:") for char in chars):
-            raise PdfTemplateError("PDF font has unmapped characters; needs_input: upload DOCX")
+            raise PdfTemplateError(
+                "PDF font has unmapped characters; needs_input: upload DOCX", "pdf_font"
+            )
     words = pdfplumber.utils.extract_words(
         chars,
         x_tolerance=1.5,
@@ -145,7 +149,9 @@ def _page_lines(page) -> list[TextLine]:
         else 0
     )
     if columns >= 2 or overlap > 20:
-        raise PdfTemplateError("Multi-column PDF needs_input: upload a single-column CV or DOCX")
+        raise PdfTemplateError(
+            "Multi-column PDF needs_input: upload a single-column CV or DOCX", "pdf_columns"
+        )
     return lines
 
 
@@ -322,9 +328,11 @@ def _block_spacing(lines: list[TextLine], typography: dict) -> None:
             typography[role][spacing] = round(median(values), 2)
 
 
-def render_reference(content: bytes, dimensions: list[tuple[float, float]]) -> dict:
+def render_reference(
+    content: bytes, dimensions: list[tuple[float, float]], *, for_ocr: bool = False
+) -> dict:
     if not 0 < len(dimensions) <= MAX_REFERENCE_PAGES:
-        raise PdfTemplateError("PDF preview page limit exceeded")
+        raise PdfTemplateError("PDF preview page limit exceeded", "pdf_page_limit")
     if any(
         not math.isfinite(value) or not 72 <= value <= 14_400
         for dimension in dimensions
@@ -336,13 +344,14 @@ def render_reference(content: bytes, dimensions: list[tuple[float, float]]) -> d
         if len(document) != len(dimensions):
             raise PdfTemplateError("PDF parsers disagree on page count")
         for index, (width, height) in enumerate(dimensions):
-            scale = min(2, (MAX_REFERENCE_SIDE - 1) / max(width, height))
+            side = 2500 if for_ocr else MAX_REFERENCE_SIDE
+            scale = min(4 if for_ocr else 2, (side - 1) / max(width, height))
             pixels += math.ceil(width * scale) * math.ceil(height * scale)
             if pixels > MAX_REFERENCE_PIXELS:
-                raise PdfTemplateError("PDF preview pixel limit exceeded")
+                raise PdfTemplateError("PDF preview pixel limit exceeded", "document_complexity")
             page = document[index]
             try:
-                bitmap = page.render(scale=scale)
+                bitmap = page.render(scale=scale, grayscale=for_ocr)
                 try:
                     image = bitmap.to_pil()
                     output = io.BytesIO()
@@ -356,7 +365,7 @@ def render_reference(content: bytes, dimensions: list[tuple[float, float]]) -> d
             png = output.getvalue()
             total_bytes += len(png)
             if total_bytes > MAX_REFERENCE_BYTES:
-                raise PdfTemplateError("PDF preview byte limit exceeded")
+                raise PdfTemplateError("PDF preview byte limit exceeded", "document_complexity")
             pages.append(
                 {
                     "page": index + 1,
@@ -373,7 +382,7 @@ def extract_pdf_template(content: bytes, max_pages: int = 20, max_text: int = 10
     blocks, all_lines, all_rules, dimensions = [], [], [], []
     with pdfplumber.open(io.BytesIO(content)) as document:
         if not 0 < len(document.pages) <= min(max_pages, MAX_REFERENCE_PAGES):
-            raise PdfTemplateError("PDF page limit exceeded")
+            raise PdfTemplateError("PDF page limit exceeded", "pdf_page_limit")
         pages = []
         character_count = 0
         for page in document.pages:
@@ -383,14 +392,24 @@ def extract_pdf_template(content: bytes, max_pages: int = 20, max_text: int = 10
             dimensions.append((width, height))
             character_count += len(page.chars)
             if character_count > max_text:
-                raise PdfTemplateError("PDF has too much text")
+                raise PdfTemplateError("PDF has too much text", "document_text_limit")
             lines = _page_lines(page)
-            if not lines:
+            if not lines and (page.chars or page.images or len(page.curves) < 20):
                 raise PdfTemplateError(
-                    "PDF is empty or scanned; needs_input: upload selectable text"
+                    "PDF is empty or scanned; needs_input: upload selectable text",
+                    "pdf_text_required",
                 )
             pages.append((page, lines))
             all_lines.extend(lines)
+        if not all_lines:
+            if len(pages) > 3:
+                raise PdfTemplateError("Too many outline pages", "pdf_ocr_limit")
+            return {
+                "reference": render_reference(content, dimensions),
+                "ocr_pages": render_reference(content, dimensions, for_ocr=True)["pages"],
+            }
+        if any(not lines for _, lines in pages):
+            raise PdfTemplateError("PDF contains unreadable pages", "pdf_text_required")
         body_size = Counter(
             {
                 size: sum(len(line.text) for line in all_lines if line.font_size == size)
@@ -423,7 +442,7 @@ def extract_pdf_template(content: bytes, max_pages: int = 20, max_text: int = 10
         for name in ("margin_left", "margin_right", "margin_top", "margin_bottom"):
             style[name] = max(24, min(110, style[name]))
     if len(blocks) > 500 or sum(len(block["text"]) for block in blocks) > max_text:
-        raise PdfTemplateError("PDF has too much text")
+        raise PdfTemplateError("PDF has too much text", "document_text_limit")
     style["paragraph_typography"] = {
         f"fact-{index}": block.pop("appearance", {}) for index, block in enumerate(blocks, 1)
     }
