@@ -6,6 +6,7 @@ from qa_job_bot.geography import (
     REGION_MEMBERS,
     country_of,
     covers,
+    hiring_places,
     identified_places,
     mentioned_places,
     preference_covers,
@@ -183,8 +184,8 @@ EXCEPTION = re.compile(
 )
 ONLY = re.compile(r"(?<!not )(?<!не )\b(?:only|только|исключительно)\b", re.I)
 ONLY_LABEL = re.compile(
-    r"^\s*(?:(?:only|только|исключительно)\s+[\w .,-]{2,35}|"
-    r"[\w .,-]{2,35}\s+(?:only|только|исключительно))[.! ]*$",
+    r"^\W*(?:(?:only|только|исключительно)\s+[\w .,-]{2,35}|"
+    r"[\w .,-]{2,35}\s+(?:only|только|исключительно))\W*$",
     re.I,
 )
 OFFICE_LOCATION = re.compile(
@@ -196,6 +197,7 @@ REMOTE_SCOPE = re.compile(
     r"(?:remote work|удал[её]нная работа)\s*\(|удал[её]нно (?:из|в))",
     re.I,
 )
+REMOTE_LABEL = re.compile(r"^\s*remote\s*[-–—:,(]|[(,–—-]\s*remote\)?\s*$", re.I)
 ONLY_SCOPE = re.compile(
     r"\b(?:remote(?:ly)?|candidates?|applicants?|locations?|work|"
     r"удал[её]н\w*|кандидат\w*|локаци\w*)\b",
@@ -211,12 +213,34 @@ class GeographyDecision:
     reason: str
 
 
+def hiring_restrictions(job):
+    if job.location_restrictions:
+        return job.location_restrictions
+    if job.source in {"Himalayas", "Remotive"} or (
+        job.source == "Remote.com" and "/" not in job.location
+    ):
+        return (job.location,)
+    return ()
+
+
 def employer_scopes(job):
     hard = []
-    structured = set().union(*(mentioned_places(value) for value in job.location_restrictions))
-    if job.location_restrictions:
-        hard.append(structured)
-    excluded = set().union(*(mentioned_places(value) for value in job.excluded_locations))
+    excluded = set().union(*(hiring_places(value) for value in job.excluded_locations))
+    restrictions = hiring_restrictions(job)
+    if restrictions:
+        structured = set()
+        for value in restrictions:
+            included, *exceptions = EXCEPTION.split(value, maxsplit=1)
+            structured.update(hiring_places(included))
+            for exception in exceptions:
+                excluded.update(hiring_places(exception))
+        if structured - BROAD or job.source not in {"Remote.com", "Remotive", "Hirify"}:
+            hard.append(structured)
+    label = EXCEPTION.split(job.location, maxsplit=1)[0]
+    if (REMOTE_LABEL.search(label) or ONLY.search(label)) and not TEAM_LOCATION.search(label):
+        places = hiring_places(ONLY.sub("", REMOTE_LABEL.sub("", label)).strip(" ()"))
+        if places - BROAD:
+            hard.append(places)
     location, *lines = re.split(r"\n|(?<=[.!?;])\s+", f"{job.location}\n{job.description}")
     lines.insert(0, job.title)
     listed = False
@@ -257,8 +281,10 @@ def employer_scopes(job):
                 or ONLY_SCOPE.search(line)
             )
         ) and (scope := mentioned_places(line)):
+            if ONLY.search(line) and scope - {"region:world"}:
+                scope.discard("region:world")
             hard.append(scope)
-    return hard, excluded, mentioned_places(EXCEPTION.split(location, maxsplit=1)[0])
+    return hard, excluded, mentioned_places(label)
 
 
 def office_decision(job, places):
@@ -281,24 +307,31 @@ def office_decision(job, places):
     )
 
 
-def geography_decision(job, profile):
-    mode = workplace(job, infer_office_from_flag=False)
-    candidates = (
-        identified_places(profile.candidate_locations)
-        if profile.remote_place_ids is None
-        else {
+def remote_candidates(profile):
+    if profile.remote_place_ids is not None:
+        return {
             location
             for place in profile.remote_place_ids
             for location in REGION_MEMBERS.get(place, (place,))
         }
-    )
+    if profile.candidate_locations:
+        return identified_places(profile.candidate_locations)
+    preferred = profile.preferred_place_ids
+    if "remote" in profile.workplace_types and all(country_of(place) for place in preferred):
+        return set(preferred)
+    return set()
+
+
+def geography_decision(job, profile):
+    mode = workplace(job, infer_office_from_flag=False)
+    candidates = remote_candidates(profile)
     offices = {
         "hybrid": profile.hybrid_place_ids,
         "on-site": profile.office_place_ids,
     }
     if mode in offices:
         selected = offices[mode]
-        if selected is not None:
+        if selected is not None and (selected or mode in profile.workplace_types):
             return office_decision(job, selected)
         if mode == "on-site" and profile.candidate_locations and mode in profile.workplace_types:
             return office_decision(job, candidates)
@@ -358,7 +391,9 @@ def geography_decision(job, profile):
             checked = {
                 candidate
                 for candidate in checked
-                if any(covers(scope, candidate) for scope in group)
+                if any(
+                    covers(scope, candidate) or country_of(scope) == candidate for scope in group
+                )
             }
             if not checked:
                 is_eu = group == {"region:eu"}

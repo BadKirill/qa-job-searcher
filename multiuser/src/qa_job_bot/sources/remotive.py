@@ -17,13 +17,15 @@ class RemotiveSource(JobSource):
         jobs: list[Job] = []
         for item in response.json().get("jobs", []):
             tags = tuple(str(tag) for tag in item.get("tags") or [])
+            required_location = str(item.get("candidate_required_location") or "")
             jobs.append(
                 Job(
                     source=self.name,
                     source_id=str(item["id"]),
                     title=str(item.get("title") or "Untitled"),
                     company=str(item.get("company_name") or "Unknown company"),
-                    location=str(item.get("candidate_required_location") or "Remote"),
+                    location=required_location or "Remote",
+                    location_restrictions=(required_location,) if required_location else (),
                     url=str(item.get("url") or ""),
                     description=html_to_text(item.get("description")),
                     published_at=parse_datetime(item.get("publication_date")),

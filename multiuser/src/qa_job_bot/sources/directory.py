@@ -104,30 +104,29 @@ def text_value(value):
     return value if isinstance(value, str) else ""
 
 
-def posting_location(item):
+def posting_locations(places):
     values = []
-    for key in ("jobLocation", "applicantLocationRequirements"):
-        places = item.get(key)
-        for place in places if isinstance(places, list) else [places]:
-            if not isinstance(place, dict):
-                continue
-            address = place.get("address", place)
-            if isinstance(address, dict):
-                country = address.get("addressCountry")
-                if isinstance(country, dict):
-                    country = country.get("name")
-                location = ", ".join(
-                    value
-                    for value in (
-                        text_value(address.get("addressLocality")),
-                        text_value(address.get("addressRegion")),
-                        text_value(country),
-                    )
-                    if value
-                )
-                if location or isinstance(place.get("name"), str):
-                    values.append(location or place["name"])
-    return "; ".join(dict.fromkeys(values))
+    for place in places if isinstance(places, list) else [places]:
+        if not isinstance(place, dict):
+            continue
+        address = place.get("address", place)
+        if not isinstance(address, dict):
+            continue
+        country = address.get("addressCountry")
+        if isinstance(country, dict):
+            country = country.get("name")
+        location = ", ".join(
+            value
+            for value in (
+                text_value(address.get("addressLocality")),
+                text_value(address.get("addressRegion")),
+                text_value(country),
+            )
+            if value
+        )
+        if name := location or text_value(place.get("name")):
+            values.append(name)
+    return tuple(dict.fromkeys(values))
 
 
 def page_job(item, url, company, *, single):
@@ -140,7 +139,9 @@ def page_job(item, url, company, *, single):
         return None
     if urlsplit(link).hostname.removeprefix("www.") != urlsplit(url).hostname.removeprefix("www."):
         return None
-    location = posting_location(item)
+    offices = posting_locations(item.get("jobLocation"))
+    restrictions = posting_locations(item.get("applicantLocationRequirements"))
+    location = "; ".join(dict.fromkeys((*offices, *restrictions)))
     remote = item.get("jobLocationType") == "TELECOMMUTE"
     workplace = "remote" if remote else infer_workplace(location, description)
     employer = item.get("hiringOrganization")
@@ -151,6 +152,7 @@ def page_job(item, url, company, *, single):
         title=title,
         company=employer_name or company,
         location=location,
+        location_restrictions=restrictions,
         url=link,
         description=description,
         description_quality="full",

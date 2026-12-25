@@ -58,12 +58,14 @@ class HirifySource(JobSource):
                 company = str(item.get("company_title") or "")
                 if not company or company.startswith("%"):
                     company = "Company hidden"
+                location, restrictions = self._location_fields(item)
                 jobs[source_id] = Job(
                     source=self.name,
                     source_id=source_id,
                     title=str(item.get("title") or "Untitled"),
                     company=company,
-                    location=self._location(item),
+                    location=location,
+                    location_restrictions=restrictions,
                     url=f"https://hirify.me/jobs/{slug}",
                     description=description,
                     published_at=parse_datetime(item.get("updated_at") or item.get("created_at")),
@@ -77,27 +79,25 @@ class HirifySource(JobSource):
 
     @classmethod
     def _location(cls, item: dict[str, Any]) -> str:
+        return cls._location_fields(item)[0]
+
+    @classmethod
+    def _location_fields(cls, item: dict[str, Any]) -> tuple[str, tuple[str, ...]]:
         restrictions = item.get("remote_restrictions") or item.get("allowed_locations") or []
         if restrictions:
-            values = [str(value) for value in restrictions]
-            return ", ".join(cls._display_location(value) for value in values)
+            values = tuple(cls._display_location(str(value)) for value in restrictions)
+            return ", ".join(values), values
 
         remote_type = str(item.get("remote_type") or "").casefold()
-        remote_types = {
-            "global": "Worldwide",
-            "europe": "Europe",
-            "cis": "CIS",
-            "russia": "Russia",
-            "usa": "United States",
-        }
         if remote_type:
-            return remote_types.get(remote_type, cls._display_location(remote_type))
+            location = cls._display_location(remote_type)
+            return location, (location,)
 
         regions = [
             str(region.get("name_en") or region.get("name") or region.get("code") or "")
             for region in item.get("regions") or []
         ]
-        return ", ".join(value for value in regions if value) or "Remote"
+        return ", ".join(value for value in regions if value) or "Remote", ()
 
     @staticmethod
     def _display_location(value: str) -> str:

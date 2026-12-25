@@ -614,6 +614,51 @@ def test_states_and_access_survive_new_filters_empty_runs_and_source_disabling(p
     assert pg_store.search_run(run)["count"] == 2
 
 
+def test_remote_countries_filter_retained_and_restored_cards_without_rewriting_history(api_world):
+    from qa_job_bot.pg_store import PostgresStore
+
+    _, member, app, _, member_id = api_world
+    store = PostgresStore(app.state.database, member_id)
+    configure(store)
+    first = complete(
+        store,
+        [
+            job(1, location="Ukraine"),
+            job(2, location="Poland"),
+            job(3, location="Bulgaria"),
+            job(4, location="Kazakhstan"),
+        ],
+    )
+    original = member.get("/api/jobs").json()
+    ids = {card["location"]: card["id"] for card in original["items"]}
+    assert set(ids) == {"Ukraine", "Poland", "Bulgaria", "Kazakhstan"}
+    for place, state in (("Ukraine", "archived"), ("Poland", "applied")):
+        response = member.patch(f"/api/jobs/{ids[place]}/state", json={state: True})
+        assert response.is_success
+    profile = {
+        "role_keywords": ["backend engineer"],
+        "workplace_types": ["remote"],
+        "preferred_place_ids": ["country:RS", "country:KZ", "country:CY"],
+    }
+    saved = member.put("/api/search-profile", json={"expected_version": 1, "profile": profile})
+    assert saved.status_code == 200
+    second = complete(store, [job(5, location="Serbia"), job(6, location="Poland")])
+    current = member.get("/api/jobs").json()
+    assert current["latest_run_id"] == second
+    assert {card["location"] for card in current["items"]} == {"Serbia", "Kazakhstan"}
+    assert member.get("/api/jobs?tab=archive").json()["items"][0]["id"] == ids["Ukraine"]
+    assert member.get("/api/jobs?tab=applied").json()["items"][0]["id"] == ids["Poland"]
+    for place, state in (("Ukraine", "archived"), ("Poland", "applied")):
+        response = member.patch(f"/api/jobs/{ids[place]}/state", json={state: False})
+        assert response.is_success
+    for query in ("", "?snapshot_id=" + current["snapshot_id"]):
+        page = member.get("/api/jobs" + query).json()
+        assert page["total"] == 2
+        assert {card["location"] for card in page["items"]} == {"Serbia", "Kazakhstan"}
+    assert member.get("/api/jobs?run_id=" + first).json()["total"] == 4
+    assert member.get("/api/jobs?snapshot_id=" + original["snapshot_id"]).json()["total"] == 4
+
+
 def test_api_history_is_personal_and_idempotent_and_rejects_forgery(api_world):
     admin, member, app, admin_id, member_id = api_world
     from qa_job_bot.pg_store import PostgresStore

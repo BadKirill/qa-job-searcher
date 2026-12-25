@@ -549,6 +549,7 @@ export const english: Readonly<Record<string, string>> = {
   "Дополнительные настройки": "Additional settings",
   "Формат работы по локациям": "Work arrangements by location",
   "Укажите места для нужных форматов. Выбор места включает формат. Например, удалённо из ЕС, а в офисе в Тбилиси.": "Choose locations to enable each work arrangement. For example, remote from the EU and on-site in Tbilisi.",
+  "Для удалённой работы проверяем страны найма по вашим предпочтениям. Если вы можете работать из других мест, укажите их ниже.": "We check remote hiring restrictions against your preferred locations. If you can work from other locations, enter them below.",
   "География вакансии и рабочие часы": "Job location and working hours",
   "География из прежнего профиля · проверьте перед заменой": "Locations from your previous profile · review before replacing",
   "Сверить прежние локации": "Review previous locations",

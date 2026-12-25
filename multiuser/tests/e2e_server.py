@@ -630,6 +630,25 @@ def fixture_source_client(include_qa=False, **kwargs):
                     ]
                     + [
                         {
+                            "id": f"localization-{country}",
+                            "title": "Localization Engineer",
+                            "company_name": "Language Tools",
+                            "candidate_required_location": country,
+                            "url": f"https://example.com/localization/{country}",
+                            "description": "Build localization pipelines for mobile applications.",
+                        }
+                        for country in (
+                            "Serbia",
+                            "Kazakhstan",
+                            "Cyprus",
+                            "Worldwide",
+                            "Ukraine",
+                            "Poland",
+                            "Bulgaria",
+                        )
+                    ]
+                    + [
+                        {
                             "id": str(posting_id),
                             "title": f"Platform Specialist · {label}",
                             "company_name": "Example Company",

@@ -470,6 +470,9 @@ export function SearchSettings({
     || form.qa_title_fallback !== activePreset.qa_title_fallback
   );
   const draft = JSON.stringify([form, terms, threshold, appliedPreset]);
+  const usePreferredForRemote = form.workplace_types.includes("remote")
+    && !form.remote_place_ids && !terms.candidate_locations?.trim()
+    && !!form.preferred_place_ids?.length && form.preferred_place_ids.every((id) => !id.startsWith("region:"));
   const dirty = !!baseline && baseline !== draft;
   useEffect(() => {
     if (!dirty) return;
@@ -963,6 +966,9 @@ export function SearchSettings({
                     <h3 className="criteria-section-title" id={`${historyId}-workplace`}>{t("Формат работы по локациям")}</h3>
                     {issues.message("workplace_types")}
                     <p className="muted">{t("Укажите места для нужных форматов. Выбор места включает формат. Например, удалённо из ЕС, а в офисе в Тбилиси.")}</p>
+                    {usePreferredForRemote && (
+                      <p className="muted" role="status">{t("Для удалённой работы проверяем страны найма по вашим предпочтениям. Если вы можете работать из других мест, укажите их ниже.")}</p>
+                    )}
                     <div className="workplace-options">
                       {workplace.map(([mode, label, hint, field, placeLabel, kinds]) => {
                         const places = form[field] ?? [];
