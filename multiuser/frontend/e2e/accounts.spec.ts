@@ -3862,6 +3862,49 @@ test("the interface language and translated job highlights follow the account", 
   }
 });
 
+test("location suggestions and saved selections follow the interface language", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "localized-places");
+  const context = await browser.newContext();
+  try {
+    const member = await context.newPage();
+    await accept(member, invitation.token);
+    await openWorkspacePage(member, "Настройки поиска");
+    await member.getByLabel("Названия ролей и синонимы").fill("backend engineer");
+    await choosePlace(member, "Предпочтения по локации вакансии", "Serbia", /^Сербия$/);
+    await choosePlace(member, "Откуда могу работать удалённо", "Tbilisi", /^Тбилиси, Грузия$/);
+    await expect(member.getByRole("button", { name: "Убрать Тбилиси, Грузия", exact: true })).toBeVisible();
+    await member.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await expect(member.getByRole("status").filter({ hasText: /^Сохранено ·/ })).toBeVisible();
+
+    await member.getByRole("button", { name: "Язык интерфейса (RU)" }).click();
+    await member.getByRole("menuitemradio", { name: "English" }).click();
+    await expect(member.locator("html")).toHaveAttribute("lang", "en");
+    const selectedPlace = member.getByRole("button", { name: "Remove Tbilisi, Georgia", exact: true });
+    const preferredPlace = member.getByRole("button", { name: "Remove Serbia", exact: true });
+    await expect(selectedPlace).toBeVisible();
+    await expect(preferredPlace).toBeVisible();
+    const excluded = member.getByRole("combobox", { name: "Excluded job locations", exact: true });
+    await excluded.fill("берлин");
+    await expect(member.getByRole("option", { name: "Berlin, Germany", exact: true })).toBeVisible();
+    await expect(member.getByRole("option", { name: "Berlin (New Hampshire), United States", exact: true })).toBeVisible();
+    await excluded.clear();
+
+    await member.reload();
+    await member.getByLabel(/^Account menu ·/).click();
+    await member.getByRole("navigation", { name: "Account menu" })
+      .getByRole("button", { name: "Search settings", exact: true }).click();
+    await expect(selectedPlace).toBeVisible();
+    await expect(preferredPlace).toBeVisible();
+    const saved = await member.request.get(`${origin}/api/search-profile`);
+    expect(await saved.json()).toMatchObject({
+      profile: { preferred_place_ids: ["country:RS"], remote_place_ids: ["city:ge-tbilisi"] },
+    });
+  } finally {
+    await context.close();
+  }
+});
+
 test("English is the guest default and sign-in validation stays attached to the password field", async ({ page, browser }) => {
   await signIn(page);
   const context = await browser.newContext();

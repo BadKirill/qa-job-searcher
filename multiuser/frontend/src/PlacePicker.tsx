@@ -1,9 +1,13 @@
-import { useLocale } from "./locale";
+import { useLocale, type Locale } from "./locale";
 import { useEffect, useId, useState } from "react";
 import { errorMessage, request } from "./api";
 import { FieldIssue, textIssue } from "./formValidation";
 
-type Place = { id: string; label: string };
+export type PlaceOption = { id: string; label: string; label_en?: string };
+
+export function placeOptionLabel(place: PlaceOption, locale: Locale) {
+  return locale === "en" ? place.label_en ?? place.label : place.label;
+}
 
 export function PlacePicker({
   label, kinds, values, field, issue, onChange, onQueryChange,
@@ -16,11 +20,11 @@ export function PlacePicker({
   onQueryChange?: (query: string) => void;
   onChange: (values: string[]) => void;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const id = useId();
   const [query, setQuery] = useState("");
-  const [items, setItems] = useState<Place[]>([]);
-  const [known, setKnown] = useState<Record<string, string>>({});
+  const [items, setItems] = useState<PlaceOption[]>([]);
+  const [known, setKnown] = useState<Record<string, PlaceOption>>({});
   const [active, setActive] = useState(-1);
   const [open, setOpen] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -30,10 +34,10 @@ export function PlacePicker({
   useEffect(() => {
     if (!lookup) return;
     const controller = new AbortController();
-    void request<Record<string, Place[]>>(`/places/legacy?${lookup}`, { signal: controller.signal })
+    void request<Record<string, PlaceOption[]>>(`/places/legacy?${lookup}`, { signal: controller.signal })
       .then((data) => {
         if (!controller.signal.aborted) {
-          setKnown(Object.fromEntries(Object.values(data).flat().map((item) => [item.id, item.label])));
+          setKnown(Object.fromEntries(Object.values(data).flat().map((item) => [item.id, item])));
         }
       }).catch(() => undefined);
     return () => controller.abort();
@@ -43,7 +47,7 @@ export function PlacePicker({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       const params = new URLSearchParams({ q: query, kind: kinds });
-      void request<{ items: Place[]; corrected: boolean }>(`/places?${params}`, { signal: controller.signal })
+      void request<{ items: PlaceOption[]; corrected: boolean }>(`/places?${params}`, { signal: controller.signal })
         .then((data) => {
           if (controller.signal.aborted) return;
           setItems(data.items);
@@ -55,8 +59,8 @@ export function PlacePicker({
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [query, open, kinds, limit]);
   const choices = items.filter((item) => !values.includes(item.id));
-  function select(item: Place) {
-    setKnown({ ...known, [item.id]: item.label });
+  function select(item: PlaceOption) {
+    setKnown((current) => ({ ...current, [item.id]: item }));
     onChange([...values, item.id]);
     setItems([]);
     setQuery("");
@@ -68,15 +72,19 @@ export function PlacePicker({
     <div className="place-picker">
       <label htmlFor={id}>{t(label)}</label>
       <ul className="place-chips" aria-label={t("Выбрано · {0}", t(label))}>
-        {values.map((value) => (
-          <li key={value}>
-            <button type="button" className="button secondary"
-              aria-label={t("Убрать {0}", known[value] ?? value)}
-              onClick={() => onChange(values.filter((item) => item !== value))}>
-              {known[value] ?? value} ×
-            </button>
-          </li>
-        ))}
+        {values.map((value) => {
+          const place = known[value];
+          const name = place ? placeOptionLabel(place, locale) : value;
+          return (
+            <li key={value}>
+              <button type="button" className="button secondary"
+                aria-label={t("Убрать {0}", name)}
+                onClick={() => onChange(values.filter((item) => item !== value))}>
+                {name} ×
+              </button>
+            </li>
+          );
+        })}
       </ul>
       <input id={id} type="text" role="combobox" aria-autocomplete="list"
         aria-expanded={open && choices.length > 0} aria-controls={`${id}-options`}
@@ -109,7 +117,7 @@ export function PlacePicker({
         {choices.map((item, index) => (
           <li key={item.id} id={`${id}-${index}`} role="option" aria-selected={active === index}
             onMouseDown={(event) => event.preventDefault()} onClick={() => select(item)}>
-            {item.label}
+            {placeOptionLabel(item, locale)}
           </li>
         ))}
       </ul>
