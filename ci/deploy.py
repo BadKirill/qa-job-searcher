@@ -24,7 +24,7 @@ REGION = "eu-north-1"
 LOCK = Path("/run/qa-job-searcher-backup.lock")
 CADDY = Path("/etc/caddy/Caddyfile")
 RUNTIME_IMAGE_PREFIX = "job-searcher-runtime:"
-RELEASE_DISK_RESERVE = 2_000_000_000
+RELEASE_DISK_RESERVE = 6_000_000_000
 IMAGE_ID_PATTERN = r"sha256:[0-9a-f]{64}"
 SERVICES = ["api", "scheduler", "search-worker", "chat-worker", "document-worker"]
 FILES = {"runtime-image.tar.gz", "compose.runtime.yaml", "compose.aws.json", "Caddyfile"}
@@ -512,11 +512,11 @@ def reclaim_release_images(commit, deadline):
     return removed
 
 
-def cleanup_release_images(commit):
+def cleanup_release_images(commit, *, scheduled=False):
     free_before = shutil.disk_usage(ROOT).free
     removed = []
     status = "sufficient_space"
-    if free_before < RELEASE_DISK_RESERVE:
+    if scheduled or free_before < RELEASE_DISK_RESERVE:
         try:
             removed = reclaim_release_images(commit, time.monotonic() + 120)
             status = "checked"
@@ -538,6 +538,8 @@ def cleanup_release_images(commit):
         ),
         flush=True,
     )
+
+    return status in {"checked", "sufficient_space"}
 
 
 def cleanup_release_backups():
@@ -573,6 +575,41 @@ def cleanup_release_backups():
         ),
         flush=True,
     )
+
+    return status == "checked"
+
+
+def scheduled_cleanup():
+    with LOCK.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(json.dumps({"event": "scheduled_cleanup_busy"}), flush=True)
+            return
+        commit = (ROOT / ".runtime/deployed-commit").read_text().strip()
+        validate_identifier(commit, 40)
+        wait_until_healthy(
+            "cleanup", lambda *args: dc(*args, capture_output=True, timeout=20).stdout, timeout=0
+        )
+        cleanup_release_archives()
+        images_ok = cleanup_release_images(commit, scheduled=True)
+        backups_ok = cleanup_release_backups()
+        free = shutil.disk_usage(ROOT).free
+        print(
+            json.dumps(
+                {
+                    "event": "scheduled_cleanup_finished",
+                    "free_bytes": free,
+                    "minimum_free_bytes": RELEASE_DISK_RESERVE,
+                    "reserve_reached": free >= RELEASE_DISK_RESERVE,
+                }
+            ),
+            flush=True,
+        )
+        if not images_ok or not backups_ok:
+            raise RuntimeError("Scheduled cleanup could not check all storage areas")
+        if free < RELEASE_DISK_RESERVE:
+            raise RuntimeError("Disk space is still below the deployment reserve")
 
 
 def ensure_release_disk_space(commit):
@@ -617,8 +654,13 @@ def deploy(commit, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("commit")
-    parser.add_argument("manifest_sha256")
+    parser.add_argument("manifest_sha256", nargs="?")
     arguments = parser.parse_args()
+    if arguments.manifest_sha256 is None:
+        if arguments.commit != "cleanup":
+            parser.error("Expected cleanup or a commit with its manifest checksum")
+        scheduled_cleanup()
+        return
     deploy(arguments.commit, arguments.manifest_sha256)
 
 

@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import shutil
 import stat
 import sys
 from datetime import UTC, datetime
@@ -47,6 +48,7 @@ def add_backup(paths, name, *, proof=None):
     directory = backup_root / name
     directory.mkdir()
     (directory / "manifest.json").write_bytes(MANIFEST)
+    (directory / "postgres.dump").write_bytes(b"synthetic database dump")
     payload = directory / "files" / "nested"
     payload.mkdir(parents=True)
     (payload / "synthetic.txt").write_bytes(b"synthetic private data")
@@ -111,6 +113,148 @@ def test_protects_two_expanded_even_on_same_day(populated):
     assert (expanded / LATEST).is_dir()
     assert (expanded / SECOND).is_dir()
     assert (expanded / SAME_DAY).is_dir()
+
+
+@pytest.mark.parametrize("defect", ["missing", "expired", "malformed", "mismatch"])
+def test_unconfirmed_backups_do_not_displace_newest_or_daily_copies(populated, defect):
+    expanded, exports, _ = populated
+    for name in ("daily-20261219T060000Z", "daily-20261219T080000Z", "daily-20261218T060000Z"):
+        directory, archive, proof = add_backup(populated, name)
+        if defect == "missing":
+            proof.unlink()
+        elif defect == "expired":
+            proof.write_text(json.dumps(receipt(NOW)))
+        elif defect == "malformed":
+            proof.write_text("{")
+        else:
+            archive.write_bytes(b"partial upload")
+            (directory / "manifest.json").write_bytes(b"incomplete")
+
+    assert cleanup.reclaim_local_backups(*populated, now=NOW) == [OLDER, SAME_DAY]
+    assert (expanded / SAME_DAY).is_dir()
+    for name in (LATEST, SECOND):
+        assert (expanded / name).is_dir()
+        assert (exports / (name + ".tar.gz")).is_file()
+
+
+@pytest.mark.parametrize("defect", ["dump", "empty dump", "files", "linked", "unsafe tree"])
+def test_incomplete_expanded_copies_do_not_displace_confirmed_ones(populated, defect):
+    expanded, exports, _ = populated
+    newer = "daily-20261219T060000Z"
+    daily = "daily-20261218T060000Z"
+    for name in (newer, daily):
+        directory, _, _ = add_backup(populated, name)
+        if defect == "dump":
+            (directory / "postgres.dump").unlink()
+        elif defect == "empty dump":
+            (directory / "postgres.dump").write_bytes(b"")
+        elif defect == "files":
+            shutil.rmtree(directory / "files")
+        elif defect == "linked":
+            (directory / "postgres.dump").unlink()
+            (directory / "postgres.dump").symlink_to(expanded / LATEST / "postgres.dump")
+        else:
+            (directory / "files" / "unsafe").symlink_to(expanded / LATEST)
+
+    cleanup.reclaim_local_backups(*populated, now=NOW)
+    assert all((expanded / name).is_dir() for name in (newer, daily, LATEST, SECOND, SAME_DAY))
+    assert not (expanded / OLDER).exists()
+    assert sorted(path.name for path in exports.glob("*.tar.gz")) == [
+        name + ".tar.gz" for name in (LATEST, newer)
+    ]
+
+
+def test_incomplete_archive_protects_older_archives_independently(populated):
+    expanded, exports, _ = populated
+    _, archive, _ = add_backup(populated, "daily-20261219T060000Z")
+    archive.write_bytes(b"truncated")
+    cleanup.reclaim_local_backups(*populated, now=NOW)
+    assert not (expanded / SECOND).exists()
+    assert archive.read_bytes() == b"truncated"
+    assert (exports / (LATEST + ".tar.gz")).exists()
+    assert (exports / (SECOND + ".tar.gz")).exists()
+    assert not (exports / (SAME_DAY + ".tar.gz")).exists()
+
+
+def test_daily_retention_is_seven_rolling_days_inclusive(populated):
+    now = NOW + 3600
+    recent, _, _ = add_backup(populated, "daily-20261214T010000Z", proof=receipt(now + 1))
+    old, _, _ = add_backup(populated, "daily-20261213T235959Z", proof=receipt(now + 1))
+    expired, archive, _ = add_backup(populated, "daily-20261212T210000Z", proof=receipt(now))
+    for name in (LATEST, SECOND):
+        (populated[2] / (name + ".json")).write_text(json.dumps(receipt(now + 1)))
+
+    cleanup.reclaim_local_backups(*populated, now=now)
+    assert recent.is_dir()
+    assert not old.exists()
+    assert expired.is_dir() and archive.is_file()
+    cleanup.reclaim_local_backups(*populated, now=now + 0.5)
+    assert not recent.exists()
+
+
+def test_protects_two_confirmed_per_kind_even_when_all_are_older_than_a_week(backup_paths):
+    oldest, older_archive, _ = add_backup(backup_paths, "daily-20261210T010000Z")
+    second, second_archive, _ = add_backup(backup_paths, "daily-20261211T010000Z")
+    newest, newest_archive, _ = add_backup(backup_paths, "daily-20261212T010000Z")
+    assert cleanup.reclaim_local_backups(*backup_paths, now=NOW) == [oldest.name]
+    assert not oldest.exists() and not older_archive.exists()
+    assert all(path.exists() for path in (second, second_archive, newest, newest_archive))
+
+
+def test_archive_hashes_are_read_once_and_only_if_more_than_two_have_receipts(
+    populated, monkeypatch
+):
+    checked = []
+    original = cleanup._matches_hash
+
+    def track(path, *args):
+        if path.name.endswith(".tar.gz"):
+            checked.append(path.name)
+        return original(path, *args)
+
+    monkeypatch.setattr(cleanup, "_matches_hash", track)
+    cleanup.reclaim_local_backups(*populated, now=NOW)
+    assert sorted(checked) == [name + ".tar.gz" for name in (OLDER, SAME_DAY, SECOND, LATEST)]
+    checked.clear()
+    add_backup(populated, "daily-20261219T070000Z", proof=receipt(NOW))
+    cleanup.reclaim_local_backups(*populated, now=NOW)
+    assert checked == []
+
+
+@pytest.mark.parametrize("artifact", ["archive", "expanded"])
+def test_replaced_artifact_is_skipped_after_hashing(populated, monkeypatch, artifact):
+    expanded, exports, _ = populated
+    path = expanded / OLDER if artifact == "expanded" else exports / (OLDER + ".tar.gz")
+    checked = path / "manifest.json" if artifact == "expanded" else path
+    original = cleanup._matches_hash
+
+    def replace_after_hash(target, *args):
+        matches = original(target, *args)
+        if target == checked:
+            target.rename(target.with_name("original"))
+            target.write_bytes(b"replacement")
+        return matches
+
+    monkeypatch.setattr(cleanup, "_matches_hash", replace_after_hash)
+    cleanup.reclaim_local_backups(*populated, now=NOW)
+    assert checked.read_bytes() == b"replacement"
+
+
+def test_a_changed_protected_copy_stops_only_its_own_area(populated, monkeypatch):
+    expanded, exports, _ = populated
+    original = cleanup._matches_hash
+
+    def corrupt_protected_after_hash(target, *args):
+        matches = original(target, *args)
+        if target == exports / (SAME_DAY + ".tar.gz"):
+            (exports / (LATEST + ".tar.gz")).write_bytes(b"corrupted")
+        return matches
+
+    monkeypatch.setattr(cleanup, "_matches_hash", corrupt_protected_after_hash)
+    assert cleanup.reclaim_local_backups(*populated, now=NOW) == [OLDER]
+    assert not (expanded / OLDER).exists()
+    assert (exports / (SAME_DAY + ".tar.gz")).is_file()
+    assert (exports / (OLDER + ".tar.gz")).is_file()
 
 
 @pytest.mark.parametrize(

@@ -18,6 +18,8 @@ RECEIPTS = Path("/var/lib/qa-job-searcher/backup-receipts")
 ROOT_UID = 0
 ROOT_GID = 0
 ARCHIVE_SUFFIX = ".tar.gz"
+MINIMUM_COPIES = 2
+DAILY_RETENTION_SECONDS = 7 * 86400
 MAX_RECEIPT_BYTES = 4096
 BACKUP_NAME = re.compile(r"daily-[0-9]{8}T[0-9]{6}Z")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -157,15 +159,43 @@ def _available_backups(root, mounts, now, *, suffix, directory):
         return None, []
 
 
-def _older_expanded_names(names):
-    protected = set(names[:2])
-    seen_days = set()
-    for name in names:
-        day = name[:14]
-        if day not in seen_days:
-            protected.add(name)
-            seen_days.add(day)
-    return set(names) - protected
+def _version(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _unchanged(versions):
+    return all(_version(path.lstat()) == version for path, version in versions.items())
+
+
+def _verified_expanded(path, device, mounts, receipt):
+    directory = _directory_info(path, mounts)
+    if directory.st_dev != device:
+        return {}
+    files = path / "files"
+    dump = path / "postgres.dump"
+    manifest = path / "manifest.json"
+    dump_info = dump.lstat()
+    files_info = _directory_info(files, mounts)
+    if not _regular(dump_info, device) or not dump_info.st_size or files_info.st_dev != device:
+        return {}
+    versions = {
+        path: _version(directory),
+        files: _version(files_info),
+        dump: _version(dump_info),
+        manifest: _version(manifest.lstat()),
+    }
+    if _safe_tree(path, device, mounts) and _matches_hash(
+        manifest, device, mounts, receipt.manifest_sha256
+    ):
+        return versions
+    return {}
+
+
+def _verified_archive(path, device, mounts, receipt):
+    info = path.lstat()
+    if info.st_size and _matches_hash(path, device, mounts, receipt.archive_sha256):
+        return {path: _version(info)}
+    return {}
 
 
 def _report_cleanup_failure(name, artifact, error):
@@ -180,6 +210,41 @@ def _report_cleanup_failure(name, artifact, error):
         ),
         flush=True,
     )
+
+
+def _reclaim_area(root, device, mounts, names, proofs, now, *, expanded):
+    names = [name for name in names if name in proofs]
+    if len(names) <= MINIMUM_COPIES:
+        return set()
+    suffix = "" if expanded else ARCHIVE_SUFFIX
+    verify = _verified_expanded if expanded else _verified_archive
+    protected = {}
+    days = set()
+    removed = set()
+    confirmed = 0
+    for name in names:
+        path = root / (name + suffix)
+        try:
+            versions = verify(path, device, mounts, proofs[name])
+            if not _unchanged(protected):
+                break
+            if not versions or not _unchanged(versions):
+                continue
+            confirmed += 1
+            created = _backup_time(name)
+            daily = expanded and created.timestamp() >= now - DAILY_RETENTION_SECONDS
+            if confirmed <= MINIMUM_COPIES or (daily and created.date() not in days):
+                protected.update(versions)
+                days.add(created.date())
+                continue
+            if expanded:
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+            removed.add(name)
+        except (OSError, ValueError) as error:
+            _report_cleanup_failure(name, "expanded" if expanded else "archive", error)
+    return removed
 
 
 def reclaim_local_backups(
@@ -200,37 +265,18 @@ def reclaim_local_backups(
     export_device, archives = _available_backups(
         exports, mounts, now, suffix=ARCHIVE_SUFFIX, directory=False
     )
-    expanded_candidates = _older_expanded_names(expanded)
-    archive_candidates = set(archives[2:])
-    removed = set()
-    for name in sorted(expanded_candidates | archive_candidates):
+    proofs = {}
+    for name in set(expanded) | set(archives):
         try:
-            receipt = _read_receipt(receipts / (name + ".json"), receipt_device, mounts, now)
-        except (OSError, ValueError):
+            proofs[name] = _read_receipt(receipts / (name + ".json"), receipt_device, mounts, now)
+        except (OSError, ValueError, RecursionError):
             continue
-        if name in expanded_candidates:
-            path = backup_root / name
-            try:
-                info = _directory_info(path, mounts)
-                if (
-                    info.st_dev == backup_device
-                    and _safe_tree(path, backup_device, mounts)
-                    and _matches_hash(
-                        path / "manifest.json", backup_device, mounts, receipt.manifest_sha256
-                    )
-                ):
-                    shutil.rmtree(path)
-                    removed.add(name)
-            except (OSError, ValueError) as error:
-                _report_cleanup_failure(name, "expanded", error)
-        if name in archive_candidates:
-            path = exports / (name + ARCHIVE_SUFFIX)
-            try:
-                if _matches_hash(path, export_device, mounts, receipt.archive_sha256):
-                    path.unlink()
-                    removed.add(name)
-            except (OSError, ValueError) as error:
-                _report_cleanup_failure(name, "archive", error)
+    removed = _reclaim_area(
+        backup_root, backup_device, mounts, expanded, proofs, now, expanded=True
+    )
+    removed.update(
+        _reclaim_area(exports, export_device, mounts, archives, proofs, now, expanded=False)
+    )
     return sorted(removed)
 
 
