@@ -398,8 +398,8 @@ def test_cleanup_failure_stops_delivery_before_preparation(runtime, monkeypatch)
         deploy.deploy(COMMIT, "b" * 64)
 
 
-def test_insufficient_disk_space_stops_delivery_before_preparation(runtime, monkeypatch):
-    free = 1_036_460_032
+@pytest.mark.parametrize("free", [1_036_460_032, 2_599_591_936, 5_999_999_999])
+def test_insufficient_disk_space_stops_delivery_before_preparation(runtime, monkeypatch, free):
     previous_commit = "c" * 40
     deployed = runtime / ".runtime/deployed-commit"
     deployed.write_text(previous_commit + "\n")
@@ -453,6 +453,91 @@ def compose_rows():
             for service in ["postgres", *deploy.SERVICES]
         ],
     ]
+
+
+def test_scheduled_cleanup_does_not_interfere_with_a_backup(runtime, capsys):
+    with deploy.LOCK.open("w") as backup:
+        deploy.fcntl.flock(backup, deploy.fcntl.LOCK_EX | deploy.fcntl.LOCK_NB)
+        deploy.scheduled_cleanup()
+    assert json.loads(capsys.readouterr().out) == {"event": "scheduled_cleanup_busy"}
+
+
+@pytest.mark.parametrize("defect", ["missing", "bad_sha", "unhealthy", "missing_checksum"])
+def test_scheduled_cleanup_requires_an_active_release(runtime, monkeypatch, defect):
+    state = runtime / ".runtime"
+    cache = state / "releases" / COMMIT / "runtime-image.tar.gz"
+    cache.parent.mkdir(parents=True)
+    cache.write_bytes(b"keep")
+    if defect != "missing":
+        (state / "deployed-commit").write_text("bad" if defect == "bad_sha" else COMMIT)
+    monkeypatch.setattr(deploy, "dc", lambda *args, **opts: SimpleNamespace(stdout="[]"))
+    monkeypatch.setattr(
+        "sys.argv", ["deploy.py", COMMIT if defect == "missing_checksum" else "cleanup"]
+    )
+    expected = {
+        "missing": FileNotFoundError,
+        "bad_sha": ValueError,
+        "unhealthy": RuntimeError,
+        "missing_checksum": SystemExit,
+    }
+    with pytest.raises(expected[defect]):
+        deploy.main()
+    assert cache.read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("defect", [None, "images", "backups", "reserve"])
+def test_scheduled_cleanup_checks_both_areas_under_lock(runtime, monkeypatch, capsys, defect):
+    state = runtime / ".runtime"
+    (state / "deployed-commit").write_text(COMMIT + "\n")
+    cache = state / "releases" / COMMIT / "runtime-image.tar.gz"
+    cache.parent.mkdir(parents=True)
+    cache.write_bytes(b"temporary")
+    calls = []
+    free = 5_999_999_999 if defect == "reserve" else 12_000_000_000
+
+    def check_lock():
+        with deploy.LOCK.open("a") as other, pytest.raises(BlockingIOError):
+            deploy.fcntl.flock(other, deploy.fcntl.LOCK_EX | deploy.fcntl.LOCK_NB)
+
+    def compose(*args, **opts):
+        assert args == ("ps", "--all", "--format", "json")
+        check_lock()
+        return SimpleNamespace(stdout=json.dumps(compose_rows()))
+
+    def images(sha, deadline):
+        assert sha == COMMIT
+        assert not cache.exists()
+        check_lock()
+        calls.append("images")
+        if defect == "images":
+            raise ValueError("Invalid image state")
+        return []
+
+    def backups():
+        check_lock()
+        calls.append("backups")
+        return defect != "backups"
+
+    monkeypatch.setattr(deploy, "dc", compose)
+    monkeypatch.setattr(deploy.shutil, "disk_usage", lambda path: SimpleNamespace(free=free))
+    monkeypatch.setattr(deploy, "reclaim_release_images", images)
+    monkeypatch.setattr(deploy, "cleanup_release_backups", backups)
+    monkeypatch.setattr("sys.argv", ["deploy.py", "cleanup"])
+    if defect:
+        message = "below" if defect == "reserve" else "could not check"
+        with pytest.raises(RuntimeError, match=message):
+            deploy.main()
+    else:
+        deploy.main()
+    assert calls == ["images", "backups"]
+    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {
+        "event": "scheduled_cleanup_finished",
+        "free_bytes": free,
+        "minimum_free_bytes": 6_000_000_000,
+        "reserve_reached": defect != "reserve",
+    }
+    with deploy.LOCK.open("a") as other:
+        deploy.fcntl.flock(other, deploy.fcntl.LOCK_EX | deploy.fcntl.LOCK_NB)
 
 
 def test_runtime_health_waits_for_late_container_and_reports_only_changes(monkeypatch, capsys):
