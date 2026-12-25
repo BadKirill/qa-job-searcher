@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { JobCard, Jobs } from "../src/Jobs";
+import { LocaleContext, translate, type Locale } from "../src/locale";
 import { ManualJob } from "../src/ManualJob";
 import { PlacePicker } from "../src/PlacePicker";
 import { makeJob, makeTask } from "./fixtures";
@@ -288,6 +289,46 @@ test("place lookup handles no results, suggestion correction, errors and Escape"
   await user.type(input, "tb");
   await user.click(await screen.findByRole("option", { name: source.label }));
   expect(change).toHaveBeenCalledWith([source.id]);
+});
+
+test("place options and removal labels follow the interface language while preserving selected IDs", async () => {
+  const country = { id: "country:RS", label: "Сербия", label_en: "Serbia" };
+  const region = { id: "region:eu", label: "Европейский союз", label_en: "European Union" };
+  const fetcher = vi.fn(async (path: string) => {
+    const url = new URL(path, "https://example.test");
+    if (url.pathname === "/api/places/legacy") {
+      return json(Object.fromEntries(url.searchParams.getAll("value").map((id) => [
+        id, [country, region].filter((place) => place.id === id),
+      ])));
+    }
+    return json({ items: [region], corrected: false });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const change = vi.fn();
+  const user = userEvent.setup();
+  const localized = (locale: Locale, values = [country.id]) => (
+    <LocaleContext.Provider value={{ locale, t: translate.bind(null, locale) }}>
+      <PlacePicker label="Предпочтения по локации вакансии" kinds="country,region" values={values} onChange={change} />
+    </LocaleContext.Provider>
+  );
+  const { rerender } = render(localized("en"));
+  expect(await screen.findByRole("button", { name: "Remove Serbia" })).toHaveTextContent("Serbia ×");
+  await user.type(screen.getByRole("combobox", { name: "Preferred job locations" }), "eu");
+  await screen.findByRole("option", { name: "European Union" });
+  const lookupCount = fetcher.mock.calls.length;
+
+  rerender(localized("ru"));
+  expect(screen.getByRole("button", { name: "Убрать Сербия" })).toHaveTextContent("Сербия ×");
+  const option = screen.getByRole("option", { name: "Европейский союз" });
+  expect(fetcher).toHaveBeenCalledTimes(lookupCount);
+  await user.click(option);
+  expect(change).toHaveBeenCalledWith([country.id, region.id]);
+
+  rerender(localized("en", [country.id, region.id]));
+  const remove = await screen.findByRole("button", { name: "Remove European Union" });
+  expect(remove).toHaveTextContent("European Union ×");
+  await user.click(remove);
+  expect(change).toHaveBeenLastCalledWith([country.id]);
 });
 
 test("a check keeps its idempotency key across a failed network response", async () => {

@@ -4,7 +4,7 @@ from fastapi import Depends, File, Query, Request, UploadFile
 from pydantic import Field
 
 from qa_job_bot.form_validation import field_error
-from qa_job_bot.geography import exact_places, find_places, place_label
+from qa_job_bot.geography import exact_places, find_places, place_labels
 from qa_job_bot.models import utcnow
 from qa_job_bot.search_models import (
     AGGREGATORS,
@@ -121,10 +121,7 @@ def register_preferences_routes(app):
 
     @app.get("/api/places/legacy")
     def legacy_places(value: Annotated[list[str], Query(max_length=200)]):
-        return {
-            text: [{"id": key, "label": place_label(key)} for key in sorted(exact_places(text))]
-            for text in value
-        }
+        return {text: [place_labels(key) for key in sorted(exact_places(text))] for text in value}
 
     @app.get("/api/search-profile/history")
     def profile_history(store: PersonalStore):
