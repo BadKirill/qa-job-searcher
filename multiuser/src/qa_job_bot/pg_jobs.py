@@ -437,6 +437,7 @@ class PersonalJobs(OwnedRepository):
                     )
                 if not selected_run and self.setting(connection, "latest_search_requested"):
                     ids = []
+                extra_ids = []
                 if not run_id:
                     extras = set(self.setting(connection, "imported_jobs", []))
                     if tab == "manual":
@@ -453,9 +454,8 @@ class PersonalJobs(OwnedRepository):
                             select(s.states.c.job_id).where(self.owned(s.states))
                         ).scalars()
                     )
-                    for key in sorted(extras):
-                        if key not in ids:
-                            ids.append(key)
+                    extra_ids = sorted(extras.difference(ids))
+                    ids.extend(extra_ids)
                 for key in ids:
                     if not cards.get(key, {}).get("job"):
                         row = self.job_row(connection, key)
@@ -467,6 +467,7 @@ class PersonalJobs(OwnedRepository):
                     cards[key].pop("score", None)
                 frozen = {
                     "cards": cards,
+                    "extra_ids": extra_ids,
                     "run_id": selected_run,
                     "search_run": run_metadata,
                     "historical": bool(run_id),
@@ -509,10 +510,23 @@ class PersonalJobs(OwnedRepository):
                 "profile_generation", inputs.get("profile_version")
             )
         selected = []
+        extra_ids = set(frozen.get("extra_ids", ()))
         for key in ids:
             card = frozen.get("cards", {}).get(key, {})
             manual = card.get("manual", False)
             if (tab == "manual" and not manual) or (tab == "active" and manual):
+                continue
+            applied, archived = states.get(key, (None, None))
+            belongs = (
+                bool(archived)
+                if tab == "archive"
+                else (
+                    bool(applied) and not archived
+                    if tab == "applied"
+                    else not applied and not archived
+                )
+            )
+            if not belongs:
                 continue
             cached_job = card.get("job", {})
             if (
@@ -527,29 +541,18 @@ class PersonalJobs(OwnedRepository):
             ):
                 continue
             check = checks.get(posting_observation_key(key, digest(cached_job)), {})
-            if tab == "active" and not run_id and check:
-                if last_confirmed_posting(check).get("status") == "closed":
+            if tab == "active" and not run_id and not frozen.get("historical"):
+                if check and last_confirmed_posting(check).get("status") == "closed":
                     continue
                 if (
                     inputs.get("profile")
-                    and check.get("original")
-                    and self.invalid_after_enrichment(
+                    and (check.get("original") or key in extra_ids)
+                    and self.invalid_for_search(
                         cached_job, check, inputs["profile"], frozen["search_run"]["created_at"]
                     )
                 ):
                     continue
-            applied, archived = states.get(key, (None, None))
-            belongs = (
-                bool(archived)
-                if tab == "archive"
-                else (
-                    bool(applied) and not archived
-                    if tab == "applied"
-                    else not applied and not archived
-                )
-            )
-            if belongs:
-                selected.append(key)
+            selected.append(key)
         pages = max(1, math.ceil(len(selected) / 10))
         page = min(page, pages)
         with self.read() as connection:
@@ -591,7 +594,7 @@ class PersonalJobs(OwnedRepository):
         }
 
     @staticmethod
-    def invalid_after_enrichment(job, check, criteria, created_at):
+    def invalid_for_search(job, check, criteria, created_at):
         from qa_job_bot.search_models import SearchSpec
         from qa_job_bot.search_pipeline import load_job
         from qa_job_bot.universal_matching import location_decision
@@ -600,7 +603,9 @@ class PersonalJobs(OwnedRepository):
         profile = SearchSpec.model_validate(criteria).runtime()
         decision = location_decision(enriched, profile, datetime.fromisoformat(created_at).date())
         return decision.status in {"blocked", "not_remote"} or (
-            decision.status == "unknown" and not profile.allow_unknown_remote_location
+            bool(check.get("original"))
+            and decision.status == "unknown"
+            and not profile.allow_unknown_remote_location
         )
 
     def change_state(self, job_id, values):

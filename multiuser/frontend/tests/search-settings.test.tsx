@@ -23,7 +23,7 @@ const examples = {
 };
 
 function preferencesServer(initial?: Partial<Preferences>) {
-  let state: Preferences = {
+  const state: Preferences = {
     search_profile: { configured: false, version: 0, profile: null },
     sources: { version: 0, items: [] },
     ...initial,
@@ -687,6 +687,30 @@ test("named variants support activate, rename, confirmation and removal without 
   await user.click(within(dialog).getByRole("button", { name: /^Удалить$/ }));
   await waitFor(() => expect(screen.queryByText("Версия 1", { selector: "summary" })).not.toBeInTheDocument());
   expect(api.calls.filter((call) => call.body?.action).map((call) => call.body.action)).toEqual(["rename", "activate", "delete"]);
+});
+
+test("remote hiring uses preferred countries until a separate remote location is selected", async () => {
+  const api = preferencesServer({ search_profile: {
+    configured: true, version: 1, editor_version: 0, variant_id: "1",
+    profile: { ...examples.developer, preferred_place_ids: ["country:RS"] },
+  } });
+  const user = userEvent.setup();
+  render(<SearchSettings section="criteria" />);
+  await ready();
+  const notice = /^Для удалённой работы проверяем страны найма/;
+  expect(await screen.findByText(notice)).toBeVisible();
+  await user.type(screen.getByRole("combobox", { name: "Откуда могу работать удалённо" }), "MENA");
+  await user.click(await screen.findByRole("option", { name: /^MENA/ }));
+  expect(screen.queryByText(notice)).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Сохранить" }));
+  await screen.findByText(/^Сохранено ·/);
+  expect(api.state.search_profile.profile).toMatchObject({
+    preferred_place_ids: ["country:RS"], remote_place_ids: ["region:mena"], workplace_types: ["remote"],
+  });
+  await user.click(screen.getByRole("button", { name: /^Убрать MENA/ }));
+  expect(screen.getByText(notice)).toBeVisible();
+  await user.click(screen.getByLabelText("Удалённо"));
+  expect(screen.queryByText(notice)).not.toBeInTheDocument();
 });
 
 test("legacy location review keeps the old values and field errors focus the invalid input", async () => {

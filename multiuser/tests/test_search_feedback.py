@@ -650,6 +650,103 @@ def test_qa_keeps_uncertain_matches_and_proven_restrictions(
         assert "уточните рабочий язык" in result.reasons
 
 
+REMOTE_COUNTRIES = ["country:RS", "country:KZ", "country:CY"]
+
+
+@pytest.mark.parametrize("field", ["preferred_place_ids", "remote_place_ids"])
+@pytest.mark.parametrize(
+    ("places", "accepted"),
+    [
+        (("Ukraine",), False),
+        (("Poland", "Bulgaria"), False),
+        (("UA", "PL", "BG"), False),
+        (("UKR", "POL", "BGR"), False),
+        (("POL", "SRB"), True),
+        (("Serbia",), True),
+        (("Bulgaria", "Kazakhstan"), True),
+        (("PL", "CY"), True),
+        (("EU",), True),
+        (("Worldwide",), True),
+    ],
+)
+def test_remote_hiring_countries_must_overlap_the_selected_places(field, places, accepted):
+    profile = SearchSpec(
+        role_keywords=["manual qa"], allow_unknown_remote_location=True, **{field: REMOTE_COUNTRIES}
+    ).runtime()
+    job = vacancy(
+        title="Senior Manual QA Engineer",
+        source="Himalayas",
+        location=", ".join(places),
+        location_restrictions=places,
+        description="This role is 100% remote.",
+    )
+    result = match_job(job, profile)
+    assert result.accepted is accepted
+    assert result.location_code == (
+        "hiring_location_match" if accepted else "hiring_location_mismatch"
+    )
+
+
+@pytest.mark.parametrize(
+    ("settings", "accepted"),
+    [
+        ({}, True),
+        ({"preferred_place_ids": ["region:world"]}, True),
+        ({"preferred_place_ids": ["region:europe"]}, True),
+        ({"preferred_place_ids": ["city:rs-belgrade"]}, False),
+        ({"preferred_place_ids": REMOTE_COUNTRIES, "remote_place_ids": ["country:UA"]}, True),
+        ({"preferred_place_ids": REMOTE_COUNTRIES, "candidate_locations": ["ukraine"]}, True),
+        ({"preferred_place_ids": ["country:UA"], "remote_place_ids": REMOTE_COUNTRIES}, False),
+        ({"preferred_place_ids": ["country:UA"], "remote_place_ids": []}, False),
+        ({"preferred_place_ids": ["country:UA"], "workplace_types": ["hybrid"]}, False),
+    ],
+)
+def test_preferences_do_not_override_explicit_remote_settings(settings, accepted):
+    job = vacancy(location="Ukraine only")
+    assert match_job(job, criteria(**settings).runtime()).accepted is accepted
+
+
+@pytest.mark.parametrize(
+    ("fields", "code"),
+    [
+        ({"description": "🇺🇦 Ukraine only\nBuild software."}, "hiring_location_mismatch"),
+        ({"description": "Poland only 🇵🇱"}, "hiring_location_mismatch"),
+        ({"location": "Worldwide (Ukraine only)"}, "hiring_location_mismatch"),
+        ({"location": "UKR only"}, "hiring_location_mismatch"),
+        ({"location": "Remote - PL only"}, "hiring_location_mismatch"),
+        ({"location": "Remote - Poland (except Cyprus)"}, "hiring_location_mismatch"),
+        ({"location": "Remote - Poland; Cyprus"}, "hiring_location_match"),
+        ({"location": "Remote - Belgrade"}, "hiring_location_match"),
+        ({"location": "Remote - Poland"}, "hiring_location_mismatch"),
+        ({"location": "Bulgaria (Remote)"}, "hiring_location_mismatch"),
+        ({"location": "Remote - Poland, Cyprus"}, "hiring_location_match"),
+        (
+            {"location": "Remote", "description": "Our office is in Poland."},
+            "geography_unconfirmed",
+        ),
+        ({"location": "Remote"}, "geography_unconfirmed"),
+        ({"location": "Poland", "source": "Remote.com"}, "hiring_location_mismatch"),
+        ({"location": "Europe/Warsaw", "source": "Remote.com"}, "hiring_location_match"),
+        ({"location": "Europe", "source": "Remotive"}, "hiring_location_match"),
+        ({"location": "Worldwide", "description": "US-based team."}, "hiring_location_match"),
+        (
+            {"location_restrictions": ("Poland", "Cyprus"), "excluded_locations": ("CY",)},
+            "hiring_location_mismatch",
+        ),
+        ({"location_restrictions": ("Worldwide except Poland",)}, "hiring_location_match"),
+        ({"location": "", "workplace_type": "hybrid"}, "workplace_mismatch"),
+        ({"location": "", "workplace_type": "on-site"}, "workplace_mismatch"),
+    ],
+)
+def test_remote_only_distinguishes_restrictions_from_unknown_locations(fields, code):
+    profile = criteria(
+        remote_place_ids=REMOTE_COUNTRIES, hybrid_place_ids=[], office_place_ids=[]
+    ).runtime()
+    result = match_job(vacancy(**fields), profile)
+    assert result.location_code == code
+    assert result.accepted is (code in {"hiring_location_match", "geography_unconfirmed"})
+
+
 def test_missing_workplace_from_ats_is_uncertain_and_office_only_is_excluded():
     profile = SearchSpec(role_keywords=["qa engineer"], remote_place_ids=["city:rs-belgrade"])
     missing = vacancy(title="QA Engineer", workplace_type="", remote=False, location="Belgrade")

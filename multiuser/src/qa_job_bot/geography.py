@@ -16,6 +16,7 @@ class Place:
 
 
 COUNTRY_NAMES = json.loads(files("qa_job_bot").joinpath("country_names.json").read_text("utf-8"))
+COUNTRY_ALPHA3 = json.loads(files("qa_job_bot").joinpath("country_alpha3.json").read_text("utf-8"))
 ALIASES = {
     "GB": ("UK", "Great Britain", "Великобритания"),
     "GE": ("Sakartvelo", "Republic of Georgia", "Грузия страна", "Грузии"),
@@ -267,6 +268,16 @@ def mentioned_places(text):
         if len(items) != 1:
             explicit.update(item for item in items if PLACES[item].country in explicit)
     return explicit
+
+
+def hiring_places(value: str) -> set[str]:
+    places = mentioned_places(value)
+    for token in re.split(r"[,;/]", value):
+        code = token.strip().upper()
+        code = COUNTRY_ALPHA3.get(code, code)
+        if code in COUNTRY_NAMES:
+            places.add(f"country:{code}")
+    return places
 
 
 def country_of(place_id):

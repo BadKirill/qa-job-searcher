@@ -258,6 +258,42 @@ def test_hirify_location_variants(item: dict, expected: str) -> None:
     assert HirifySource._location(item) == expected
 
 
+async def test_hirify_preserves_remote_requirements_but_not_generic_regions() -> None:
+    payload = {
+        "data": [
+            {"id": 1, "allowed_locations": ["bulgaria", "kazakhstan"]},
+            {"id": 2, "remote_type": "usa"},
+            {"id": 3, "regions": [{"name_en": "Poland"}]},
+            {"id": 4, "remote_type": "global", "remote_restrictions": ["Ukraine"]},
+        ]
+    }
+    async with response_client(payload) as client:
+        jobs = await HirifySource().fetch(client)
+    assert [(job.location, job.location_restrictions) for job in jobs] == [
+        ("Bulgaria, Kazakhstan", ("Bulgaria", "Kazakhstan")),
+        ("United States", ("United States",)),
+        ("Poland", ()),
+        ("Ukraine", ("Ukraine",)),
+    ]
+
+
+async def test_remotive_preserves_required_location_without_inventing_a_default() -> None:
+    payload = {
+        "jobs": [
+            {"id": 1, "candidate_required_location": "Poland, Cyprus"},
+            {"id": 2, "candidate_required_location": "Worldwide except Serbia"},
+            {"id": 3},
+        ]
+    }
+    async with response_client(payload) as client:
+        jobs = await RemotiveSource().fetch(client)
+    assert [(job.location, job.location_restrictions) for job in jobs] == [
+        ("Poland, Cyprus", ("Poland, Cyprus",)),
+        ("Worldwide except Serbia", ("Worldwide except Serbia",)),
+        ("Remote", ()),
+    ]
+
+
 @pytest.mark.parametrize(
     "value,expected",
     [
@@ -322,6 +358,30 @@ async def test_hirify_missing_identity_hidden_company_and_formats() -> None:
 )
 def test_remote_com_location_variants(item: dict, expected: str) -> None:
     assert RemoteComSource._location(item) == expected
+
+
+async def test_remote_com_keeps_inclusions_distinct_from_exclusions_and_timezones() -> None:
+    included = [{"value": {"name": name}} for name in ("Poland", "Cyprus", "Poland")]
+    hiring = [
+        {"included_locations": included, "excluded_locations": [{"value": {"name": "Poland"}}]},
+        {"type": "global", "excluded_locations": [{"value": {"code": "BG"}}]},
+        {"timezone": "Europe/Warsaw"},
+    ]
+    payload = {
+        "data": {
+            "jobs": [
+                {"slug": str(index), "company_profile": {"slug": "demo"}, "hiring_location": value}
+                for index, value in enumerate(hiring)
+            ]
+        }
+    }
+    async with response_client(payload) as client:
+        jobs = await RemoteComSource().fetch(client)
+    assert [(job.location, job.location_restrictions, job.excluded_locations) for job in jobs] == [
+        ("Poland, Cyprus", ("Poland", "Cyprus"), ("Poland",)),
+        ("Worldwide", (), ("BG",)),
+        ("Europe/Warsaw", (), ()),
+    ]
 
 
 @pytest.mark.parametrize(
