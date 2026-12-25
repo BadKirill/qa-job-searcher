@@ -12,7 +12,7 @@ import {
 } from "react";
 import { ApiError, errorMessage, request } from "./api";
 import { formatCreatedAt, Loading, Notice } from "./components";
-import { PlacePicker } from "./PlacePicker";
+import { PlacePicker, placeOptionLabel, type PlaceOption } from "./PlacePicker";
 import { useRevealOn, useRevealTarget } from "./revealElement";
 import { collect, numberIssue, textIssue, useIssues, zoneIssue } from "./formValidation";
 import { SearchSources, type SourceType } from "./SearchSources";
@@ -420,7 +420,7 @@ export function SearchSettings({
   cvFacts?: Fact[];
   onProfile?: () => void;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const [localPage, setLocalPage] = useState(section);
   const page = onSection ? section : localPage;
   const choosePage = (value: "all" | "criteria" | "sources") => {
@@ -448,7 +448,7 @@ export function SearchSettings({
   const [replaceDraft, setReplaceDraft] = useState<(() => void) | null>(null);
   const [removing, setRemoving] = useState<ProfileVersion | null>(null);
   const [criteriaNotice, setCriteriaNotice] = useState<{ area: "preset" | "cv" | "save"; message: string } | null>(null);
-  const [legacyChoices, setLegacyChoices] = useState<Record<string, { id: string; label: string }[]> | null>(null);
+  const [legacyChoices, setLegacyChoices] = useState<Record<string, PlaceOption[]> | null>(null);
   const [accountConflict, setAccountConflict] = useState(false);
   const issues = useIssues();
   const nameIssues = useIssues();
@@ -918,7 +918,7 @@ export function SearchSettings({
                           {legacyChoices && (
                             <>
                               <ul>{Object.entries(legacyChoices).map(([value, matches]) => (
-                                <li key={value}>{value} · {matches.length === 1 ? matches[0].label : t("Требует уточнения")}</li>
+                                <li key={value}>{value} · {matches.length === 1 ? placeOptionLabel(matches[0], locale) : t("Требует уточнения")}</li>
                               ))}</ul>
                               <button type="button" className="button secondary" onClick={adoptLegacyPlaces}>{t("Подставить распознанные локации")}</button>
                             </>

@@ -296,16 +296,32 @@ def test_geography_decision_and_explanation(job_data, settings, status, reason):
 
 
 def test_place_choices_disambiguate_and_never_rewrite_old_values():
-    assert "country:DE" in {item["id"] for item in find_places("герм", ("country",))["items"]}
+    for term in ("герм", "Germany"):
+        germany = find_places(term, ("country",))["items"][0]
+        assert (germany["id"], germany["label"], germany["label_en"]) == (
+            "country:DE",
+            "Германия",
+            "Germany",
+        )
     for term in ("me", "ме"):
-        assert "MENA · Ближний Восток и Северная Африка" in {
-            item["label"] for item in find_places(term)["items"]
-        }
+        mena = next(item for item in find_places(term)["items"] if item["id"] == "region:mena")
+        assert mena["label"] == "MENA · Ближний Восток и Северная Африка"
+        assert mena["label_en"] == "MENA · Middle East and North Africa"
     georgia = {item["id"] for item in find_places("Georgia")["items"]}
     assert {"country:GE", "state:us-ga"} <= georgia
-    assert len(find_places("berlin", ("city",))["items"]) == 2
+    for term in ("berlin", "берлин"):
+        berlin = {item["id"]: item["label_en"] for item in find_places(term, ("city",))["items"]}
+        assert set(berlin) == {"city:de-berlin", "city:us-berlin-nh"}
+        assert berlin["city:de-berlin"] == "Berlin, Germany"
+        assert berlin["city:us-berlin-nh"] == "Berlin (New Hampshire), United States"
     suggested = find_places("Tbilsi", ("city",))
-    assert suggested["corrected"] and suggested["items"][0]["label"] == "Тбилиси, Грузия"
+    assert suggested["corrected"]
+    tbilisi = suggested["items"][0]
+    assert (tbilisi["id"], tbilisi["label"], tbilisi["label_en"]) == (
+        "city:ge-tbilisi",
+        "Тбилиси, Грузия",
+        "Tbilisi, Georgia",
+    )
     assert mentioned_places("Berlin, Germany") == {"city:de-berlin", "country:DE"}
     assert not find_places("qwertyunrecognizable")["items"]
     assert criteria(candidate_locations=["old place"]).candidate_locations == ["old place"]
@@ -756,14 +772,19 @@ def test_settings_and_import_api_exposes_validation_and_scopes(api_world):
     )
     assert invalid.status_code == 422 and invalid.json()["code"] == "validation"
     assert {"role_keywords", "min_score"} <= invalid.json()["fields"].keys()
-    assert (
-        member.get("/api/places", params={"q": "tbilisi"}).json()["items"][0]["id"]
-        == "city:ge-tbilisi"
-    )
+    place = {
+        "id": "city:ge-tbilisi",
+        "label": "Тбилиси, Грузия",
+        "label_en": "Tbilisi, Georgia",
+    }
+    items = member.get("/api/places", params={"q": "tbilisi"}).json()["items"]
+    assert {key: items[0][key] for key in place} == place
     old = member.get(
-        "/api/places/legacy", params=[("value", "tbilisi"), ("value", "qwerty")]
+        "/api/places/legacy",
+        params=[("value", "tbilisi"), ("value", place["id"]), ("value", "qwerty")],
     ).json()
-    assert old["tbilisi"][0]["id"] == "city:ge-tbilisi" and not old["qwerty"]
+    assert old["tbilisi"] == old[place["id"]] == [place]
+    assert old["qwerty"] == []
     builtin = member.post("/api/sources", json={"kind": "remotive", "enabled": False}).json()
     assert (
         member.request(

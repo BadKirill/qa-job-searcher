@@ -102,6 +102,13 @@ PLACES = {
         ),
     ]
 }
+ENGLISH_DISPLAY_NAMES = {
+    "city:us-berlin-nh": "Berlin (New Hampshire)",
+    "region:cis": "CIS · Commonwealth of Independent States",
+    "region:emea": "EMEA · Europe, Middle East and Africa",
+    "region:mena": "MENA · Middle East and North Africa",
+}
+
 EU_COUNTRIES = frozenset(
     f"country:{code}"
     for code in [
@@ -212,6 +219,14 @@ def place_label(place_id):
     return place.label
 
 
+def place_labels(place_id):
+    place = PLACES[place_id]
+    english = ENGLISH_DISPLAY_NAMES.get(place.id, place.name)
+    if place.country:
+        english = f"{english}, {PLACES[place.country].name}"
+    return {"id": place.id, "label": place_label(place.id), "label_en": english}
+
+
 def find_places(query="", kinds=()):
     query = normalize(query)
     eligible = [place for place in PLACES.values() if not kinds or place.kind in kinds]
@@ -231,7 +246,7 @@ def find_places(query="", kinds=()):
         corrected = bool(matched)
     matched.sort(key=lambda place: (query not in PLACE_ALIASES[place.id], place_label(place.id)))
     return {
-        "items": [{**asdict(place), "label": place_label(place.id)} for place in matched[:30]],
+        "items": [{**asdict(place), **place_labels(place.id)} for place in matched[:30]],
         "corrected": corrected,
     }
 
