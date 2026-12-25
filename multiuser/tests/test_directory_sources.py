@@ -176,7 +176,31 @@ async def test_career_parser_discovers_ats_and_skips_expired_or_foreign_postings
     assert [(job.title, job.location, job.description) for job in jobs] == [
         ("Open", "Belgrade, Serbia", "QA")
     ]
+    assert jobs[0].location_restrictions == ()
     assert board_link("https://boards.greenhouse.io/embed/job_board/js", "Example") is None
+
+
+async def test_remote_applicant_requirements_are_separate_from_the_office_address():
+    markup = job_markup(
+        {
+            "@type": "JobPosting",
+            "title": "Product Designer",
+            "description": "Design mobile apps.",
+            "jobLocationType": "TELECOMMUTE",
+            "jobLocation": {"address": {"addressCountry": "Serbia"}},
+            "applicantLocationRequirements": [
+                {"@type": "Country", "name": "Ukraine"},
+                {"address": {"addressCountry": {"name": "Bulgaria"}}},
+                {"@type": "Country", "name": "Ukraine"},
+            ],
+        }
+    )
+    response = httpx.Response(200, headers={"content-type": "text/html"}, text=markup)
+    async with SourceClient(transport=httpx.MockTransport(lambda _: response)) as client:
+        _, [job] = await read_career(client, "https://careers.example.org/", "Example")
+    assert job.remote
+    assert job.location == "Serbia; Ukraine; Bulgaria"
+    assert job.location_restrictions == ("Ukraine", "Bulgaria")
 
 
 async def test_partial_collection_retains_jobs_and_does_not_follow_foreign_redirect(monkeypatch):

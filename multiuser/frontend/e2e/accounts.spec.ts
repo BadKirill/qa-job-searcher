@@ -2520,6 +2520,61 @@ test("a search checks every mandatory work window in the same sentence", async (
   }
 });
 
+test("remote country restrictions apply to selected work locations and vacancy preferences", async ({ page, browser }) => {
+  await signIn(page);
+  const invitation = await invite(page, "remote-countries");
+  const member = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    await accept(member, invitation.token);
+    await openWorkspacePage(member, "Настройки поиска");
+    await member.getByLabel("Названия ролей и синонимы").fill("localization engineer");
+    const save = member.getByRole("button", { name: "Сохранить", exact: true });
+    await save.click();
+    await expect(member.getByText(/^Сохранено ·/)).toBeVisible();
+    await openSources(member);
+    await member.getByRole("button", { name: "Включить Remotive", exact: true }).click();
+    await expect(member.getByRole("button", { name: "Выключить Remotive", exact: true })).toBeVisible();
+    await openWorkspacePage(member, "Вакансии");
+    await launchSearch(member);
+    const cards = member.getByRole("article", { name: "Localization Engineer", exact: true });
+    await expect(cards).toHaveCount(7);
+
+    const countries = ["Сербия", "Казахстан", "Кипр"];
+    const remote = "Откуда могу работать удалённо";
+    const preferred = "Предпочтения по локации вакансии";
+    for (const field of [remote, preferred]) {
+      await openWorkspacePage(member, "Настройки поиска");
+      if (field === preferred) {
+        for (const country of countries) await member.getByRole("button", { name: `Убрать ${country}` }).click();
+      }
+      for (const country of countries) await choosePlace(member, field, country, country);
+      await save.click();
+      await expect(member.getByText(/^Сохранено ·/)).toBeVisible();
+      await member.reload();
+      await openWorkspacePage(member, "Настройки поиска");
+      await expect(member.getByRole("checkbox", { name: "Удалённо", exact: true })).toBeChecked();
+      for (const name of ["В офисе", "Гибрид"]) {
+        await expect(member.getByRole("checkbox", { name, exact: true })).not.toBeChecked();
+      }
+      const selected = member.getByRole("list", { name: `Выбрано · ${field}` });
+      const unused = member.getByRole("list", { name: `Выбрано · ${field === remote ? preferred : remote}` });
+      await expect(unused.getByRole("button")).toHaveCount(0);
+      for (const country of countries) {
+        await expect(selected.getByRole("button", { name: `Убрать ${country}` })).toBeVisible();
+      }
+      await openWorkspacePage(member, "Вакансии");
+      await launchSearch(member);
+      await expect(cards).toHaveCount(4);
+      for (const country of ["Serbia", "Kazakhstan", "Cyprus", "Worldwide"]) {
+        await expect(cards.getByText(country, { exact: true })).toBeVisible();
+      }
+      await expect(cards.getByText(/^(Ukraine|Poland|Bulgaria)$/)).toHaveCount(0);
+    }
+  } finally {
+    await member.close();
+  }
+});
+
 test("office in Tbilisi and remote work in the EU use independent locations", async ({ page, browser }) => {
   await signIn(page);
   const invitation = await invite(page, "workplace-by-location");

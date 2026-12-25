@@ -68,6 +68,7 @@ async def test_remotive_parser() -> None:
         jobs = await RemotiveSource().fetch(client)
     assert jobs[0].remote is True
     assert jobs[0].description == "Playwright"
+    assert jobs[0].location_restrictions == ("Europe",)
 
 
 async def test_greenhouse_parser() -> None:
@@ -171,6 +172,7 @@ async def test_himalayas_parser_and_query_deduplication() -> None:
         jobs = await HimalayasSource().fetch(client)
     assert len(jobs) == 1
     assert jobs[0].location == "United States, Canada, Poland"
+    assert jobs[0].location_restrictions == ("United States", "Canada", "Poland")
     assert jobs[0].salary == "100,000–130,000 USD/annual"
 
 
@@ -234,6 +236,7 @@ async def test_remote_com_parser_uses_public_api_and_details() -> None:
         jobs = await RemoteComSource().fetch(client)
     assert len(jobs) == 1
     assert jobs[0].location == "Poland"
+    assert jobs[0].location_restrictions == ("Poland",)
     assert jobs[0].description == "Playwright and API testing"
     assert jobs[0].salary == "80,000–100,000 EUR/yearly"
     assert jobs[0].workplace_type == "remote"
@@ -276,6 +279,7 @@ async def test_hirify_parser_filters_flagged_jobs() -> None:
         jobs = await HirifySource().fetch(client)
     assert len(jobs) == 1
     assert jobs[0].location == "Poland, India"
+    assert jobs[0].location_restrictions == ("Poland", "India")
     assert jobs[0].salary == "4,000–5,000 EUR/month"
     assert jobs[0].tags == ("playwright",)
 

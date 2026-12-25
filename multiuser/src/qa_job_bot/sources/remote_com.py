@@ -67,13 +67,15 @@ class RemoteComSource(JobSource):
             company = item.get("company_profile") or {}
             workplace = str((item.get("workplace_location") or {}).get("type") or "")
             company_slug, job_slug = key.split("/", 1)
+            location, restrictions = self._location_fields(item)
             jobs.append(
                 Job(
                     source=self.name,
                     source_id=key,
                     title=str(item.get("title") or "Untitled"),
                     company=str(company.get("name") or "Unknown company"),
-                    location=self._location(item),
+                    location=location,
+                    location_restrictions=restrictions,
                     excluded_locations=tuple(
                         str(
                             (entry.get("value") or {}).get("name")
@@ -102,11 +104,15 @@ class RemoteComSource(JobSource):
             )
         return finish_fetch(jobs, failures)
 
+    @classmethod
+    def _location(cls, item: dict[str, Any]) -> str:
+        return cls._location_fields(item)[0]
+
     @staticmethod
-    def _location(item: dict[str, Any]) -> str:
+    def _location_fields(item: dict[str, Any]) -> tuple[str, tuple[str, ...]]:
         hiring = item.get("hiring_location") or {}
         if hiring.get("type") == "global":
-            return "Worldwide"
+            return "Worldwide", ()
         names: list[str] = []
         for entry in hiring.get("included_locations") or []:
             value = entry.get("value") or {}
@@ -114,9 +120,9 @@ class RemoteComSource(JobSource):
             if name and name not in names:
                 names.append(name)
         if names:
-            return ", ".join(names)
+            return ", ".join(names), tuple(names)
         timezone = hiring.get("timezone") or hiring.get("timezone_range")
-        return str(timezone or "Remote")
+        return str(timezone or "Remote"), ()
 
     @staticmethod
     def _salary(compensation: dict[str, Any]) -> str:
