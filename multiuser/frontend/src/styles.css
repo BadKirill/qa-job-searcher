@@ -710,6 +710,24 @@ small {
   gap: 12px;
   align-items: center;
 }
+.job-topline:has(.reject-button) {
+  align-items: flex-start;
+}
+.job-top-actions {
+  display: grid;
+  justify-items: end;
+  flex: none;
+  gap: 4px;
+}
+.job-top-actions .reject-button {
+  min-height: 44px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.job-top-actions .reject-button:not(:disabled):hover {
+  color: var(--danger);
+}
 .company-line {
   display: flex;
   align-items: center;
@@ -4248,6 +4266,9 @@ h1, h2, h3 {
     flex-wrap: wrap;
     align-items: flex-start;
     gap: 8px 12px;
+  }
+  .job-topline:has(.reject-button) {
+    flex-wrap: nowrap;
   }
   .company-line {
     flex: 1 1 12rem;

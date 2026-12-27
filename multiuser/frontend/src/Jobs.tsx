@@ -477,11 +477,22 @@ export function JobCard({
             {job.russian_company && <span className="job-location">{t("Компания из России")}</span>}
           </div>
         </div>
-        {job.applied_at && (
-          <span className="applied-badge">
-            <Icon name="check" size={14} />
-            {t("Отклик отправлен")}
-          </span>
+        {(!job.archived_at || job.applied_at) && (
+          <div className="job-top-actions">
+            {!job.archived_at && (
+              <button type="button" className="text-button reject-button" disabled={!!busy}
+                onClick={() => void state({ archived: true })}>
+                <Icon name="close" size={14} />
+                {t("Не подходит")}
+              </button>
+            )}
+            {job.applied_at && (
+              <span className="applied-badge">
+                <Icon name="check" size={14} />
+                {t("Отклик отправлен")}
+              </span>
+            )}
+          </div>
         )}
       </div>
       <div className="job-title-row">
@@ -570,25 +581,23 @@ export function JobCard({
           <span className="muted small">{t("Ссылка недоступна")}</span>
         )}
       </div>
-      <footer className="job-footer">
-        <button
-          className="text-button reject-button"
-          disabled={!!busy}
-          onClick={() => void state({ archived: !job.archived_at })}
-        >
-          <Icon name={job.archived_at ? "refresh" : "close"} size={14} />
-          {job.archived_at ? t("Вернуть из архива") : t("Не подходит")}
-        </button>
-        {job.applied_at && (
-          <button
-            className="text-button"
-            disabled={!!busy}
-            onClick={() => void state({ applied: false })}
-          >
-            {t("Отменить отметку об отклике")}
-          </button>
-        )}
-      </footer>
+      {(job.archived_at || job.applied_at) && (
+        <footer className="job-footer">
+          {job.archived_at && (
+            <button type="button" className="text-button" disabled={!!busy}
+              onClick={() => void state({ archived: false })}>
+              <Icon name="refresh" size={14} />
+              {t("Вернуть из архива")}
+            </button>
+          )}
+          {job.applied_at && (
+            <button type="button" className="text-button" disabled={!!busy}
+              onClick={() => void state({ applied: false })}>
+              {t("Отменить отметку об отклике")}
+            </button>
+          )}
+        </footer>
+      )}
       <JobMatch assessment={job.match_assessment} hasTemplate={hasTemplate} belowThreshold={job.cv_match_below_threshold}>
         {hasTemplate && <CvComparison job={job} facts={cvFacts ?? []} />}
       </JobMatch>

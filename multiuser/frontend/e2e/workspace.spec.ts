@@ -60,15 +60,15 @@ test("private access, pagination, applied and archive survive browser reload", a
   await expect(rankedCard.getByText("QA role")).toBeVisible();
   await page.getByRole("button", { name: "Страница 3", exact: true }).click();
   await expect(page.getByRole("article")).toHaveCount(1);
-  await expect(
-    page.getByRole("heading", { name: "Senior QA Engineer 21" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Не подходит", exact: true }).click();
+  const lastCard = page.getByRole("article", { name: "Senior QA Engineer 21", exact: true });
+  await expect(lastCard.getByRole("heading", { name: "Senior QA Engineer 21" })).toBeVisible();
+  await lastCard.locator(".job-topline").getByRole("button", { name: "Не подходит", exact: true }).click();
   await expect(page.getByRole("article")).toHaveCount(10);
   await expect(page.getByText("Страница 2 из 2")).toBeVisible();
   await page.getByRole("button", { name: "Архив", exact: true }).click();
   await expect(page.getByRole("article")).toHaveCount(1);
-  await page.getByRole("button", { name: "Вернуть из архива" }).click();
+  await expect(lastCard.getByRole("button", { name: "Не подходит", exact: true })).toHaveCount(0);
+  await lastCard.locator(".job-footer").getByRole("button", { name: "Вернуть из архива" }).click();
   await expect(page.getByText("В архиве пока пусто")).toBeVisible();
   await page
     .getByRole("button", { name: "Вакансии", exact: false })
@@ -105,7 +105,7 @@ test("private access, pagination, applied and archive survive browser reload", a
   await expect(card.getByText("Отклик отправлен", { exact: true })).toBeVisible();
   await card.getByRole("button", { name: "Вернуть из архива" }).click();
   await page.getByRole("button", { name: "Отклики", exact: true }).click();
-  await card.getByRole("button", { name: "Отменить отметку об отклике" }).click();
+  await card.locator(".job-footer").getByRole("button", { name: "Отменить отметку об отклике" }).click();
   await expect(card).toHaveCount(0);
   await page
     .getByRole("button", { name: "Вакансии", exact: false })

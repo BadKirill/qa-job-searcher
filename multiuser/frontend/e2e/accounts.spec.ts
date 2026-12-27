@@ -2240,7 +2240,9 @@ async function checkWorkspaceLayout(
         if (image === "jobs") {
           await expectSearchResultsOrder(member);
           if (inspectExpanded) {
-            const controls = member.locator(".page-heading button, .job-actions .button, .job-footer button, .task-status button, .download-link");
+            const controls = member.locator(
+              ".page-heading button, .job-top-actions button, .job-actions .button, .job-footer button, .task-status button, .download-link",
+            );
             await inspectDisclosures(member, member.locator("body"), controls);
             const preview = member.getByRole("button", { name: "Содержание и подтверждённые факты", exact: true });
             const previewPanel = member.getByRole("region", { name: "Проверенное содержание документа" });
@@ -3012,6 +3014,25 @@ test("overflowing vacancy names show the full text on hover, keyboard focus and 
     const titleLabel = card.getByRole("heading", { name: title, exact: true }).locator(".job-name-label");
     const companyLabel = card.locator(".company-line .job-name-label");
     const tooltip = card.locator(".job-name-tooltip");
+    const reject = card.getByRole("button", { name: "Не подходит", exact: true });
+
+    async function expectRejectAtTopRight(jobCard: Locator, touch = false) {
+      const header = jobCard.locator(".job-topline");
+      const action = jobCard.getByRole("button", { name: "Не подходит", exact: true });
+      await expect(action).toHaveCount(1);
+      await expect(header.getByRole("button", { name: "Не подходит", exact: true })).toBeVisible();
+      const [headerBox, companyBox, actionBox] = await Promise.all([
+        header.boundingBox(),
+        header.locator(".company-line").boundingBox(),
+        action.boundingBox(),
+      ]);
+      expect(Math.abs(actionBox!.y - headerBox!.y)).toBeLessThanOrEqual(1);
+      expect(Math.abs(actionBox!.x + actionBox!.width - headerBox!.x - headerBox!.width)).toBeLessThanOrEqual(1);
+      expect(actionBox!.x).toBeGreaterThanOrEqual(companyBox!.x + companyBox!.width - 1);
+      if (touch) expect(actionBox!.height).toBeGreaterThanOrEqual(44);
+    }
+
+    await expectRejectAtTopRight(card);
     for (const label of [titleLabel, companyLabel]) {
       await expect(label).toHaveCSS("text-overflow", "ellipsis");
       await expect(label).toHaveCSS("white-space", "nowrap");
@@ -3025,6 +3046,9 @@ test("overflowing vacancy names show the full text on hover, keyboard focus and 
 
     await companyLabel.focus();
     await expect(tooltip).toHaveText(company);
+    await member.keyboard.press("Tab");
+    await expect(reject).toBeFocused();
+    await expect(tooltip).toBeHidden();
     await member.keyboard.press("Tab");
     await expect(titleLabel).toBeFocused();
     await expect(tooltip).toHaveText(title);
@@ -3049,6 +3073,10 @@ test("overflowing vacancy names show the full text on hover, keyboard focus and 
       await device.goto(member.url());
       const mobileCard = device.getByRole("article", { name: title, exact: true });
       const mobileTooltip = mobileCard.locator(".job-name-tooltip");
+      for (const width of [320, 390]) {
+        await device.setViewportSize({ width, height: 844 });
+        await expectRejectAtTopRight(mobileCard, true);
+      }
       await mobileCard.locator(".company-line .job-name-label").tap();
       await expect(mobileTooltip).toBeVisible();
       await expect(mobileTooltip).toHaveText(company);
